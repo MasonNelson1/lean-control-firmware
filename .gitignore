@@ -15,3 +15,7 @@ node_modules/
 .DS_Store
 wheelchair-firmware/logs/live/
 wheelchair-firmware/src/build_stamp.h
+
+# Large team files (CDR, poster drafts, templates). Only the catalog is tracked.
+files/*
+!files/CATALOG.md

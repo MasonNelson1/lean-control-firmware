@@ -1,0 +1,79 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="700" viewBox="0 0 1280 700">
+<rect width="1280" height="700" fill="#FFFFFF"/>
+<rect x="20" y="20" width="380" height="270" rx="12" fill="#FFFFFF" stroke="#2E3192" stroke-width="2.5"/>
+<circle cx="54" cy="56" r="18" fill="#2E3192"/>
+<text x="54" y="63" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="21" font-weight="bold" fill="#FFFFFF">1</text>
+<text x="82" y="65" font-family="Arial, Helvetica, sans-serif" font-size="25" font-weight="bold" fill="#222222">Measure the players</text>
+<text x="42" y="104" font-family="Arial, Helvetica, sans-serif" font-size="20" fill="#3A3A3A">Phones on chairs in real games</text>
+<text x="42" y="130" font-family="Arial, Helvetica, sans-serif" font-size="20" fill="#3A3A3A">recorded acceleration. We cut</text>
+<text x="42" y="156" font-family="Arial, Helvetica, sans-serif" font-size="20" fill="#3A3A3A">crash spikes, averaged the rest.</text>
+<rect x="34" y="178" width="352" height="52" rx="6" fill="#EEF0F8"/>
+<polyline points="46.0,207.1 49.5,209.5 53.0,218.1 56.5,210.1 60.0,212.1 63.5,205.2 67.0,197.7 70.5,202.5 73.9,199.1 77.4,208.6 80.9,208.6 84.4,211.2 87.9,214.4 91.4,215.6 94.9,202.1 98.4,199.7 101.9,204.0 105.4,210.4 108.9,210.5 112.4,212.7 115.9,187.9 119.4,184.2 122.9,215.8 126.4,204.0 129.8,198.6 133.3,197.7 136.8,202.7 140.3,213.5 143.8,210.1 147.3,217.3 150.8,216.9 154.3,209.7 157.8,207.1 161.3,197.6 164.8,197.0 168.3,201.5 171.8,212.0 175.3,213.3 178.8,214.0 182.3,216.2 185.7,210.6 189.2,203.9 192.7,206.6 196.2,204.9 199.7,202.1 203.2,210.8 206.7,214.6 210.2,220.9 213.7,217.9 217.2,208.5 220.7,212.2 224.2,198.2 227.7,201.5 231.2,208.5 234.7,184.6 238.2,186.0 241.6,210.6 245.1,217.0 248.6,214.2 252.1,207.1 255.6,207.5 259.1,200.2 262.6,207.8 266.1,211.3 269.6,215.4 273.1,215.8 276.6,219.1 280.1,216.3 283.6,205.7 287.1,204.8 290.6,197.2 294.1,208.0 297.5,212.0 301.0,220.6 304.5,220.3 308.0,212.2 311.5,209.3 315.0,208.0 318.5,196.9 322.0,202.1" fill="none" stroke="#9A9A9A" stroke-width="2" stroke-linejoin="round"/>
+<polyline points="112.4,212.7 115.9,187.9 119.4,184.2 122.9,215.8" fill="none" stroke="#C8473C" stroke-width="2.6" stroke-linejoin="round"/>
+<text x="131.9" y="194.0" font-family="Arial, Helvetica, sans-serif" font-size="15" fill="#C8473C">crash</text>
+<polyline points="231.2,208.5 234.7,184.6 238.2,186.0 241.6,210.6" fill="none" stroke="#C8473C" stroke-width="2.6" stroke-linejoin="round"/>
+<text x="250.7" y="194.0" font-family="Arial, Helvetica, sans-serif" font-size="15" fill="#C8473C">crash</text>
+<line x1="46" y1="209.3" x2="322" y2="209.3" stroke="#2E3192" stroke-width="2.6" stroke-dasharray="7 5"/>
+<text x="330" y="214.3" font-family="Arial, Helvetica, sans-serif" font-size="16" font-weight="bold" fill="#2E3192">avg</text>
+<text x="210.0" y="270" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="25" font-weight="bold" fill="#2E3192">average game acceleration</text>
+<rect x="450" y="20" width="380" height="270" rx="12" fill="#FFFFFF" stroke="#2E3192" stroke-width="2.5"/>
+<circle cx="484" cy="56" r="18" fill="#2E3192"/>
+<text x="484" y="63" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="21" font-weight="bold" fill="#FFFFFF">2</text>
+<text x="512" y="65" font-family="Arial, Helvetica, sans-serif" font-size="25" font-weight="bold" fill="#222222">Measure the wheel</text>
+<text x="472" y="104" font-family="Arial, Helvetica, sans-serif" font-size="20" fill="#3A3A3A">We hung a Windex bottle from a</text>
+<text x="472" y="130" font-family="Arial, Helvetica, sans-serif" font-size="20" fill="#3A3A3A">rope wound around a wheel and</text>
+<text x="472" y="156" font-family="Arial, Helvetica, sans-serif" font-size="20" fill="#3A3A3A">timed its fall in slow motion.</text>
+<rect x="464" y="178" width="352" height="52" rx="6" fill="#EEF0F8"/>
+<text x="640.0" y="211" text-anchor="middle" font-family="'Cambria Math', Cambria, 'Times New Roman', serif" font-size="21" fill="#222222"><tspan font-style="italic">I</tspan><tspan baseline-shift="sub" font-size="68%">w</tspan> = <tspan font-style="italic">m</tspan><tspan font-style="italic">r</tspan><tspan baseline-shift="super" font-size="68%">2</tspan>( <tspan font-style="italic">g</tspan><tspan font-style="italic">t</tspan><tspan baseline-shift="super" font-size="68%">2</tspan> / 2<tspan font-style="italic">h</tspan> − 1 )</text>
+<text x="640.0" y="270" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="25" font-weight="bold" fill="#2E3192">0.17 kg·m² per wheel</text>
+<rect x="880" y="20" width="380" height="270" rx="12" fill="#FFFFFF" stroke="#2E3192" stroke-width="2.5"/>
+<circle cx="914" cy="56" r="18" fill="#2E3192"/>
+<text x="914" y="63" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="21" font-weight="bold" fill="#FFFFFF">3</text>
+<text x="942" y="65" font-family="Arial, Helvetica, sans-serif" font-size="25" font-weight="bold" fill="#222222">Model the chair</text>
+<text x="902" y="104" font-family="Arial, Helvetica, sans-serif" font-size="20" fill="#3A3A3A">Newton's laws for a 105 kg</text>
+<text x="902" y="130" font-family="Arial, Helvetica, sans-serif" font-size="20" fill="#3A3A3A">rider and chair give the</text>
+<text x="902" y="156" font-family="Arial, Helvetica, sans-serif" font-size="20" fill="#3A3A3A">torque each wheel needs.</text>
+<rect x="894" y="178" width="352" height="52" rx="6" fill="#EEF0F8"/>
+<text x="1070.0" y="211" text-anchor="middle" font-family="'Cambria Math', Cambria, 'Times New Roman', serif" font-size="21" fill="#222222"><tspan font-style="italic">τ</tspan><tspan baseline-shift="sub" font-size="68%">w</tspan> = (<tspan font-style="italic">m</tspan><tspan font-style="italic">r</tspan> / <tspan font-style="italic">N</tspan><tspan baseline-shift="sub" font-size="68%">d</tspan>)(<tspan font-style="italic">a</tspan> + <tspan font-style="italic">C</tspan><tspan baseline-shift="sub" font-size="68%">rr</tspan><tspan font-style="italic">g</tspan>) + <tspan font-style="italic">I</tspan><tspan baseline-shift="sub" font-size="68%">w</tspan><tspan font-style="italic">a</tspan> / <tspan font-style="italic">r</tspan></text>
+<text x="1070.0" y="270" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="25" font-weight="bold" fill="#2E3192">≈ 12 N·m per wheel</text>
+<line x1="408" y1="155.0" x2="438" y2="155.0" stroke="#2E3192" stroke-width="4"/>
+<polygon points="446,155.0 433,147.0 433,163.0" fill="#2E3192"/>
+<line x1="838" y1="155.0" x2="868" y2="155.0" stroke="#2E3192" stroke-width="4"/>
+<polygon points="876,155.0 863,147.0 863,163.0" fill="#2E3192"/>
+<rect x="20" y="350" width="380" height="270" rx="12" fill="#FFFFFF" stroke="#2E3192" stroke-width="2.5"/>
+<circle cx="54" cy="386" r="18" fill="#2E3192"/>
+<text x="54" y="393" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="21" font-weight="bold" fill="#FFFFFF">4</text>
+<text x="82" y="395" font-family="Arial, Helvetica, sans-serif" font-size="25" font-weight="bold" fill="#222222">Find the power</text>
+<text x="42" y="434" font-family="Arial, Helvetica, sans-serif" font-size="20" fill="#3A3A3A">Torque × wheel speed, as if at</text>
+<text x="42" y="460" font-family="Arial, Helvetica, sans-serif" font-size="20" fill="#3A3A3A">full speed the whole time, with</text>
+<text x="42" y="486" font-family="Arial, Helvetica, sans-serif" font-size="20" fill="#3A3A3A">25% lost in the drivetrain.</text>
+<rect x="34" y="508" width="352" height="52" rx="6" fill="#EEF0F8"/>
+<text x="210.0" y="541" text-anchor="middle" font-family="'Cambria Math', Cambria, 'Times New Roman', serif" font-size="21" fill="#222222"><tspan font-style="italic">P</tspan> = 2<tspan font-style="italic">τ</tspan><tspan baseline-shift="sub" font-size="68%">w</tspan><tspan font-style="italic">ω</tspan><tspan baseline-shift="sub" font-size="68%">w</tspan> / <tspan font-style="italic">η</tspan> = 2(12.1)(16.2) / 0.75</text>
+<text x="210.0" y="600" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="25" font-weight="bold" fill="#2E3192">≈ 522 W</text>
+<rect x="450" y="350" width="380" height="270" rx="12" fill="#FFFFFF" stroke="#2E3192" stroke-width="2.5"/>
+<circle cx="484" cy="386" r="18" fill="#2E3192"/>
+<text x="484" y="393" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="21" font-weight="bold" fill="#FFFFFF">5</text>
+<text x="512" y="395" font-family="Arial, Helvetica, sans-serif" font-size="25" font-weight="bold" fill="#222222">Find the current</text>
+<text x="472" y="434" font-family="Arial, Helvetica, sans-serif" font-size="20" fill="#3A3A3A">Divide power by the battery</text>
+<text x="472" y="460" font-family="Arial, Helvetica, sans-serif" font-size="20" fill="#3A3A3A">voltage, then round up for margin.</text>
+<rect x="464" y="508" width="352" height="52" rx="6" fill="#EEF0F8"/>
+<text x="640.0" y="541" text-anchor="middle" font-family="'Cambria Math', Cambria, 'Times New Roman', serif" font-size="21" fill="#222222"><tspan font-style="italic">I</tspan><tspan baseline-shift="sub" font-size="68%">avg</tspan> = <tspan font-style="italic">P</tspan> / <tspan font-style="italic">V</tspan> = 522 W / 48 V ≈ 10.9 A</text>
+<text x="640.0" y="600" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="25" font-weight="bold" fill="#2E3192">≈ 12 A average</text>
+<rect x="880" y="350" width="380" height="270" rx="12" fill="#2E3192" stroke="#2E3192" stroke-width="2.5"/>
+<circle cx="914" cy="386" r="18" fill="#FFFFFF"/>
+<text x="914" y="393" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="21" font-weight="bold" fill="#2E3192">6</text>
+<text x="942" y="395" font-family="Arial, Helvetica, sans-serif" font-size="25" font-weight="bold" fill="#FFFFFF">Size the battery</text>
+<text x="902" y="434" font-family="Arial, Helvetica, sans-serif" font-size="20" fill="#E6E8F5">Two hours at 12 A, using only</text>
+<text x="902" y="460" font-family="Arial, Helvetica, sans-serif" font-size="20" fill="#E6E8F5">80% of the pack so it's never</text>
+<text x="902" y="486" font-family="Arial, Helvetica, sans-serif" font-size="20" fill="#E6E8F5">drained flat.</text>
+<rect x="894" y="508" width="352" height="52" rx="6" fill="#4649A8"/>
+<text x="1070.0" y="541" text-anchor="middle" font-family="'Cambria Math', Cambria, 'Times New Roman', serif" font-size="21" fill="#FFFFFF"><tspan font-style="italic">C</tspan> = <tspan font-style="italic">t</tspan><tspan font-style="italic">I</tspan><tspan baseline-shift="sub" font-size="68%">avg</tspan> / DoD = (2 h)(12 A) / 0.8</text>
+<text x="1070.0" y="600" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="25" font-weight="bold" fill="#FFFFFF">30 Ah at 48 V</text>
+<line x1="408" y1="485.0" x2="438" y2="485.0" stroke="#2E3192" stroke-width="4"/>
+<polygon points="446,485.0 433,477.0 433,493.0" fill="#2E3192"/>
+<line x1="838" y1="485.0" x2="868" y2="485.0" stroke="#2E3192" stroke-width="4"/>
+<polygon points="876,485.0 863,477.0 863,493.0" fill="#2E3192"/>
+<path d="M 1070.0 296 V 310.0 Q 1070.0 320.0 1060.0 320.0 H 220.0 Q 210.0 320.0 210.0 330.0 V 334" fill="none" stroke="#2E3192" stroke-width="4"/>
+<polygon points="210.0,344 202.0,331 218.0,331" fill="#2E3192"/>
+<text x="640.0" y="678" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="17" fill="#555555">Assumptions: <tspan font-style="italic">m</tspan> = 105 kg rider + chair · <tspan font-style="italic">r</tspan> = 0.305 m · <tspan font-style="italic">N</tspan><tspan baseline-shift="sub" font-size="68%">d</tspan> = 2 driven wheels · <tspan font-style="italic">C</tspan><tspan baseline-shift="sub" font-size="68%">rr</tspan> = 0.002 · <tspan font-style="italic">η</tspan> = 0.75 · <tspan font-style="italic">ω</tspan><tspan baseline-shift="sub" font-size="68%">w</tspan> = 16.2 rad/s (155 rpm, top speed) · DoD = 80%</text>
+</svg>

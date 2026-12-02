@@ -598,6 +598,21 @@ class Tracker:
             return [Event(t, "cop-jump-live", None, raw=d.get("raw"))]
         if kind in ("regen-trip", "regen-reset"):
             return [Event(t, kind, None, **fields_of(d))]
+        # Flip stop (firmware 2026-12-01+, src/flip_detect.h).
+        if kind == "flip":
+            return [Event(t, "flip", d.get("src", "?"), tilt=fnum(d.get("tilt")), rate=fnum(d.get("rate")),
+                          trig=d.get("trig", "?"), tL=fnum(d.get("tL")), tR=fnum(d.get("tR")), mode=d.get("mode"))]
+        if kind == "would-disarm" and d.get("why") == "flip":
+            return [Event(t, "flip-would", d.get("src", "?"), tilt=fnum(d.get("tilt")), rate=fnum(d.get("rate")),
+                          trig=d.get("trig", "?"))]
+        if kind in ("flip-clear", "flip-blocked", "imu-disagree"):
+            return [Event(t, kind, None, **fields_of(d))]
+        if kind == "imu-state":
+            # imu-state <L|R> <old>><new>: o usable, n no level, s stale, x AHRS suspect
+            frm, _, to = (w[1] if len(w) > 1 else "?>?").partition(">")
+            return [Event(t, "imu-state", w[0] if w else "?", frm=frm, to=to)]
+        if kind == "imu-level":
+            return [Event(t, "imu-level", w[0] if w else "?", **fields_of(d))]
         if kind == "stop-guard":
             return [Event(t, "stop-guard", w[0] if w else "?", on=len(w) > 1 and w[1] == "on",
                           meas=fnum(d.get("meas")), cmd=fnum(d.get("cmd")))]

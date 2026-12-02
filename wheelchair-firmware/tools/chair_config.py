@@ -6,6 +6,7 @@ Run with Windows Python (the bridge listens on Windows localhost):
     python -X utf8 tools\chair_config.py set "braking current" -20 "max rpm" 3000
     python -X utf8 tools\chair_config.py save        # persist RAM settings to EEPROM
     python -X utf8 tools\chair_config.py revert      # drop unsaved RAM changes
+    python -X utf8 tools\chair_config.py imu-level   # flip stop: re-level the VESC IMUs (DISARM, still)
 
 Needs tools/chair_tap.py running (it owns the HC-06 and serves
 ws://127.0.0.1:8766). Stdlib only. Speaks the same COBS/CRC configuration
@@ -631,6 +632,29 @@ def cmd_simple(name, done_message):
     return run
 
 
+CMD_IMU_LEVEL = 0x50  # src/imu_tilt.h CmdImuLevel (config-protocol extension)
+
+
+def cmd_imu_level(link, args):
+    """Flip stop: take the chair's attitude now as level, at the next second the chair and
+    both VESC IMUs are still (DISARM only). The result arrives as DBG EVT imu-level lines."""
+    try:
+        r = link.request(CMD_IMU_LEVEL, read_only=False)
+    except ChairError as e:
+        if e.status == 3:
+            print("REFUSED imu-level: the chair's firmware predates the flip stop (charles/vesc-imu).",
+                  file=sys.stderr)
+            return 4
+        print(f"REFUSED imu-level: {e}.", file=sys.stderr)
+        return 3 if e.status == NOT_DISARMED else 4
+    had = [r.u8(), r.u8()]
+    r.done()
+    print("Level capture requested (" + ", ".join(f"{s}: {'re-level' if h else 'first level'}"
+                                                  for s, h in zip("LR", had)) + ").")
+    print("Keep the chair still on level ground for ~1 s; the tap log shows `DBG EVT ... imu-level L|R` when done.")
+    return 0
+
+
 def main(argv=None):
     # Windows Python writes cp1252 to a pipe; units like "1/s²" need UTF-8
     # (belt and braces for runs without -X utf8).
@@ -659,6 +683,8 @@ def main(argv=None):
     p.set_defaults(run=cmd_simple("save", "Saved. Settings marked for restart take effect at next power-on."))
     p = sub.add_parser("revert", help="discard unsaved RAM changes, reload saved settings (DISARM only)")
     p.set_defaults(run=cmd_simple("revert", "Reverted to the saved settings."))
+    p = sub.add_parser("imu-level", help="flip stop: take the chair's attitude now as level (DISARM, chair still)")
+    p.set_defaults(run=cmd_imu_level)
     args = ap.parse_args(argv)
     try:
         link = Link(args.host, args.port, verbose=args.verbose)

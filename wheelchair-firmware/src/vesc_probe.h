@@ -58,6 +58,25 @@ inline void ask(VescBus &bus, uint8_t vescId, uint8_t comm)
   bus.write(m);
 }
 
+// Ask one VESC a GET command with up to 5 argument bytes (still one short-buffer
+// frame: our id, 0 = reply, the command, the arguments). COMM_GET_IMU_DATA takes a
+// 2-byte field mask (vesc_decode.h).
+inline void askWith(VescBus &bus, uint8_t vescId, uint8_t comm, const uint8_t *args, uint8_t n)
+{
+  CAN_message_t m;
+  m.id = vescId | ((uint32_t)CAN_PROCESS_SHORT_BUFFER << 8);
+  m.flags.extended = 1;
+  if (n > 5)
+    n = 5;
+  m.len = 3 + n;
+  m.buf[0] = PROBE_CAN_ID;
+  m.buf[1] = 0;
+  m.buf[2] = comm;
+  for (uint8_t i = 0; i < n; ++i)
+    m.buf[3 + i] = args[i];
+  bus.write(m);
+}
+
 // Collect reply frames addressed to PROBE_CAN_ID. Returns true when a full
 // reply is ready in r (caller clears r.done after using it).
 inline bool handleFrame(const CAN_message_t &msg, Reply &r)

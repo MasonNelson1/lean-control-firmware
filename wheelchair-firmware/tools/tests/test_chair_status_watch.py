@@ -437,6 +437,51 @@ class StatusTest(TmpDir):
         self.assertIsNone(S["buttons"]["io_kind"])
         chair_status.render(S)
 
+    def test_flip_stop_alert_and_tilt_line(self):
+        log = Log()
+        for i in range(10):
+            log.second(i, 50 + i, mode="LEAN" if i < 5 else "DISARM")
+            for k, slot in enumerate((0.05, 0.25, 0.55, 0.75)):
+                ms = 5000 + int((i + slot) * 1000)
+                flipped = i >= 5
+                log.at(i + slot, f"DBG IMU {ms} tL={88.0 if flipped else 2.0:.1f} tR={87.0 if flipped else 1.5:.1f} "
+                                 f"rL=3 rR=2 st=oo{1 if flipped else 0}")
+            log.at(i + 0.9, f"DBG IMUREF L=0.0/0.0/1.0 R=0.7/0.0/0.714 eL=0.5 eR=0.7 "
+                            f"aL=1.00 aR=1.00 gL=0.5 gR=0.6 capL={40 + i} capR={41 + i} nL={100 + 10 * i}/{99 + 10 * i}/1 "
+                            f"nR={100 + 10 * i}/{98 + 10 * i}/{2 + (i >= 7)} latL=4 latR=5 trips={int(i >= 5)}")
+        log.at(4.95, "DBG EVT 9950 flip tilt=46.0 rate=40 src=both trig=tilt tL=46.0 tR=47.2 rL=40 rR=41 mode=LEAN")
+        log.at(4.95, "DBG EVT 9950 brake-latch on why=flip")
+        log.at(4.96, "DBG EVT 9960 mode DISARM sel=DISARM why=flip")
+        log.at(6.5, "DBG EVT 11500 flip-blocked btn=lean why=tilted tL=88.0 tR=87.0")
+        log.at(7.5, "DBG EVT 12500 imu-state R o>x")
+        log.write(self.path())
+        S = self.status(("last", 9))
+        kinds = [a["kind"] for a in S["alerts"]]
+        self.assertEqual(kinds[0], "flip")
+        self.assertIn("imu-state", kinds)
+        f = S["alerts"][0]
+        self.assertEqual((f["src"], f["tilt"], f["trig"]), ("both", 46.0, "tilt"))
+        t = S["tilt"]
+        self.assertEqual(t["tilt"], [88.0, 87.0])
+        self.assertTrue(t["flip_latched"])
+        self.assertEqual(t["state"], ["o", "o"])
+        self.assertEqual(t["polls_lost_window"], [0, 1])
+        text = chair_status.render(S)
+        self.assertIn("FLIP STOP", text.splitlines()[2])
+        tilt = [l for l in text.splitlines() if l.startswith("Tilt")][0]
+        self.assertIn("L/R 88.0/87.0°", tilt)
+        self.assertIn("FLIP LATCHED", tilt)
+        json.dumps(S)
+
+    def test_no_imu_lines_says_so(self):
+        log = Log()
+        for i in range(5):
+            log.second(i, 50 + i)
+        log.write(self.path())
+        S = self.status(("last", 4))
+        self.assertIsNone(S["tilt"])
+        self.assertIn("Tilt      no DBG IMU", chair_status.render(S))
+
     def test_cop_jump_live_is_noted_not_an_alert(self):
         log = Log()
         for i in range(10):
@@ -538,6 +583,26 @@ class WatchTest(unittest.TestCase):
         self.assertIn("safety brake ON (seat-empty)", out[0])
         self.assertIn("SENSOR FAULT rail-disarm", out[0])
         self.assertIn("VESC L FAULT ABS_OVER_CURRENT", out[1])
+
+    def test_flip_stop_in_the_mode_burst(self):
+        log = Log()
+        log.second(0, 10, mode="LEAN")
+        log.at(1.10, "DBG EVT 6110 flip tilt=52.0 rate=130 src=both trig=rate tL=52.0 tR=53.0 rL=130 rR=135 mode=LEAN")
+        log.at(1.10, "DBG EVT 6110 brake-latch on why=flip")
+        log.at(1.10, "Mode: DISARM")
+        log.at(1.11, "DBG EVT 6110 mode DISARM sel=DISARM why=flip")
+        log.second(1.2, 11, mode="DISARM")
+        log.at(2.5, "DBG EVT 7500 flip-blocked btn=remote why=not-lean tL=80.0 tR=81.0")
+        log.at(3.5, "DBG EVT 8500 imu-level L why=request before=12.0 err=0.4 up=0.000/0.000/1.000")
+        log.second(3.6, 12, mode="DISARM")
+        out = self.run_watch(log)
+        self.check_lines(out)
+        self.assertEqual(len(out), 3, out)
+        self.assertIn("FLIP STOP tilt 52° rate 130°/s src both trig rate", out[0])
+        self.assertIn("mode LEAN→DISARM (flip)", out[0])
+        self.assertIn("safety brake ON (flip)", out[0])
+        self.assertIn("remote press ignored (not-lean", out[1])
+        self.assertIn("IMU L levelled (request; was 12.0°)", out[2])
 
     def test_cop_jump_live_is_its_own_line(self):
         log = Log()

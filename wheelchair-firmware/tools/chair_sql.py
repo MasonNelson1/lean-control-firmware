@@ -49,12 +49,21 @@ Tables (SQLite, in memory, rebuilt on every call):
          k (p press, b bounce, g glitch), mode, imL/imR (motor A), iinL/iinR (battery A),
          rpmL/rpmR, vin: what the chair was doing when the pulse started
   evt    'DBG EVT' events: time_ms, kind (btn, select, mode, rail-disarm, cop-jump, cal-press,
-         cal-end, profile, settings, regen-trip, regen-reset), detail
+         cal-end, profile, settings, regen-trip, regen-reset, flip, ...), detail
   batt   1 Hz 'DBG BATT' (regen limit test): lim (regen limit per side in force, A), rbL/rbR
          (l_in_current_min read back, A, -1 none), iinMinL/R (most negative battery current this
          second = peak regen, A), vinMaxL/R (highest input voltage this second), vmin2s (trip
          reference: bus minimum over the last 2 s at rest or in regen, discharge sag excluded),
          trips (suspected protection trips since boot)
+  imu    ~4 Hz 'DBG IMU' (flip stop, firmware 2026-12-01+): time_ms, tL/tR (tilt from the captured
+         level, deg; -1 = no level yet), rL/rR (tilt rate, deg/s: gyro across gravity), stL/stR
+         (o usable, n no level yet, s stale, x AHRS suspect), flip (1 = flip latched)
+  imuref 1 Hz 'DBG IMUREF': refL*/refR* (level reference, unit gravity in the VESC's frame; 0 = none),
+         errL/R (AHRS vs accelerometer, deg), accL/R (|accel|, g),
+         gyroL/R (|gyro|, deg/s), capL/R (s since the level capture, -1 none), asked/replies/lost
+         per side (GET_IMU_DATA polls), latL/R (slowest reply this second, ms), trips (flips since boot)
+  Flip events are in evt: flip, flip-clear, flip-blocked, imu-level, imu-state, imu-disagree,
+  would-disarm (why=flip with FLIP_STOP_ENABLED false).
 Output is capped at 80 rows; aggregate with GROUP BY CAST(s/N AS INT) for trends.
 """
 
@@ -126,9 +135,18 @@ KV = {
         ("src", ["src"]), ("us", ["us"]), ("q", ["q"]), ("k", ["k"]), ("mode", ["mode"]), ("imL", ["imL"]),
         ("imR", ["imR"]), ("iinL", ["iinL"]), ("iinR", ["iinR"]), ("rpmL", ["rpmL"]), ("rpmR", ["rpmR"]),
         ("vin", ["vin"])]),
+    "DBG IMU ": ("imu", 4, [
+        ("tL", ["tL"]), ("tR", ["tR"]), ("rL", ["rL"]), ("rR", ["rR"]),
+        ("st", ["stL", "stR", "flip"], lambda v: list(v) if len(v) == 3 else None)]),
+    "DBG IMUREF ": ("imuref", 2, [
+        ("L", ["refLx", "refLy", "refLz"], slash(3)), ("R", ["refRx", "refRy", "refRz"], slash(3)),
+        ("eL", ["errL"]), ("eR", ["errR"]), ("aL", ["accL"]), ("aR", ["accR"]), ("gL", ["gyroL"]), ("gR", ["gyroR"]),
+        ("capL", ["capL"]), ("capR", ["capR"]), ("nL", ["askedL", "repliesL", "lostL"], slash(3)),
+        ("nR", ["askedR", "repliesR", "lostR"], slash(3)), ("latL", ["latL"]), ("latR", ["latR"]),
+        ("trips", ["trips"])]),
 }
 # These lines carry the firmware ms as their first word: a time_ms column first.
-TIMED = {"DBG BTN "}
+TIMED = {"DBG BTN ", "DBG IMU "}
 
 
 def kv_row(text, need, spec):

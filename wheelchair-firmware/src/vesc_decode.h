@@ -1,6 +1,7 @@
 #pragma once
 #include <stdint.h>
 #include <stddef.h>
+#include <math.h>
 
 // ============================================================
 // VESC decoders with no hardware dependency (unit-tested on the host in
@@ -209,6 +210,86 @@ inline bool vescDecodeValues(const uint8_t *p, uint16_t len, VescValues &out)
     v.voltageD = f32(1e3f);
     v.voltageQ = f32(1e3f);
     v.status = p[i++];
+  }
+  out = v;
+  return true;
+}
+
+// ------------------------------------------------------------
+// COMM_GET_IMU_DATA reply (vedderb/bldc release_6_06):
+//   datatypes.h:1008      COMM_GET_IMU_DATA = 65
+//   comm/commands.c:1076  request = [65, mask uint16 big-endian]; reply = [65, mask
+//                         uint16, then one float32_auto per set mask bit, in bit order
+//                         0..15, then controller id u8] (commands.c:1082-1154)
+//   bits: 0-2 roll/pitch/yaw (rad, imu/ahrs.c:300-305), 3-5 accel x/y/z (g),
+//         6-8 gyro x/y/z (deg/s), 9-11 mag, 12-15 quaternion q0..q3
+//   units: imu/bmi160_wrapper.c:143-149 (accel +-16 g, gyro +-2000 deg/s), after the
+//          VESC's rot_roll/pitch/yaw (all 0 on ours) and offsets (imu/imu.c:566-595)
+//   float32_auto: util/buffer.c:123 (encode); decoded below like buffer_get_float32_auto.
+// ------------------------------------------------------------
+const uint8_t VESC_COMM_GET_IMU_DATA = 65;
+const uint16_t VESC_IMU_ROLL = 1u << 0, VESC_IMU_PITCH = 1u << 1, VESC_IMU_YAW = 1u << 2;
+const uint16_t VESC_IMU_ACC = 7u << 3;  // x, y, z
+const uint16_t VESC_IMU_GYRO = 7u << 6; // x, y, z
+const uint16_t VESC_IMU_MAG = 7u << 9;
+const uint16_t VESC_IMU_QUAT = 15u << 12;
+// What the flip detector uses: roll and pitch (the AHRS gravity direction), accel and
+// gyro. 8 floats: a 36-byte reply (6 FILL_RX_BUFFER frames + PROCESS_RX_BUFFER).
+const uint16_t VESC_IMU_MASK_TILT = VESC_IMU_ROLL | VESC_IMU_PITCH | VESC_IMU_ACC | VESC_IMU_GYRO;
+
+inline float vescF32Auto(const uint8_t *p)
+{
+  const uint32_t res = (uint32_t)vescBe32(p);
+  int e = (res >> 23) & 0xFF;
+  const uint32_t sigI = res & 0x7FFFFF;
+  float sig = 0.0f;
+  if (e != 0 || sigI != 0)
+  {
+    sig = (float)sigI / (8388608.0f * 2.0f) + 0.5f;
+    e -= 126;
+  }
+  if (res & (1u << 31))
+    sig = -sig;
+  return ldexpf(sig, e);
+}
+
+struct VescImu
+{
+  uint16_t mask;             // the fields present (as echoed by the VESC)
+  float roll, pitch, yaw;    // rad
+  float acc[3];              // g
+  float gyro[3];             // deg/s
+  float mag[3];
+  float q[4];
+  bool haveId;
+  uint8_t controllerId;
+};
+
+// p[0] must be COMM_GET_IMU_DATA. False when shorter than its own mask promises.
+inline bool vescDecodeImu(const uint8_t *p, uint16_t len, VescImu &out)
+{
+  if (len < 3 || p[0] != VESC_COMM_GET_IMU_DATA)
+    return false;
+  VescImu v{};
+  v.mask = (uint16_t)(((uint16_t)p[1] << 8) | p[2]);
+  int n = 0;
+  for (int b = 0; b < 16; ++b)
+    n += (v.mask >> b) & 1;
+  if (len < 3 + 4 * n)
+    return false;
+  float *slots[16] = {&v.roll, &v.pitch, &v.yaw, &v.acc[0], &v.acc[1], &v.acc[2], &v.gyro[0], &v.gyro[1],
+                      &v.gyro[2], &v.mag[0], &v.mag[1], &v.mag[2], &v.q[0], &v.q[1], &v.q[2], &v.q[3]};
+  uint16_t i = 3;
+  for (int b = 0; b < 16; ++b)
+    if (v.mask & (1u << b))
+    {
+      *slots[b] = vescF32Auto(p + i);
+      i += 4;
+    }
+  if (len > i)
+  {
+    v.haveId = true;
+    v.controllerId = p[i];
   }
   out = v;
   return true;

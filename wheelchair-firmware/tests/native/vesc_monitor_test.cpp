@@ -288,6 +288,68 @@ int main()
     assert(vescTxFailures() == before + 1);
   }
 
-  printf("vesc monitor: status frames, real config reassembly, poll schedule, faults, line formats\n");
+  // ---- IMU poll (enableImu): GET_IMU_DATA with the tilt mask, between the values
+  // polls, alternating sides, one reply in flight; a 36-byte reply over the long-buffer path.
+  {
+    VescBus bus;
+    vescmon::Monitor mon;
+    mon.enableImu(true);
+    fakeMillis = 5000;
+    mon.update(bus, fakeMillis, 2, 26, true); // values poll first (left)
+    assert(bus.sent.size() == 1 && bus.sent[0].buf[2] == VESC_COMM_GET_VALUES);
+    assert(mon.onReply(reply(2, valuesReply(0, 0)), 5003));
+    mon.update(bus, 5004, 2, 26, true); // then an IMU poll (left)
+    assert(bus.sent.size() == 2);
+    const CAN_message_t &ask = bus.sent[1];
+    assert((ask.id & 0xFF) == 2 && ((ask.id >> 8) & 0xFF) == vescprobe::CAN_PROCESS_SHORT_BUFFER);
+    assert(ask.len == 5 && ask.buf[0] == vescprobe::PROBE_CAN_ID && ask.buf[1] == 0 &&
+           ask.buf[2] == VESC_COMM_GET_IMU_DATA && ask.buf[3] == 0x01 && ask.buf[4] == 0xFB);
+    assert(mon.imu(0).asked == 1 && mon.busy(5004));
+    mon.update(bus, 5040, 2, 26, true); // still waiting: nothing more
+    assert(bus.sent.size() == 2);
+
+    // The reply as commands.c builds it (float32_auto of IEEE-exact values is bit-identical).
+    std::vector<uint8_t> b = {VESC_COMM_GET_IMU_DATA, 0x01, 0xFB};
+    auto f32 = [&](float v) { uint32_t u; memcpy(&u, &v, 4); for (int s = 24; s >= 0; s -= 8) b.push_back((u >> s) & 0xFF); };
+    for (float v : {0.25f, -0.5f, 0.0f, 0.0f, 1.0f, 2.0f, -4.0f, 8.0f})
+      f32(v);
+    b.push_back(2);
+    assert(b.size() == 36);
+    vescprobe::Reply r;
+    assert(feed(vescSendBuffer(2, b.data(), b.size()), r) && r.crcOk && r.len == 36);
+    assert(mon.onReply(r, 5010));
+    const vescmon::ImuSide &imu = mon.imu(0);
+    assert(imu.have && imu.seq == 1 && imu.replies == 1 && imu.lastMs == 5010 && imu.latencyMaxMs == 6);
+    assert(imu.imu.roll == 0.25f && imu.imu.pitch == -0.5f && imu.imu.acc[2] == 1.0f && imu.imu.gyro[0] == 2.0f &&
+           imu.imu.gyro[2] == 8.0f);
+    assert(!mon.busy(5010));
+
+    // Next IMU poll after IMU_PERIOD_MS goes to the right; unanswered, it counts lost on the IMU side only.
+    mon.update(bus, 5004 + vescmon::IMU_PERIOD_MS, 2, 26, true);
+    assert(bus.sent.size() == 3 && (bus.sent[2].id & 0xFF) == 26 && bus.sent[2].buf[2] == VESC_COMM_GET_IMU_DATA);
+    const uint32_t lostAt = 5004 + vescmon::IMU_PERIOD_MS + vescmon::REPLY_WAIT_MS;
+    mon.update(bus, lostAt, 2, 26, true);
+    assert(mon.imu(1).bad == 1 && mon.side(1).bad == 0);
+    // A reply whose mask lacks a field we need is counted bad, not used.
+    std::vector<uint8_t> partial = {VESC_COMM_GET_IMU_DATA, 0x00, 0x03};
+    for (int i = 0; i < 8; ++i)
+      partial.push_back(0);
+    assert(mon.onReply(reply(26, partial), lostAt + 1));
+    assert(mon.imu(1).bad == 2 && !mon.imu(1).have);
+
+    // Off by default: a plain monitor never asks for IMU data.
+    VescBus quiet;
+    vescmon::Monitor plain;
+    for (uint32_t t = 9000; t < 10000; t += 5)
+    {
+      plain.update(quiet, t, 2, 26, true);
+      if (plain.busy(t))
+        plain.onReply(reply(quiet.sent.back().id & 0xFF, valuesReply(0, 0)), t + 2);
+    }
+    for (const auto &m : quiet.sent)
+      assert(m.buf[2] == VESC_COMM_GET_VALUES);
+  }
+
+  printf("vesc monitor: status frames, real config reassembly, poll schedule, IMU poll, faults, line formats\n");
   return 0;
 }

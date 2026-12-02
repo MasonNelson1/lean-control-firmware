@@ -174,6 +174,90 @@ int main()
   assert(strcmp(vescFaultName(30), "UNKNOWN") == 0);
   assert(strcmp(vescFaultName(255), "UNKNOWN") == 0);
 
-  printf("vesc decode: status 1-5, GET_VALUES (full and short), fault names\n");
+  // ---- COMM_GET_IMU_DATA, built exactly as commands.c (6.06, :1076-1154) builds it,
+  // with the VESC's own float32_auto encoder (util/buffer.c:123, copied below).
+  {
+    struct Vesc
+    {
+      std::vector<uint8_t> b;
+      void append_uint16(uint16_t v) { b.push_back(v >> 8); b.push_back(v & 0xFF); }
+      void append_uint32(uint32_t v) { for (int s = 24; s >= 0; s -= 8) b.push_back((v >> s) & 0xFF); }
+      void append_float32_auto(float number)
+      {
+        if (fabsf(number) < 1.5e-38f)
+          number = 0.0f;
+        int e = 0;
+        float sig = frexpf(number, &e);
+        float sig_abs = fabsf(sig);
+        uint32_t sig_i = 0;
+        if (sig_abs >= 0.5f)
+        {
+          sig_i = (uint32_t)((sig_abs - 0.5f) * 2.0f * 8388608.0f);
+          e += 126;
+        }
+        uint32_t res = (((uint32_t)e & 0xFF) << 23) | (sig_i & 0x7FFFFF);
+        if (sig < 0)
+          res |= 1U << 31;
+        append_uint32(res);
+      }
+    };
+    // All 16 fields, values chosen to cover sign, tiny, zero and large.
+    const float all[16] = {0.5236f, -1.2f, 3.0f, 0.012f, -0.998f, 1.0f, -250.5f, 0.0f, 1999.9f,
+                           1e-3f, -42.0f, 7.0f, 0.70710678f, -0.70710678f, 1e-30f, -1.0f};
+    auto build = [&](uint16_t mask, uint8_t id, bool withId) {
+      Vesc v;
+      v.b.push_back(VESC_COMM_GET_IMU_DATA);
+      v.append_uint16(mask);
+      for (int bit = 0; bit < 16; ++bit)
+        if (mask & (1u << bit))
+          v.append_float32_auto(all[bit]);
+      if (withId)
+        v.b.push_back(id);
+      return v.b;
+    };
+    // Relative precision of float32_auto: 23 bits of mantissa.
+    auto near = [](float a, float b) { return fabsf(a - b) <= 1e-6f * fmaxf(1.0f, fabsf(b)); };
+
+    const auto full = build(0xFFFF, 26, true);
+    assert(full.size() == 3 + 64 + 1);
+    VescImu m;
+    assert(vescDecodeImu(full.data(), full.size(), m));
+    assert(m.mask == 0xFFFF && m.haveId && m.controllerId == 26);
+    const float got[16] = {m.roll, m.pitch, m.yaw, m.acc[0], m.acc[1], m.acc[2], m.gyro[0], m.gyro[1],
+                           m.gyro[2], m.mag[0], m.mag[1], m.mag[2], m.q[0], m.q[1], m.q[2], m.q[3]};
+    for (int i = 0; i < 16; ++i)
+      assert(near(got[i], all[i]));
+
+    // The flip detector's request: roll, pitch, accel, gyro (0x01FB), a 36-byte reply.
+    assert(VESC_IMU_MASK_TILT == 0x01FB);
+    const auto tilt = build(VESC_IMU_MASK_TILT, 2, true);
+    assert(tilt.size() == 36);
+    VescImu t;
+    assert(vescDecodeImu(tilt.data(), tilt.size(), t));
+    assert(t.mask == VESC_IMU_MASK_TILT && t.controllerId == 2);
+    assert(near(t.roll, all[0]) && near(t.pitch, all[1]) && t.yaw == 0.0f);
+    assert(near(t.acc[0], all[3]) && near(t.acc[1], all[4]) && near(t.acc[2], all[5]));
+    assert(near(t.gyro[0], all[6]) && t.gyro[1] == 0.0f && near(t.gyro[2], all[8]));
+    assert(t.mag[0] == 0.0f && t.q[0] == 0.0f);
+
+    // No controller id byte: still decodes. One byte short of the floats: rejected.
+    const auto noId = build(VESC_IMU_MASK_TILT, 0, false);
+    assert(vescDecodeImu(noId.data(), noId.size(), t) && !t.haveId);
+    assert(!vescDecodeImu(noId.data(), noId.size() - 1, t));
+    // Wrong command byte, or too short for the mask itself.
+    auto wrong = tilt;
+    wrong[0] = VESC_COMM_GET_VALUES;
+    assert(!vescDecodeImu(wrong.data(), wrong.size(), t));
+    assert(!vescDecodeImu(tilt.data(), 2, t));
+    // Exact round trips of a few hand-checked encodings.
+    const uint8_t one[4] = {0x3F, 0x80, 0x00, 0x00}; // 1.0: e=127 (126 + 1), sig 0.5 -> sig_i 0
+    assert(vescF32Auto(one) == 1.0f);
+    const uint8_t minusTwo[4] = {0xC0, 0x00, 0x00, 0x00};
+    assert(vescF32Auto(minusTwo) == -2.0f);
+    const uint8_t zero[4] = {0, 0, 0, 0};
+    assert(vescF32Auto(zero) == 0.0f);
+  }
+
+  printf("vesc decode: status 1-5, GET_VALUES (full and short), fault names, GET_IMU_DATA\n");
   return 0;
 }

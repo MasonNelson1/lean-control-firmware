@@ -96,6 +96,40 @@ class ChairToolsTest(unittest.TestCase):
         # The 20 Hz motor line stays out of msg; the rest are kept as text too.
         self.assertEqual(db.execute("SELECT COUNT(*) FROM msg WHERE kind = 'DBG' AND text LIKE 'DBG M %'").fetchone(), (0,))
 
+    def test_imu_tables_empty_on_old_logs(self):
+        db = chair_sql.load(self.path)
+        self.assertEqual(db.execute("SELECT COUNT(*) FROM imu").fetchone(), (0,))
+        self.assertEqual(db.execute("SELECT COUNT(*) FROM imuref").fetchone(), (0,))
+
+    def test_imu_tables(self):
+        # Formats from src/main.cpp publishImuLine / publishImuRefLine and updateFlip.
+        lines = [
+            "DBG IMU 70000 tL=-1.0 tR=-1.0 rL=0 rR=0 st=nn0",
+            "DBG IMU 70250 tL=2.1 tR=1.8 rL=3 rR=4 st=oo0",
+            "DBG IMU 71250 tL=87.5 tR=88.0 rL=12 rR=11 st=os1",
+            "DBG IMU tL=2.1 tR=1.8",                             # clipped: no ms
+            "DBG IMU 71500 tL=2.1 tR=1.8 rL=3 DBG IMU 71501 tL=1",  # run-in
+            "DBG IMUREF L=0.012/-0.998/0.054 R=0.700/0.000/0.714 "
+            "eL=0.4 eR=0.6 aL=1.00 aR=1.01 gL=0.9 gR=1.4 capL=12 capR=-1 nL=100/98/2 nR=100/100/0 latL=4 latR=5 trips=1",
+            "DBG EVT 71200 flip tilt=86.0 rate=40 src=both trig=tilt tL=86.0 tR=87.1 rL=40 rR=41 mode=LEAN",
+        ]
+        fd, path = tempfile.mkstemp(suffix=".csv")
+        with os.fdopen(fd, "w") as f:
+            f.write(HEADER + "\n")
+            for i, line in enumerate(lines):
+                f.write(f"12:00:{i:02d}.000,{line}\n")
+        try:
+            db = chair_sql.load(path)
+            self.assertEqual(db.execute("SELECT time_ms, tL, tR, rL, rR, stL, stR, flip FROM imu ORDER BY s").fetchall(),
+                             [(70000, -1, -1, 0, 0, "n", "n", 0), (70250, 2.1, 1.8, 3, 4, "o", "o", 0),
+                              (71250, 87.5, 88, 12, 11, "o", "s", 1)])
+            self.assertEqual(db.execute("SELECT refLy, refRz, errR, accR, gyroL, capL, capR, askedL, lostL, "
+                                        "repliesR, latR, trips FROM imuref").fetchone(),
+                             (-0.998, 0.714, 0.6, 1.01, 0.9, 12, -1, 100, 2, 100, 5, 1))
+            self.assertEqual(db.execute("SELECT kind FROM evt").fetchone(), ("flip",))
+        finally:
+            os.remove(path)
+
     def test_summary_shows_vesc_health(self):
         chair_summary.PATH = self.path
         out = io.StringIO()

@@ -54,6 +54,7 @@ run_native() {
     native bench_test          -I src tests/native/bench_test_test.cpp
     native regen_limit         -I src -I tests/native tests/native/regen_limit_test.cpp
     native button_guard        -I src tests/native/button_guard_test.cpp src/ModeStateMachine.cpp
+    native imu_flip            -I src tests/native/imu_flip_test.cpp
     native telemetry           -I tests/native/telemetry_stubs -I src tests/native/telemetry_test.cpp \
                                src/telemetry/TelemetryFrame.cpp src/telemetry/Telemetry.cpp
     native lean_normalization  "${LEAN_INC[@]}" tests/native/lean_normalization_test.cpp \

@@ -67,6 +67,8 @@ NATIVE = [  # (name, include dirs, sources)
     ("mode_state_machine", ["src"], ["tests/native/mode_state_machine_test.cpp", "src/ModeStateMachine.cpp"]),
     ("bench_test", ["src"], ["tests/native/bench_test_test.cpp"]),
     ("regen_limit", ["src", "tests/native"], ["tests/native/regen_limit_test.cpp"]),
+    ("button_guard", ["src"], ["tests/native/button_guard_test.cpp", "src/ModeStateMachine.cpp"]),
+    ("imu_flip", ["src"], ["tests/native/imu_flip_test.cpp"]),
     ("telemetry", ["tests/native/telemetry_stubs", "src"],
      ["tests/native/telemetry_test.cpp", "src/telemetry/TelemetryFrame.cpp", "src/telemetry/Telemetry.cpp"]),
     ("lean_normalization", LEAN_INC, ["tests/native/lean_normalization_test.cpp", *LEAN_SRC, *SETTINGS_SRC]),

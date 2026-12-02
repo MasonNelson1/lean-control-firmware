@@ -95,8 +95,28 @@ class Watch:
         k = e.kind
         if k == "glitch":
             self._glitch(e)
-        elif k in ("mode", "brake", "sensor-disarm", "regen-set"):
+        elif k in ("mode", "brake", "sensor-disarm", "regen-set", "flip"):
             self._burst(e)
+        elif k == "flip-would":
+            d = e.data
+            self.say(e.t, f"flip detected (log only) tilt {self._n(d['tilt'], '.0f')}° rate {self._n(d['rate'], '.0f')}°/s "
+                          f"src {e.key} trig {d['trig']}")
+        elif k == "flip-clear":
+            self.say(e.t, f"flip latch cleared by LEAN (tilt L {e.data.get('tL')}° R {e.data.get('tR')}°)")
+        elif k == "flip-blocked":
+            d = e.data
+            self.say(e.t, f"flip latched: {d.get('btn')} press ignored ({d.get('why')}, tilt L {d.get('tL')}° "
+                          f"R {d.get('tR')}°)")
+        elif k == "imu-disagree":
+            self.say(e.t, f"IMUs DISAGREE on tilt: L {e.data.get('tL')}° R {e.data.get('tR')}°")
+        elif k == "imu-level":
+            if e.key == "request":
+                self.say(e.t, "IMU level capture requested")
+            else:
+                self.say(e.t, f"IMU {e.key} levelled ({e.data.get('why', '?')}; was {e.data.get('before')}°)")
+        elif k == "imu-state" and (e.data["to"] == "x" or (e.data["to"] == "s" and e.data["frm"] == "o")):
+            self.say(e.t, f"IMU {e.key} out of the flip check: "
+                          + ("AHRS disagrees with its accelerometer" if e.data["to"] == "x" else "no replies"))
         elif k == "fault":
             d = e.data
             where = (f"on {d['vin']:.1f} V standby (battery off)" if d.get("standby") else "at power-up")
@@ -267,6 +287,9 @@ class Watch:
                 parts.append(f"safety brake {'ON' if d['on'] else 'off'} ({d['why']})")
             elif e.kind == "sensor-disarm":
                 parts.append(f"SENSOR FAULT {e.key} raw={d.get('raw')}")
+            elif e.kind == "flip":
+                parts.append(f"FLIP STOP tilt {self._n(d['tilt'], '.0f')}° rate {self._n(d['rate'], '.0f')}°/s "
+                             f"src {e.key} trig {d['trig']}")
             elif e.kind == "regen-set":
                 parts.append(f"regen limit {d.get('set')} A id={d.get('id')} read-back {d.get('readback')}")
         text = "; ".join("mode " + "→".join(p) if isinstance(p, list) else p for p in parts)

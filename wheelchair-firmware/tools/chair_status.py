@@ -460,10 +460,11 @@ def build(args):
                      f"MAX(vin{il}) FROM motor")
         vv = q1(db, "SELECT fault, faults, lastFault, lost, replies, age FROM vval WHERE side=? ORDER BY s DESC LIMIT 1",
                 (side,))
-        peak_i = max([x for x in (pk[0] if pk else None, pk[1] if pk else None, mpk[0] if mpk else None)
-                      if x is not None], default=None)
-        iin_lo = min([x for x in (pk[2] if pk else None, mpk[1] if mpk else None) if x is not None], default=None)
-        iin_hi = max([x for x in (pk[3] if pk else None, mpk[2] if mpk else None) if x is not None], default=None)
+        def nums(*xs):  # a clipped line can leave text in a numeric column
+            return [x for x in xs if isinstance(x, (int, float))]
+        peak_i = max(nums(pk[0] if pk else None, pk[1] if pk else None, mpk[0] if mpk else None), default=None)
+        iin_lo = min(nums(pk[2] if pk else None, mpk[1] if mpk else None), default=None)
+        iin_hi = max(nums(pk[3] if pk else None, mpk[2] if mpk else None), default=None)
         vesc[side] = {
             "status_age_ms": (v[8] if v[8] is not None else v[0]) if v else None,
             "vin": v[1] if v else None, "current": v[2] if v else None, "iin": v[3] if v else None,

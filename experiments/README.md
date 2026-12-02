@@ -49,6 +49,9 @@ paralyzed from the waist down.
 | E5 | 2026-11-21 | Mason, back sensor moved to B5, sweep | `data/2026-11-21-E5-B5-sweep.csv`, chart `E5-vs-S1.html` |
 | E6 | 2026-11-21 | Mason, back sensor at B6, sweeps with reps (back ×3) | `data/2026-11-21-E6-B6-sweep.csv`, chart `E6-B2-B5-B6.html` |
 | E4 | 2026-11-21 | Mason, all four sensors raw (new firmware), no plate bolts, wheels on | `data/2026-11-21-E4-mason-four-sensors.csv`, chart `E4-four-sensors.html` |
+| E13 | 2026-12-01 | Sensor channel identification after a rewire | `data/2026-12-01-E13-*.csv` |
+| E14 | 2026-12-01 | Left/right swinging after the rewire: electrical noise, not code or the plate | `wheelchair-firmware/logs/sessions/2026-12-01-182337.csv.gz` |
+| E15 | 2026-12-01 | Braking on the court: regen and motor limits, speed-loop kp, the rider's forward lurch, braking lean compensation | `wheelchair-firmware/logs/sessions/2026-12-01-*.csv.gz` |
 
 Charts: `E2-E3-compare.html` (E2 vs E3 by lean type, same axes) and `E2-E3-leans.html` (time series).
 
@@ -424,3 +427,50 @@ Runs the E9 sweep through the firmware's corner math (constants read from `lean_
 - Not present on 11/22: in 16.4 min of LEAN driving on the court the lean reading moved more than 0.75" between 20 Hz samples in 0.03 % of samples; tonight 1.5–6.6 % on every build, including the 11/22 code. There is no empty-seat, controllers-driving recording from 11/22 to compare directly (the 16:44–16:48 windows that day were on USB power with the VESCs in under-voltage).
 - The median of 3 (`aa6d0f1`) roughly halves the jumps and does not make the chair rideable: 20:58–21:01, after the wires were moved, the steering sat at full left or right 34 % of the time.
 **Open:** where it gets in (board-to-controller ground, the amplifiers' 5 V, or pickup on the sensor cables). Next: a fast ADC burst capture per pin with one controller driving at a time, and a resistance check of the board ground to the right VESC and battery negative.
+
+## E15: braking on the court: regen limit, motor limit, speed-loop gain, and the rider's forward lurch (2026-12-01, 21:39–22:54)
+**Setup:** gym court, rider Mason, corner layout, LEAN, speed knob 4 from 21:46 on (it was moved 1 → 3 → 4 in the first minutes). Pack mid-charge, 53.1–53.4 V at rest all night. Start: firmware `fe478f94` (`charles/dev-setup` at `aa6d0f1`), VESCs at `l_current_min` −20 A, `s_pid_kp` 0.004, regen 3 A per side. The session began as low-speed tuning and turned to braking when the court opened.
+**Data:** full tap logs `wheelchair-firmware/logs/sessions/2026-12-01-182337.csv.gz` (to 22:01:45), `2026-12-01-220259.csv.gz` (22:03:22–22:09:40), `2026-12-01-221017.csv.gz` (22:10:24–22:56:13). VESC snapshots before each write: `wheelchair-firmware/logs/vesc-snapshots/2026-12-01-22*.json`.
+**Spec:** braking is **Spec P**: a controlled stop from maximum speed (11 mph, 4.92 m/s) in 3.0 s or less on a clean indoor court. `brake_report.py` grades every stop against Spec B's 0.5 s, which is about the commanded speed after a fault, not physical stopping; its `B` column is the wrong yardstick for these stops.
+
+**Protocol and results, in order.** Each set: full-speed straight stops by leaning back, then DISARM. "Pack" = peak battery charge current, both VESCs summed. No battery trip and no VESC fault in any set.
+
+| Wall time | Motor limit / kp / regen per side / compensation | Stops | Result | Pack peak, bus peak |
+|---|---|---|---|---|
+| 21:46:32–21:46:53 | −20 A / 0.004 / 3 A / none | 3 from 4.0–4.3 m/s | 7.2–7.7 m, mean 1.4–1.6 m/s² | 7.5 A, 53.8 V |
+| 21:50:49–21:52:41 | −20 / 0.004 / 5 A | 4 from 4.4–5.0 | 6.3–7.8 m, mean 1.8–1.9 | 10.5 A, 54.0 V |
+| 21:56:49–21:58:24 | −20 / 0.004 / 6 A | 4 from 4.3–5.3 | 7.1–8.2 m, mean 1.7–2.0 | 12.2 A, 54.2 V |
+| 21:59:48–22:00:11 | −20 / 0.004 / 7 A | 2 from 4.8–5.0 | 7.8–8.2 m, mean 1.9–2.0; regen only reached 6.2–6.5 A per side | 12.1 A, 54.2 V |
+| 22:04:37–22:05:00 | −22 / 0.004 / 8 A | 2 from 5.2–5.4 | mean 1.6 and 2.2, peak 3.4–4.1 | 12.7 A, 54.3 V |
+| 22:07:21–22:07:53 | −24 / 0.004 / 10 A | 2 from 4.8–5.2 | 7.1–8.1 m, mean 2.0–2.1; regen 6.3–6.6 A per side | 12.5 A, 54.3 V |
+| 22:18:27–22:20:54 | −20 / **0.006** / 7 A | 7, one from 5.3 | 8.5 m, mean 1.4; −16 A reached in 0.3 s (0.9 s before) | 15.1 A, 54.2 V |
+| 22:27:26–22:28:35 | −20 / 0.006 / 7 A, **rider braced on the armrests** | 3 from 4.5–4.9 | 6.0–6.7 m, about 2.1 s, steady 2.3–2.5 m/s² | 14.2 A, 54.4 V |
+| 22:35:44–22:39:17 | **−24** / 0.006 / 8.5 A, braced | 2 clean from 4.6–4.8 | 5.5 m, about 2.1 s, 2.6–3.2 m/s² | 14.3 A, 54.3 V |
+| 22:44:26–22:45:12 | −24 / 0.006 / **3 A by mistake** (see below), unbraced | 4 from 4.9–5.4 | 9.2–14.0 m; motor current peaked −28 to −33 A | 8.3 A, 53.9 V |
+| 22:48:15–22:49:26 | −24 / 0.006 / 8.5 A, unbraced, compensation 0 (new firmware) | 3 from 5.0–5.5 | 6.4 m from 4.95 m/s; deceleration 2.9 fading to 1.5 | 16.7 A, 54.5 V |
+| 22:50:49–22:51:29 | same, **compensation 0.3** | 3 from 5.5 | deceleration held at 2.4–3.2 m/s², braking phase about 2.0 s from 5.5 m/s; Mason: "felt good", did not brake more than asked | 17.0 A, 54.5 V |
+| 22:52:37–22:53:38 | same, **compensation 0.5** | several | hard stops good (2.4–3.0 held), but the chair dragged at 0.5–1.0 m/s² while he leaned forward (22:53:16–19, 22:53:29–31) | 8.6 A on one side (total not read), 54.4 V |
+
+Times to standstill are read from 0.2–0.25 s buckets of the log (±0.25 s). Distances in `brake_report.py` for the last three sets include coasting before the lean-back; use the deceleration trace (`DBG BLC`, table `blc`) for those.
+
+**Interpretation.**
+1. **Raising the regen limit alone did little** (3 → 5 A helped; 5 → 10 A did not). With `s_pid_kp` 0.004 the VESC took about 1.2 s to build braking current: the Teensy's command is capped at 50 RPM below the measured wheel speed (`MAX_RPM_COMMAND_DIFF`), the gap reached that cap in about 0.4 s, and the current then climbed at about 18 A/s. By the time the motor current was high the chair was slow, so the pack never saw more than 6.5 A per side. Stop at 22:07:30: −6 A at 0.4 s, −12 A at 0.7 s, −20 A at 1.1 s, −24 A at 1.4 s.
+2. **kp 0.006 fixed the build-up** (−16 A in 0.3 s) but the stop was no shorter, because of 3.
+3. **The rider's upper body is thrown forward by the braking and the seat reads it as a forward lean.** Stop at 22:20:32: the lean target fell from 155 to 46 RPM on the lean-back, climbed back to 118 RPM within 0.6 s and sat at 50–80 RPM for the rest of the stop, with the motors at −9 to −13 A. Measured with the new `DBG BLC` line (22:48 set): the CoP drops to within 0.3" of neutral on the lean-back, rebounds to about 1" forward within 0.3–0.5 s as deceleration reaches 2.7–3.3 m/s², and sits 0.75–1.05" forward for the stop. Roughly 0.2–0.6 in per m/s², a loose estimate from three stops.
+4. **Bracing confirms it:** with the rider holding the armrests the lean target stayed at 20–36 RPM, the motor current sat on its limit from 0.4 s to standstill, and deceleration was steady. **Braced, the chair meets Spec P with margin** (about 2.1 s from 4.6–4.7 m/s, so about 2.2 s from 4.92 m/s). Bracing lifts weight off the seat (plate load fell from 1,500–1,900 to about 1,050) and an uneven grip reads as a side lean: at 22:28:31 the CoP sat 0.7–1.2" right during the stop and 2.1" right once stopped, and the chair commanded a turn at rest. The end user cannot brace this way.
+5. **With the lurch out of the way the motor current limit is the cap:** −20 A gives 2.3–2.5 m/s², −24 A gives 2.6–3.2 m/s². −24 A is the most `vesc_set.py` allows on the left VESC (half its 49 A absolute limit). A reading of 5.8 m/s² in the 22:28:31 stop that looked like a skid was two samples 0.4 s apart with the one between lost on the radio; no skid was felt or measured.
+6. **Riding −24 A with regen at 3 A makes the motor current surge** to −28…−33 A as the chair slows and the regen limit relaxes (the 22:44 set). Same mechanism as the 11/22 ABS_OVER_CURRENT fault. The firmware default is still 3 A after every restart.
+7. **The battery never tripped.** Most it took: 17.0 A total at 54.5 V (+1.2 V over rest), from a mid-charge pack. The trip point is still unknown, and a full pack has less room below the VESCs' 57 V limit.
+
+**Braking lean compensation (firmware `455a1c12`, commits `3c23520` + `0c4c63f`, flashed 22:43:05).** Subtracts gain × measured deceleration from the CoP's forward coordinate while rolling forward and slowing (`src/brake_lean_comp.h`, setting 97, in per m/s², default 0). At 0.3 the compensated reading still sat 0.35–0.7" forward in hard stops but the brake held; at 0.5 it sat within about 0.3" of neutral, and the feedback it creates (any slowdown shifts the lean back, which slows the chair further) sustained itself during ordinary riding. **Only tested on straight, full-speed stops with one rider.** Nothing is known yet about how it feels in turns, gentle slowing, slopes, reverse, or game play; a setting that felt good in this test is not a setting that feels good everywhere.
+
+**Chair state at the end (22:56).** Firmware `455a1c12`. Stored in VESC flash, both sides: `l_current_min` −24 A, `s_pid_kp` 0.006 (was −20 A, 0.004; the last −20 A snapshot is `2026-12-01-223412.json`). RAM only, gone at the next power-off: regen 8.5 A (back to 3 A) and compensation 0.3 (back to 0).
+
+**Open, in the order I would take them.**
+1. Compensation only for hard braking: no shift below about 1 m/s² of deceleration, ramping in above, so gentle speed changes cannot feed themselves. Then retune the gain (0.5 was right for the hard stops) and test it across ordinary riding, turns and game play, and with the end user.
+2. Flash the braking turn fade and lateral logging (commit `7b919d3`, built and tested, not flashed, setting 98 default 0): left/right lean counts for less the harder the chair brakes. The lateral acceleration it logs uses a guessed 0.60 m track width; measure it.
+3. Make the regen limit a stored default instead of 3 A (needs firmware: `regen_limit.h` resets a VESC that does not hold 3 A). Before trusting 8.5 A: hard stops on a freshly charged pack.
+4. The first half second of a stop: the Teensy's command smoother and `s_pid_kp` set how fast the gap opens; both are live settings. Left alone tonight because a sharper onset makes the lurch worse.
+5. **The low-speed tuning this session started with was not done.** Baseline at 21:39–21:47 (kp 0.004): targets under 15 RPM tracked with about 6 RPM of error and 550 ms of lag, 1.2 s from a start to passing 5.2 RPM. kp 0.006 should change that; the 60 s routine (three creep starts, a slow spin each way, a slow curve, knob 2) has not been run on it.
+6. Bluetooth died twice (22:01:20, 22:08:56) about a second after `vesc_set.py` read the VESC configs, mid `DBG VCONF` dump, and the tap did not reconnect until it was restarted and the chair power-cycled. Four other writes went through with the same timing. Unknown whether the Teensy hung or the radio link did; nobody checked the LEDs.
+7. Known and unchanged: CAL line glitches by the thousand while the motors drive (all rejected by the button guard), and a 42 ms control-loop stall on every DISARM → LEAN.

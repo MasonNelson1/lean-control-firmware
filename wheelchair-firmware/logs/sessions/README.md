@@ -25,6 +25,9 @@ python3 tools/chair_summary.py   # reads logs/live/current.csv; copy a log there
 | `2026-11-22-170317.csv.gz` | Sat 11/22 17:03–17:18 | 81k | Court ride, up to the tap crash at 17:18:41 (a cp1252 encoding error; ~36 s lost). |
 | `2026-11-22-171917.csv.gz` | Sat 11/22 17:19–21:39 | 320k | Rest of the court ride with live tuning (to ~18:33), then the evening with the wheels off. |
 | `2026-11-22-214625.csv.gz` | Sat 11/22 21:47–21:50 | 17k | Short check after the bench-test build was uploaded (the routine itself was not run). |
+| `2026-12-01-182337.csv.gz` | Tue 12/01 18:23–22:01 | 748k | E13 (channel map after the rewire), the bench runs, E14 (sensor noise), then the court: E15 baseline and the regen ladder 3 → 7 A. Ends when the link died at 22:01:20 after a VESC config read. |
+| `2026-12-01-220259.csv.gz` | Tue 12/01 22:03–22:09 | 30k | E15: motor limit −22 and −24 A with regen 8 and 10 A. Ends at the second link death (22:08:56). |
+| `2026-12-01-221017.csv.gz` | Tue 12/01 22:10–22:56 | 244k | E15: kp 0.006, braced stops, firmware `455a1c12` flashed at 22:43, braking lean compensation at 0, 0.3 and 0.5. |
 
 The ranges come from the timestamps in each file plus `notes/2026-11-21-*.md`.
 Treat the "What happened" column as a pointer: check the notes and

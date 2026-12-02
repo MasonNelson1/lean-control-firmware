@@ -33,8 +33,9 @@ Tables (SQLite, in memory, rebuilt on every call):
          erpm, duty, vin, fetC, n (episodes on that VESC since boot), side
   motor  20 Hz 'DBG M': time_ms, curL/R (motor A), dutyL/R, iinL/R (input A), pidL/R (smoother RPM
          before the clamp to measured ± MAX_RPM_COMMAND_DIFF), accL/R, rateL/R (RPM/s), intL/R,
-         lim (slewed speed cap, m/s)
-  sys    1 Hz 'DBG SYS': up (s), loops, loopMax (us), ctrlMin/ctrlMax (control tick spacing, ms),
+         lim (slewed speed cap, m/s), vinL/R (battery voltage from STATUS_5, the highest since the
+         previous line; NULL from older firmware). Battery current is iinL/R.
+  sys   1 Hz 'DBG SYS': up (s), loops, loopMax (us), ctrlMin/ctrlMax (control tick spacing, ms),
          cpuC, canRx, canTxFail, tec, rec, btBytes, btLines, dropBytes, dropLines (Bluetooth,
          since boot), btFree (least TX space this second), cfg (config reply bytes)
   io     1 Hz 'DBG IO': spdPos, spdRaw, spdState, profPos, profRaw, profState (S settled,
@@ -60,7 +61,7 @@ CORNER = re.compile(r"^DBG CORNER neutral=(\S+)/(\S+) passive=(\S+)/(\S+) dead=(
                     r"full=(\S+)/(\S+)/(\S+)/(\S+) reachCal=(\d) empty=(\d+)/(\d+)/(\d+)/(\d+) auto=(\d)$")
 RAWR = re.compile(r"^DBG R (\d+) (-?\d+) (-?\d+) (-?\d+) (-?\d+)$")
 COP = re.compile(r"^DBG COP (\d+) (\S+) (\S+) (\S+) (\S+) (\S+)$")
-MOTOR = re.compile(r"^DBG M (\d+)" + r" (\S+)" * 15 + "$")
+MOTOR = re.compile(r"^DBG M (\d+)" + r" (\S+)" * 15 + r"(?: (\S+) (\S+))?$")  # vinL vinR: newer firmware
 EVT = re.compile(r"^DBG EVT (\d+) (\S+) ?(.*)$")
 
 
@@ -153,7 +154,7 @@ def load(path):
         db.execute("CREATE TABLE raw (s, host_time, time_ms, F, B, L, R)")
         db.execute("CREATE TABLE cop (s, host_time, time_ms, x, y, dx, dy, total)")
         db.execute("CREATE TABLE motor (s, host_time, time_ms, curL, curR, dutyL, dutyR, iinL, iinR, pidL, pidR, "
-                   "accL, accR, rateL, rateR, intL, intR, lim)")
+                   "accL, accR, rateL, rateR, intL, intR, lim, vinL, vinR)")
         db.execute("CREATE TABLE evt (s, host_time, time_ms, kind, detail)")
         for table, _, spec in KV.values():
             names = [c for item in spec for c in item[1]]
@@ -184,7 +185,8 @@ def load(path):
                 continue
             m = MOTOR.match(text)
             if m:
-                db.execute(f"INSERT INTO motor VALUES ({','.join('?' * 18)})", [s, r[0]] + [num(g) for g in m.groups()])
+                db.execute(f"INSERT INTO motor VALUES ({','.join('?' * 20)})",
+                           [s, r[0]] + [None if g is None else num(g) for g in m.groups()])
                 continue
             db.execute("INSERT INTO msg VALUES (?,?,?,?)", (s, r[0], "CORRUPT" if text[:1].isdigit() else text.split(" ")[0], text))
             m = SENS.search(text)

@@ -87,8 +87,11 @@ static VescStatus measuredMotors[2]{};
 
 // Read-only VESC firmware-version probe (see vesc_probe.h).
 static vescprobe::Reply probeReply;
-static vescapply::Applier vescApplier; // one-shot approved VESC settings write (vesc_apply.h)
+static vescapply::Applier vescApplier; // one-shot approved VESC settings write (vesc_apply.h; retired)
+static vescapply::Patcher vescPatcher; // VESC settings writes/reads over Bluetooth (tools/vesc_set.py)
 static vescmon::Monitor vescMonitor;   // read-only GET_VALUES poll + fault watch (vesc_monitor.h)
+static bool vescJobActive() { return vescApplier.active() || vescPatcher.active(); }
+static config::Status vescPatchCommand(uint8_t command, const uint8_t *body, size_t size, bool, config::Writer &out);
 
 // Wheels-off bench test (bench_test.h), started by the RAM-only "Bench test"
 // setting. buttonActivity: any button held, pressed or edged since the bench
@@ -400,6 +403,11 @@ void setup()
     Serial.begin(115200);
     Serial1.begin(115200);
     Serial1.addMemoryForWrite(bluetoothTxBuffer, sizeof(bluetoothTxBuffer));
+    // A VESC patch request is up to ≈106 framed bytes; the default 64-byte RX
+    // buffer would overflow if one arrived during a slow loop (an EEPROM save).
+    static uint8_t bluetoothRxBuffer[256];
+    Serial1.addMemoryForRead(bluetoothRxBuffer, sizeof(bluetoothRxBuffer));
+    settings::protocol.setExtension(vescPatchCommand);
     packetSerial.setStream(&Serial1);
     packetSerial.setPacketHandler(onBluetoothPacket);
 
@@ -601,7 +609,7 @@ static bench::Output updateBench(uint32_t now)
     in.button = buttonActivity;
     buttonActivity = false;
     in.safetyBrake = safetyBrake;
-    in.vescBusy = vescApplier.active();
+    in.vescBusy = vescJobActive();
     for (int i = 0; i < 2; ++i)
     {
         const VescStatus &m = measuredMotors[i];
@@ -769,6 +777,45 @@ static void updateDrive()
         idleStopGuards(now);
 }
 
+// The chair state a Bluetooth VESC write or read is checked against (vesc_patch.h gate()).
+static vescpatch::Gate vescPatchGate()
+{
+    vescpatch::Gate g;
+    const uint32_t now = millis();
+    g.disarmed = modeState.current() == DISARM;
+    g.safetyBrake = safetyBrake;
+    g.benchActive = benchRoutine.active();
+    g.writerBusy = vescJobActive();
+    for (int i = 0; i < 2; ++i)
+        g.fresh[i] = measuredMotors[i].rpmFrames != 0 && now - measuredMotors[i].lastRpmMs <= vescpatch::FreshMs;
+    g.rpmLeft = measuredMotors[0].erpm / VESC_ERPM_PER_WHEEL_RPM;
+    g.rpmRight = measuredMotors[1].erpm / VESC_ERPM_PER_WHEEL_RPM;
+    return g;
+}
+
+// Config-protocol commands 0x40-0x42 (vesc_patch.h): start a VESC write or read,
+// or report the current job. The result code travels in the body, so the laptop
+// can tell "refused: moving" from a lost reply.
+static config::Status vescPatchCommand(uint8_t command, const uint8_t *body, size_t size, bool, config::Writer &out)
+{
+    if (command == vescpatch::CmdStatus)
+    {
+        if (size)
+            return config::Status::Malformed;
+        vescPatcher.status(out);
+        return config::Status::Ok;
+    }
+    if (command != vescpatch::CmdPatch && command != vescpatch::CmdRead)
+        return config::Status::Unknown;
+    vescpatch::Request request;
+    if (!vescpatch::parse(body, size, command == vescpatch::CmdRead, request))
+        return config::Status::Malformed;
+    const vescpatch::Result result = vescPatcher.start(request, vescPatchGate(), motors.leftId, motors.rightId);
+    out.put(static_cast<uint8_t>(result));
+    out.put(vescPatcher.token());
+    return config::Status::Ok;
+}
+
 static void replyToConfiguration()
 {
     constexpr size_t MaxPacketBytes = config::MaxResponseSize + config::MaxResponseSize / 254 + 3;
@@ -844,19 +891,25 @@ static void streamConfDump()
 }
 
 // 20 Hz: what each VESC reports and what the RPM smoother is doing.
-//   DBG M ms curL curR dutyL dutyR iinL iinR pidL pidR accL accR rateL rateR intL intR limit
+//   DBG M ms curL curR dutyL dutyR iinL iinR pidL pidR accL accR rateL rateR intL intR limit vinL vinR
 // cur/duty/iin from STATUS_1/STATUS_4 (A, A). pid = the smoother's own RPM
 // before the clamp to measured ± MAX_RPM_COMMAND_DIFF (the CSV's smoothed RPM
 // is after it), acc and rate in RPM/s, int in RPM·s, limit = slewed speed cap m/s.
+// vin = battery voltage (STATUS_5): the highest since the previous DBG M line, so
+// a regen surge into a battery whose protection board opened shows up even
+// between samples. Battery current is iin (STATUS_4). ≈10 bytes more than
+// before, rather than a new line: the Bluetooth link is the tight budget.
 static void publishMotorLine(uint32_t now)
 {
-    const VescStatus &l = measuredMotors[0], &r = measuredMotors[1];
+    VescStatus &l = measuredMotors[0], &r = measuredMotors[1];
     const RPMSetpointPID &pl = leftRPMSetpointPID, &pr = rightRPMSetpointPID;
-    telemetry::Telemetry::logf("DBG M %lu %.1f %.1f %.3f %.3f %.1f %.1f %.1f %.1f %.0f %.0f %.0f %.0f %.1f %.1f %.2f\n",
+    telemetry::Telemetry::logf("DBG M %lu %.1f %.1f %.3f %.3f %.1f %.1f %.1f %.1f %.0f %.0f %.0f %.0f %.1f %.1f %.2f %.1f %.1f\n",
                                static_cast<unsigned long>(now), l.current, r.current, l.duty, r.duty,
                                l.inputCurrent, r.inputCurrent, pl.rpm(), pr.rpm(), pl.acceleration(),
                                pr.acceleration(), pl.filteredRate(), pr.filteredRate(), pl.integral(),
-                               pr.integral(), speedLimitMS);
+                               pr.integral(), speedLimitMS, l.inputVoltageMax, r.inputVoltageMax);
+    l.inputVoltageMax = l.inputVoltage;
+    r.inputVoltageMax = r.inputVoltage;
 }
 
 // 1 Hz: the Teensy itself. loopMax µs and loops since the last line; ctrl =
@@ -926,7 +979,7 @@ static void publishTelemetry()
         // motor config, app config; left then right. A full cycle takes 30 s.
         // The monitor sends it when no other reply is in flight.
         static uint8_t probeTick = 0;
-        if (++probeTick % 5 == 0 && !vescApplier.active())
+        if (++probeTick % 5 == 0 && !vescJobActive())
         {
             static const uint8_t comms[3] = {vescprobe::COMM_FW_VERSION, vescprobe::COMM_GET_MCCONF, vescprobe::COMM_GET_APPCONF};
             const uint8_t probeSlot = (probeTick / 5) % 6;
@@ -1030,6 +1083,13 @@ void loop()
             ++probeReplies;
             if (vescApplier.active())
                 vescApplier.onReply(probeReply);
+            else if (vescPatcher.active() && vescPatcher.onReply(probeReply))
+            {
+                // Stream the config it just read as DBG VCONF too, so the
+                // laptop's view of that VESC is fresh after a write.
+                if (probeReply.data[0] == vescprobe::COMM_GET_MCCONF || probeReply.data[0] == vescprobe::COMM_GET_APPCONF)
+                    logProbeReply();
+            }
             else if (!vescMonitor.onReply(probeReply, millis()))
                 logProbeReply();
             probeReply.done = false;
@@ -1048,11 +1108,21 @@ void loop()
         // runs, the monitor asks nothing (both share the reply path to PROBE_CAN_ID).
         // Never starts a VESC settings write while the bench test spins the motors.
         vescApplier.maybeStart(vescFresh(measuredMotors[0], 500) && vescFresh(measuredMotors[1], 500) &&
-                                   !vescMonitor.busy(millis()) && !benchRoutine.active(),
+                                   !vescMonitor.busy(millis()) && !benchRoutine.active() && !vescPatcher.active(),
                                disarmed, motors.leftId, motors.rightId);
         vescApplier.update(can1, disarmed);
         vescApplier.repeatSummary();
-        vescMonitor.update(can1, millis(), motors.leftId, motors.rightId, !vescApplier.active());
+        // A Bluetooth VESC write may go out only while still in DISARM with both
+        // wheels still (it aborts, unwritten, otherwise). Same freshness and speed
+        // rules as when it was accepted (vescPatchGate).
+        const vescpatch::Gate g = vescPatchGate();
+        const bool writeOk = g.disarmed && !g.safetyBrake && g.fresh[0] && g.fresh[1] &&
+                             fabsf(g.rpmLeft) < vescpatch::StillRpm && fabsf(g.rpmRight) < vescpatch::StillRpm;
+        vescPatcher.update(can1, writeOk, !vescMonitor.busy(millis()));
+        vescPatcher.flushLog();
+        if (vescPatcher.takeWritten())
+            settingsFlashUntil = millis() + SETTINGS_FLASH_MS; // the four-LED blink: a VESC setting landed
+        vescMonitor.update(can1, millis(), motors.leftId, motors.rightId, !vescJobActive());
     }
     updateDrive();
     updateModeLEDs();

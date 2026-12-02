@@ -35,14 +35,14 @@ How Claude connects to the chair, reads its data, and runs experiments with the 
   - The telemetry CSV row at 20 Hz (post-gain values; the dashboard parses it).
   - `DBG R <ms> F B L R`: raw ADC counts, 20 Hz.
   - `DBG COP <ms> x y dx dy total`: centre of pressure in inches and its offset from the calibrated (upright) neutral, 20 Hz, corner layout only (`chair_sql.py` table `cop`).
-  - `DBG M <ms> curL curR dutyL dutyR iinL iinR pidL pidR accL accR rateL rateR intL intR lim`, 20 Hz: VESC motor/input current and duty, plus the RPM smoother's internals (`pid` is its RPM before the clamp to measured ± `MAX_RPM_COMMAND_DIFF`; `lim` is the slewed speed cap). Table `motor`.
+  - `DBG M <ms> curL curR dutyL dutyR iinL iinR pidL pidR accL accR rateL rateR intL intR lim vinL vinR`, 20 Hz: VESC motor current, battery (input) current and duty, plus the RPM smoother's internals (`pid` is its RPM before the clamp to measured ± `MAX_RPM_COMMAND_DIFF`; `lim` is the slewed speed cap). `vin` = battery voltage, the highest STATUS_5 value since the previous line, so a regen surge into a tripped battery shows between samples. Table `motor`.
   - `DBG VFAULT id= code= name= ...` the moment a VESC's fault code changes, including back to `NONE`. It carries the currents, erpm, duty and voltage from that poll. Table `vfault`.
   - `DBG EVT <ms> <kind> ...` on every button press/release, mode or selection change (`why=seat-empty|selected`), rail or CoP-jump disarm, calibration press/end, profile and settings change. Table `evt`.
   - `DBG EVT <ms> stop-guard <L|R> on|off meas= cmd= n=`: the stop-band guard (`src/stop_band_guard.h`) replaced a near-zero or reversed RPM command on a wheel still rolling with ±8 RPM in its own direction (`on`), or let go below 11 RPM (`off`). `cmd` = the command before the guard, `n` = engagements since boot. At most one line per wheel per 100 ms.
   - Once a second (each on its own 20 Hz tick, so no burst overruns the HC-06):
     - `DBG SENSORS`: raw, floors, W, seat load, seated/calibrated/railed flags, `layout=PLUS|CORNER`.
     - `DBG CORNER` (corner layout): neutral, relaxed posture, the no-output box and full-lean box (left/right/back/front, inches), `reachCal`, the empty-plate baseline in use and `auto=1` when the empty-seat zero set it (`chair_sql.py` table `corner`).
-    - `DBG VESC`: per VESC (`side=L|R`), every CAN status frame (1–5): age, frames, ERPM, current, duty, MOSFET and motor temperature, voltage, input current, current peaks since the last line (`ipk`, `iinpk`), Ah/Wh used/charged, tachometer, and per-type age `ages=s1/../s5` (`-1` = never sent; STATUS_5 needs `can_status_msgs_r2`).
+    - `DBG VESC`: per VESC (`side=L|R`), every CAN status frame (1–5): age, frames, ERPM, current, duty, MOSFET and motor temperature, voltage, input current, current peaks since the last line (`ipk`, `iinpk`), Ah/Wh used/charged, tachometer, and per-type age `ages=s1/../s5` (`-1` = never sent). Rates (appconf): STATUS_1-4 at 50 Hz (`can_status_rate_1`, `can_status_msgs_r1` = 15), STATUS_5 (voltage) at 5 Hz (`can_status_rate_2`, `msgs_r2` = 16) until `msgs_r1` = 31 moves it to 50 Hz.
     - `DBG VVAL`: per VESC, `COMM_GET_VALUES` (polled 10 Hz alternating, so each VESC every 200 ms; a VESC holds a fault for only 500 ms): fault code, averaged currents, temperatures, `n=asked/replies/lost`, `lat` (slowest reply ms).
     - `DBG SYS`: loop time, control-tick spacing, CPU temperature, CAN rx/tx-fail/error counters, Bluetooth bytes and lines sent and dropped (`drop=`), least TX space.
     - `DBG IO`: knobs (position/raw/state), buttons held, pending/active profile, selected/current mode, seated.
@@ -58,6 +58,23 @@ How Claude connects to the chair, reads its data, and runs experiments with the 
   python -X utf8 tools\chair_config.py save                       # persist (dashboard Save); revert drops RAM edits
   ```
 - `set` checks every value against the firmware's min/max before sending anything, prints `old -> new` as acknowledged by the chair, and refuses ambiguous names (use `Group / Name` or the id). Set/save/revert work only in **DISARM**: the firmware refuses otherwise (exit code 3). Writes are never retried; on a missing ACK, `get` to check.
+
+## Changing VESC settings over Bluetooth (`vesc_set.py`)
+- **SET_MCCONF/SET_APPCONF store to the VESC's flash.** A change stays across power cycles until it is changed back. Every write first saves a snapshot to `logs/vesc-snapshots/<time>.json`; `revert` puts one back.
+- Through the tap's bridge, like `chair_config.py`:
+  ```powershell
+  python -X utf8 tools\vesc_set.py show [field ...]            # both sides, from the latest DBG VCONF dump in the tap log
+  python -X utf8 tools\vesc_set.py show --live                 # asks the VESCs instead (a lost radio line can't mislead it)
+  python -X utf8 tools\vesc_set.py set s_pid_kp=0.005          # dry run: live old -> new per side (--both is the default)
+  python -X utf8 tools\vesc_set.py set --left l_current_min=-18 --yes
+  python -X utf8 tools\vesc_set.py set can_status_msgs_r1=31 --yes   # battery voltage (STATUS_5) at 50 Hz instead of 5 Hz
+  python -X utf8 tools\vesc_set.py snapshot
+  python -X utf8 tools\vesc_set.py revert logs\vesc-snapshots\<time>.json --yes
+  ```
+- **Writable fields only**, each with bounds (reasons in `tools/vesc_set.py` `ALLOW`, same table in `src/vesc_patch.h`): speed PID (`s_pid_kp/ki/kd/kd_filter/min_erpm/ramp_erpms_s/allow_braking`), `l_current_max/min`, `l_in_current_max/min` (regen ≤ 10 A), `foc_hall_interp_erpm`, `timeout_msec`, `timeout_brake_current`, `can_status_rate_1/2`, `can_status_msgs_r1/r2`. Never motor parameters. Cross-field: `|l_current_min| ≤ l_abs_current_max / 2`, `l_current_max ≤ l_abs_current_max / 1.5`, `msgs_r1` keeps STATUS_1. For a live, non-stored regen limit use the regen-limit setting instead.
+- **The Teensy refuses unless** DISARM with the safety brake off, both wheels under 3 RPM, both VESCs reporting (STATUS_1 < 200 ms), no other VESC job and no bench test. It then reads the live config, writes only if every field still holds the value the tool read (compare-and-swap; otherwise `stale`, nothing written), sends the whole config, reads it back and checks it. Arming or rolling before the write goes out aborts it unwritten. The mode LEDs blink when a write lands. Exit codes: 0 done, 3 refused, 4 failed (stale, verify, no reply), 2 link trouble.
+- Lines: `DBG VWRITE <ms> tok=<n> L|R mc|app start id= n= <off>:<old hex>><new hex>,...`, then `cas-ok`, `send`, `acked`, `stale at=`, `retry`, `set-unacked`, `verify-diff at=`, and `done result=<ok|stale|aborted|no-reply|VERIFY-FAILED|...> why=...`. Refusals: `DBG VWRITE <ms> L|R mc|app refused why=<moving|not-disarmed|...>`. Reads (`show --live`, and every `set` reads first) log `read` instead of `start`. The config it read is also streamed as `DBG VCONF`, so `show` is fresh afterwards.
+- The boot-time apply job (`src/vesc_apply.h`, 2026-11-22) is retired: both VESCs already hold its values, and with Bluetooth changes it would only log a misleading abort at every power-on.
 
 ## Wheels-off bench test (`src/bench_test.h`)
 - **Wheels off the ground, nobody in the chair, DISARM** (DISARM LED steady, not blinking: a blinking safety brake refuses it; press DISARM to clear). Then:

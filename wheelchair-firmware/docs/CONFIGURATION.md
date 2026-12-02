@@ -201,6 +201,18 @@ are reserved and sent as zero.
 | 14 Profile Commit | Empty | Empty |
 | 15 Profile Move | Source slot u8, adjacent destination slot u8 | Empty |
 
+Operations 0x40 and up go to an extension handler outside the registry
+(`Protocol::setExtension`). Requests may be up to 104 bytes; only these need
+more than 48. 0x40-0x42 are the VESC settings writes (`src/vesc_patch.h`,
+`tools/vesc_set.py`). Offsets are little-endian and count from the first config
+byte; config values are big-endian, as the VESC serializes them.
+
+| Operation | Request body | Successful response body |
+| --- | --- | --- |
+| 0x40 VESC Patch | Side u8 (0 L, 1 R), kind u8 (0 mcconf, 1 appconf), n u8 (1-8), then n x [offset u16, length u8, expected bytes, new bytes] | Result u8 (1 = running, else the refusal), job token u8 |
+| 0x41 VESC Status | Empty | Token u8, result u8, side u8, kind u8, n u8, then n x [offset u16, length u8, observed bytes] |
+| 0x42 VESC Read | Side u8, kind u8, n u8, then n x [offset u16, length u8] | Result u8, job token u8 |
+
 Strings are UTF-8 with a one-byte length prefix. Scalar metadata is default,
 minimum, maximum, in the same encoding as the value. Booleans supply only a
 default. Enums supply a default, a byte choice count, and byte value/label

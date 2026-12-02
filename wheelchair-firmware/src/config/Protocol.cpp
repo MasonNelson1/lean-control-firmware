@@ -49,6 +49,8 @@ size_t Protocol::reply(uint8_t (&response)[MaxResponseSize], bool disarmed) {
 
 Status Protocol::execute(Command command, const uint8_t *body, size_t size,
                          bool disarmed, Writer &out) {
+    if (static_cast<uint8_t>(command) >= ExtensionBase)
+        return extension_ ? extension_(static_cast<uint8_t>(command), body, size, disarmed, out) : Status::Unknown;
     // Check the current mode at execution time, before touching RAM or EEPROM.
     const bool modifiesConfiguration = command == Command::Set || command == Command::Save ||
                                        command == Command::Revert || command == Command::Defaults ||

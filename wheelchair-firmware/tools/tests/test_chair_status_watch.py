@@ -450,6 +450,34 @@ class StatusTest(TmpDir):
         self.assertEqual(S["sensors"]["cop_jump_live"]["raw"], "684/895/474/648")
         self.assertIn("CoP jumps, all channels live (no disarm) ×2", chair_status.render(S))
 
+    def test_vesc_cfg_with_one_side_silent(self):
+        log = Log()
+        for i in range(10):
+            log.second(i, 50 + i)
+        log.at(5.5, "DBG VCONF id=26 cmd=17 len=279 off=0 117d217eb802000000fa40a00000003200050f1002000107")
+        log.write(self.path())
+        text = chair_status.render(self.status(("last", 9)))
+        cfg = [l for l in text.splitlines() if l.startswith("VESC cfg")][0]
+        self.assertIn("VESC cfg  R dump", cfg)
+        self.assertIn("msgs1 15", cfg)
+        self.assertIn("[L: no dump in window]", cfg)
+        self.assertNotIn("≠", cfg)
+
+    def test_would_disarm_is_an_alert(self):
+        log = Log()
+        for i in range(10):
+            log.second(i, 50 + i, mode="LEAN")
+        for k in range(3):
+            log.at(3.5 + k, f"DBG EVT {8500 + k * 1000} would-disarm why=rail raw=340/784/4095/465")
+        log.at(7.5, "DBG EVT 12500 would-disarm why=seat-empty mode=LEAN")
+        log.write(self.path())
+        S = self.status(("last", 9))
+        a = [a for a in S["alerts"] if a["kind"] == "would-disarm"]
+        self.assertEqual([(x["what"], x["n"]) for x in a], [("rail", 3), ("seat-empty", 1)])
+        self.assertIn("would-disarm seat-empty, log-only build: NO disarm ×1 12:00:07 mode=LEAN",
+                      chair_status.render(S))
+        self.assertIn("would-disarm rail, log-only build: NO disarm ×3", chair_status.render(S))
+
 
 # --------------------------------------------------------------------------- watcher
 
@@ -549,6 +577,18 @@ class WatchTest(unittest.TestCase):
         self.assertEqual(len(out), 1, out)
         self.assertIn("CoP jump, all channels live (no disarm) raw=799/872/604/743", out[0])
         self.assertNotIn("SENSOR FAULT", out[0])
+
+    def test_would_disarm_printed_once_then_counted(self):
+        log = Log()
+        for i in range(14):
+            log.second(i, 10 + i, mode="LEAN")
+        for k in range(5):
+            log.at(1.5 + k, f"DBG EVT {6500 + k * 1000} would-disarm why=cop-jump raw=749/817/0/791")
+        out = self.run_watch(log)
+        self.check_lines(out)
+        self.assertEqual(len(out), 2, out)
+        self.assertIn("WOULD-DISARM cop-jump, log-only build: NO disarm raw=749/817/0/791", out[0])
+        self.assertIn("WOULD-DISARM cop-jump (no disarm) again ×4", out[1])
 
     def test_repeated_fault_counted_not_repeated(self):
         log = Log()

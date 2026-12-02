@@ -596,6 +596,12 @@ class Tracker:
             # A CoP jump with every channel live (firmware 2026-12-01+): logged, no disarm, no brake.
             # Suspect the plate (rocking on a diagonal) before the software.
             return [Event(t, "cop-jump-live", None, raw=d.get("raw"))]
+        if kind == "would-disarm":
+            # Testing builds: a disarm that only logged (≤ 1/s per why). why=rail|cop-jump carry raw=
+            # (SENSOR_FAULTS_LOG_ONLY), why=seat-empty carries mode=.
+            raw, mode = d.get("raw"), d.get("mode")
+            detail = f"raw={raw}" if raw else f"mode={mode}" if mode else ""
+            return [Event(t, "would-disarm", d.get("why", "?"), raw=raw, mode=mode, detail=detail)]
         if kind in ("regen-trip", "regen-reset"):
             return [Event(t, kind, None, **fields_of(d))]
         if kind == "stop-guard":

@@ -129,6 +129,17 @@ class Watch:
             self.power_pending = e if e.data["changed"] and not self.boot else None   # a pending boot line says it
             if self.boot and self.boot["stamp"]:
                 self._print_boot()
+        elif k == "would-disarm":
+            key = ("would-disarm", e.key)
+            rp = self.fault_rep.get(key)
+            if rp is not None and e.t - rp["t0"] < FAULT_REPEAT:
+                rp["n"] += 1
+                rp["t1"] = e.t
+                return
+            if rp is not None:
+                self._print_fault_rep(key)
+            self.fault_rep[key] = {"t0": e.t, "t1": e.t, "n": 0, "label": f"WOULD-DISARM {e.key} (no disarm)"}
+            self.say(e.t, f"WOULD-DISARM {e.key}, log-only build: NO disarm {e.data['detail']}".rstrip())
         elif k == "cop-jump-live":
             self.say(e.t, f"CoP jump, all channels live (no disarm) raw={e.data.get('raw')}")
         elif k == "vesc-silent":
@@ -191,7 +202,8 @@ class Watch:
     def _print_fault_rep(self, key):
         rp = self.fault_rep.pop(key)
         if rp["n"]:
-            self.say(None, f"{fmt_range(rp['t0'], rp['t1'])} VESC {key[0]} {key[1]} again ×{rp['n']}")
+            label = rp.get("label") or f"VESC {key[0]} {key[1]}"
+            self.say(None, f"{fmt_range(rp['t0'], rp['t1'])} {label} again ×{rp['n']}")
 
     def _print_power(self, e):
         d = e.data

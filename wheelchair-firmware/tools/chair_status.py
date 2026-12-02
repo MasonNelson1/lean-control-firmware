@@ -122,6 +122,14 @@ def build_alerts(evs, ctx):
     for k, es in groups.items():
         A.append((1, f"sensor fault disarm {k} ×{len(es)} {span_txt(es[0].t, es[-1].t)} raw={es[-1].data.get('raw')}",
                   {"kind": "sensor-disarm", "what": k, "n": len(es), "raw": es[-1].data.get("raw")}))
+    groups = {}
+    for e in by.get("would-disarm", []):
+        groups.setdefault(e.key, []).append(e)
+    for k, es in groups.items():
+        A.append((1, f"would-disarm {k}, log-only build: NO disarm ×{len(es)} {span_txt(es[0].t, es[-1].t)} "
+                     f"{es[-1].data['detail']}".rstrip(),
+                  {"kind": "would-disarm", "what": k, "n": len(es), "raw": es[-1].data.get("raw"),
+                   "mode": es[-1].data.get("mode")}))
     for e in by.get("power", []):
         if e.data["changed"]:
             A.append((1 if not e.data["on"] else 2,
@@ -628,15 +636,26 @@ def render(S):
                  f"{f1(v['duty'], '.3f')} · {f1(v['rpm'])} RPM · FET {f1(v['fet_c'], '.0f')} °C · fault {flt}"
                  f" · polls lost {f1(v['polls_lost'], '.0f')}")
     c = S["vesc_cfg"]
-    if c["values"]:
+    # A side with no dump in the window (a VESC silent with the battery off): show the other alone.
+    missing = [s for s in ("L", "R") if c["values"] and all(v is None for v in c["values"][s].values())]
+    if c["values"] and len(missing) == 1:
+        have = "R" if missing == ["L"] else "L"
         parts = []
         for label, name, spec in CFG_FIELDS:
+            v = c["values"][have].get(name)
+            parts.append(f"{label} {'?' if v is None else spec.format(v)}")
+        L.append(f"VESC cfg  {have} dump {c['dump_at']}: " + " ".join(parts) + f"  [{missing[0]}: no dump in window]")
+    elif c["values"]:
+        parts, partial = [], False
+        for label, name, spec in CFG_FIELDS:
             a, b = c["values"]["L"].get(name), c["values"]["R"].get(name)
+            partial |= a is None or b is None
             fa = "?" if a is None else spec.format(a)
             fb = "?" if b is None else spec.format(b)
             parts.append(f"{label} {fa}" if fa == fb else f"{label} {fa}≠{fb}")
         L.append(f"VESC cfg  L/R dump {c['dump_at']}: " + " ".join(parts)
-                 + (f"  [L≠R: {', '.join(c['differ'])}]" if c["differ"] else "  [L=R]"))
+                 + (f"  [L≠R: {', '.join(c['differ'])}]" if c["differ"] else
+                    "  [L=R where both known]" if partial else "  [L=R]"))
     else:
         L.append("VESC cfg  no DBG VCONF dump in the last " + f"{CONTEXT_S // 60} min")
 

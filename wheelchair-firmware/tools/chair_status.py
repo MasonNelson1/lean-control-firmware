@@ -56,7 +56,12 @@ CLIP_ALERT = 0.06   # the HC-06 link clips 2-4% of lines all the time
 
 
 def f1(v, spec=".1f", none="-"):
-    return none if v is None else format(v, spec)
+    if v is None:
+        return none
+    try:
+        return format(float(v), spec)
+    except (TypeError, ValueError):   # a line the HC-06 clipped left text in a numeric column
+        return none
 
 
 def q(db, sql, args=()):

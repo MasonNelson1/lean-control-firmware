@@ -92,6 +92,9 @@ namespace
         // Capped, however hard the stop or high the gain.
         assert(shiftFor(3.0f, -2.0f, 2.0f) == brakecomp::MaxShiftIn);
         assert(shiftFor(1.0f, -50.0f, 2.0f) == brakecomp::MaxShiftIn);
+        // A skidding wheel's deceleration is believed only up to MaxBelievedDecel.
+        assert(near(shiftFor(0.5f, -50.0f, 2.0f), 0.5f * brakecomp::MaxBelievedDecel, 1e-6f));
+        assert(near(shiftFor(0.5f, -brakecomp::MaxBelievedDecel, 2.0f), shiftFor(0.5f, -9.0f, 2.0f), 1e-6f));
         // Gain 0 (off), negative or nan: exactly zero.
         assert(shiftFor(0.0f, -2.0f, 2.0f) == 0.0f);
         assert(shiftFor(-1.0f, -2.0f, 2.0f) == 0.0f);

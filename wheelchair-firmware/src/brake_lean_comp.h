@@ -56,6 +56,12 @@ constexpr float MaxGain = 3.0f;
 // One status frame can't change the speed faster than this (about 1 g; the
 // tyres give up first). Limits what a single garbled ERPM can put into the filter.
 constexpr float MaxSampleAccel = 10.0f;
+// The most deceleration the shift is computed from. A locked or slipping wheel
+// reads as far more deceleration than the chair has, and believing it would lean
+// the command further back and hold the skid. Court 2026-12-01: braced stops at
+// the -20 A motor limit slowed at a steady 2.3-2.5 m/s^2 with no skid felt, so
+// 4 m/s^2 leaves room for a higher motor limit and still cuts off a lock-up.
+constexpr float MaxBelievedDecel = 4.0f;
 
 // One wheel as the VESC last reported it: wheel RPM (forward positive), the
 // count of STATUS_1 frames so far (it changes when a new one arrives) and when
@@ -74,7 +80,7 @@ inline float shiftFor(float gain, float accel, float speed)
     if (!(gain > 0.0f) || !(accel < 0.0f) || !(speed > FadeStartMS))
         return 0.0f;
     const float fade = std::fmin((speed - FadeStartMS) / (FadeFullMS - FadeStartMS), 1.0f);
-    return std::fmin(gain * -accel * fade, MaxShiftIn);
+    return std::fmin(gain * std::fmin(-accel, MaxBelievedDecel) * fade, MaxShiftIn);
 }
 
 class Compensator

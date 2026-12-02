@@ -108,7 +108,7 @@ enum class Trip : uint8_t
   None,
   Fault, // a VESC reports OVER_VOLTAGE
   Over,  // bus above REGEN_TRIP_MAX_VIN
-  Rise   // bus REGEN_TRIP_RISE_V above its 2 s minimum while regenerating
+  Rise   // bus REGEN_TRIP_RISE_V above its rest/regen reference while regenerating hard
 };
 
 inline const char *tripName(Trip t)
@@ -125,6 +125,13 @@ inline const char *tripName(Trip t)
 // Likely battery protection trip, from the bus voltage (highest of the two
 // VESCs), the summed battery current and the fault codes. Reports one trip per
 // episode: a new one only after REGEN_TRIP_REARM_MS with no condition true.
+//
+// Rise compares the bus with a reference: the lowest voltage of the last 2 s
+// among samples taken at rest or in regen (summed current <= REST_MAX_A, and
+// RECENT_MS after the last draw above it), so a discharge sag never lowers it.
+// With no such sample in the window (a long discharge) the last reference is
+// held. It trips only with meaningful regen (<= REGEN_A) in the last RECENT_MS:
+// a pack refusing charge while we push current into it. See drive_constants.h.
 class TripDetector
 {
 public:
@@ -135,17 +142,25 @@ public:
       lastRegenMs_ = now;
       regenSeen_ = true;
     }
+    if (iin > common::REGEN_TRIP_REST_MAX_A)
+    {
+      lastDrawMs_ = now;
+      drawSeen_ = true;
+    }
     const bool regen = regenSeen_ && now - lastRegenMs_ <= common::REGEN_TRIP_RECENT_MS;
+    const bool rest = !drawSeen_ || now - lastDrawMs_ > common::REGEN_TRIP_RECENT_MS;
     const bool valid = vin >= common::REGEN_TRIP_VIN_VALID;
-    if (valid)
+    if (valid && rest)
       add(now, vin);
-    floor_ = windowMin(now);
+    const float m = windowMin(now);
+    if (m > 0)
+      floor_ = m; // else hold: only discharge since, which can't raise the pack's own voltage
     Trip t = Trip::None;
     if (overVoltageFault)
       t = Trip::Fault;
     else if (valid && vin > common::REGEN_TRIP_MAX_VIN)
       t = Trip::Over;
-    else if (valid && regen && vin - floor_ > common::REGEN_TRIP_RISE_V)
+    else if (valid && regen && floor_ > 0 && vin - floor_ > common::REGEN_TRIP_RISE_V)
       t = Trip::Rise;
     if (t == Trip::None)
     {
@@ -160,7 +175,8 @@ public:
     return t;
   }
 
-  // Lowest valid bus voltage over the last REGEN_TRIP_WINDOW_MS (0 = none yet).
+  // The rise reference (DBG BATT vmin2s): lowest valid bus voltage over the last
+  // REGEN_TRIP_WINDOW_MS at rest or in regen, held through discharge (0 = none yet).
   float floor() const { return floor_; }
 
 private:
@@ -194,8 +210,8 @@ private:
 
   Bucket buckets_[Buckets];
   float floor_ = 0;
-  uint32_t lastRegenMs_ = 0, lastHitMs_ = 0;
-  bool regenSeen_ = false, latched_ = false;
+  uint32_t lastRegenMs_ = 0, lastDrawMs_ = 0, lastHitMs_ = 0;
+  bool regenSeen_ = false, drawSeen_ = false, latched_ = false;
 };
 
 struct Inputs

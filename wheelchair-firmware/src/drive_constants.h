@@ -52,22 +52,42 @@ constexpr float REGEN_LIMIT_MAX_RAISE_A = 2.5f;
 // has nowhere to go: the bus capacitors charge up, the VESCs taper regen from
 // l_battery_regen_cut_start 55 V to zero at l_battery_regen_cut_end 57 V and fault
 // OVER_VOLTAGE at l_max_vin 57 V (both VESCs, 11/22 dumps), and the chair coasts.
-//  - RISE 1.5 V above the bus minimum of the last WINDOW 2 s, during regen: a pack
+//  - RISE 1.5 V above the REFERENCE (below), with meaningful regen: a pack
 //    accepting charge rises only by I*R (estimated 0.5-1 V at 10-20 A; not yet
 //    measured on this pack), a pack refusing it jumps to the VESC cut-off. Check
 //    the rise in DBG BATT (vinMax vs vmin2s) on the first stops at 5 A.
+//  - REFERENCE = the bus minimum over the last WINDOW 2 s, taken only from
+//    samples at REST_MAX_A +1 A or less (summed; rest or regen) and at least
+//    RECENT 300 ms after the last draw above it. 2026-12-01 19:46:42 (limit 3 A):
+//    a hard maneuver sagged the bus to 49.1 V under discharge, it recovered to
+//    51.8 V at -0.8 A, and the old all-samples minimum called that a 2.7 V "rise".
+//    +1 A: above idle draw and sensor noise; I*R at 1 A is tens of mV at most.
+//    Discharge sag says nothing about the voltage the pack holds while charging,
+//    so it's left out; the 300 ms hold-off keeps a stale sagged voltage sample
+//    (5 Hz, see RECENT) paired with an already-low current out too. When a long
+//    discharge leaves no such sample in the window, the last reference is kept:
+//    discharging only lowers the pack's own voltage, so the held value can only
+//    make a rise look smaller, never invent one.
 //  - MAX_VIN 56.5 V: above any voltage a 16s LiFePO4 pack reaches while still
 //    accepting charge at these currents, and 0.5 V under the VESCs' 57 V fault.
-//  - REGEN_A -0.5 A (both VESCs summed): "regen" means clearly charging, not the
-//    sensor noise around 0 A at rest. RECENT 300 ms: the VESC's input current is
-//    computed from the motor side, so it stays negative while the bus spikes, but
+//  - REGEN_A -2 A (both VESCs summed) within the last RECENT 300 ms: a rise trips
+//    only while we push meaningful charge into the pack. When the board blocks
+//    charging, the VESC's input current (computed from the motor side) still
+//    shows the regen it is trying to push, up to 6 A summed at the 3 A default
+//    and more when raised, until the 55 V taper; coasting, a light touch on the
+//    brake or the tail of a maneuver sit around -1 A or less (-0.8 A at 19:46:42),
+//    rest noise is about +/-0.1 A. Deliberately not relaxed when the
+//    limit is raised: a raised limit makes real trips show more current, not
+//    less, and MAX_VIN and the VESC fault still catch any rise this misses.
+//    RECENT 300 ms: the input current stays negative while the bus spikes, but
 //    STATUS_4 (50 Hz) and the 5 Hz voltage samples don't line up in time.
 //  - VIN_VALID 40 V: ignore 0 / garbage voltages (a VESC not yet reporting).
 //  - REARM 2 s: one trip line and one fall-back per episode, not one per sample.
 constexpr float REGEN_TRIP_RISE_V = 1.5f;
 constexpr uint32_t REGEN_TRIP_WINDOW_MS = 2000;
 constexpr float REGEN_TRIP_MAX_VIN = 56.5f;
-constexpr float REGEN_TRIP_REGEN_A = -0.5f;
+constexpr float REGEN_TRIP_REGEN_A = -2.0f;
+constexpr float REGEN_TRIP_REST_MAX_A = 1.0f;
 constexpr uint32_t REGEN_TRIP_RECENT_MS = 300;
 constexpr float REGEN_TRIP_VIN_VALID = 40.0f;
 constexpr uint32_t REGEN_TRIP_REARM_MS = 2000;

@@ -337,7 +337,9 @@ class Log:
                 self.volts.append((T, side, vin, "VFAULT", fnum(iin)))
         # Readings under 40 V are a VESC powering up or down (4.8 V DRV faults at boot), not the pack
         # (regen_limit.h's VIN_VALID uses the same line).
-        self.volts = sorted((v for v in self.volts if v[2] >= VIN_VALID), key=lambda v: v[0])
+        # Above 70 V is a line the radio garbled ("53.9" arriving as "539.0" read as a
+        # trip, 2026-12-01): the VESCs fault OVER_VOLTAGE at 57 V, so no real reading gets there.
+        self.volts = sorted((v for v in self.volts if VIN_VALID <= v[2] <= 70.0), key=lambda v: v[0])
         self.volt_by_side = {side: [v for v in self.volts if v[1] == side] for side in "LR"}
 
     def _events(self):

@@ -25,6 +25,7 @@ class ConnectionTests(unittest.IsolatedAsyncioTestCase):
                 task.cancel()
                 await asyncio.gather(task, return_exceptions=True)
 
+    @unittest.skipIf(viewer.pty is None, 'wired monitoring needs pty (Linux/WSL); app.py refuses it elsewhere')
     async def test_switching_to_bluetooth_stops_monitor_without_reconnect_message(self):
         viewer.args = SimpleNamespace(replay=None, baud=115200, port='/dev/ttyACM0')
         viewer.connected = True

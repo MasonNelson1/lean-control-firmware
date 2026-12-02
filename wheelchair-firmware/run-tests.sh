@@ -9,6 +9,9 @@
 #
 # Python: set VIEWER_PYTHON to a venv's python with debugViewer/requirements.txt
 # installed. Defaults to ~/.venvs/lean-viewer, then debugViewer/.venv.
+#
+# On Windows (and for a faster, cached, parallel run anywhere) use
+# tools/run_tests.py instead; it runs the same tests. Keep the two lists in sync.
 set -uo pipefail
 cd "$(dirname "$0")"
 

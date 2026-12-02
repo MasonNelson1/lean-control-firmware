@@ -31,6 +31,7 @@ namespace settings
         Group corner(registry(), 12, "Corner layout reach", false, &lean);
         Group cornerSensors(registry(), 13, "Corner layout sensors", true);
         Group benchGroup(registry(), 14, "Bench test (wheels off)", true);
+        Group regenGroup(registry(), 15, "Battery regen test", true);
 
         constexpr Choice Modes[] = {{common::LEAN, "LEAN"}, {common::REMOTE, "REMOTE"}, {common::DISARM, "DISARM"}, {common::ASSIST, "ASSIST"}};
         constexpr Choice BenchChoices[] = {{static_cast<uint8_t>(bench::Request::Off), "OFF"},
@@ -194,6 +195,19 @@ namespace settings
                                             "fault or OFF aborts. Never saved.",
                                             "", false, /*persistent=*/false},
                                            bench::Request::Off, BenchChoices);
+
+    // Regen limit test (regen_limit.h). RAM only like the bench trigger: 3 A at
+    // every power-on even after Save, never in a profile. main.cpp sends it to both
+    // VESCs (not stored there either) and sets it back to 3 A itself on a suspected
+    // battery protection trip, a VESC going silent, or a read-back mismatch.
+    RaiseLimitedField regenLimit(registry(), 111,
+                                 {regenGroup, "Regen limit per side",
+                                  "Battery charge current each VESC may push back during braking (l_in_current_min, "
+                                  "sent live, never stored on the VESC). Raise by at most 2.5 A per set; lowering is "
+                                  "unlimited. Falls back to 3 A by itself on a suspected battery trip. Never saved.",
+                                  "A", false, /*persistent=*/false},
+                                 common::REGEN_LIMIT_DEFAULT_A, common::REGEN_LIMIT_DEFAULT_A,
+                                 common::REGEN_LIMIT_MAX_A, common::REGEN_LIMIT_MAX_RAISE_A);
 
     PidProfile::PidProfile(Group &group, uint16_t firstId)
         : lowTau(registry(), firstId,

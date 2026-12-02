@@ -41,7 +41,11 @@ Tables (SQLite, in memory, rebuilt on every call):
          F fault, - settling), btnLean, btnRemote, btnDisarm, btnCal (1 = held), pend, act
          (profile slots, 0 none), sel, cur (modes), seated
   evt    'DBG EVT' events: time_ms, kind (btn, select, mode, rail-disarm, cop-jump, cal-press,
-         cal-end, profile, settings), detail
+         cal-end, profile, settings, regen-trip, regen-reset), detail
+  batt   1 Hz 'DBG BATT' (regen limit test): lim (regen limit per side in force, A), rbL/rbR
+         (l_in_current_min read back, A, -1 none), iinMinL/R (most negative battery current this
+         second = peak regen, A), vinMaxL/R (highest input voltage this second), vmin2s (bus
+         minimum over the last 2 s), trips (suspected protection trips since boot)
 Output is capped at 80 rows; aggregate with GROUP BY CAST(s/N AS INT) for trends.
 """
 
@@ -97,6 +101,9 @@ KV = {
         ("cpuC", ["cpuC"]), ("canRx", ["canRx"]), ("canTxFail", ["canTxFail"]), ("tec", ["tec"]), ("rec", ["rec"]),
         ("bt", ["btBytes", "btLines"], slash(2)), ("drop", ["dropBytes", "dropLines"], slash(2)),
         ("btFree", ["btFree"]), ("cfg", ["cfg"])]),
+    "DBG BATT ": ("batt", 9, [
+        ("lim", ["lim"]), ("rbL", ["rbL"]), ("rbR", ["rbR"]), ("iinMinL", ["iinMinL"]), ("iinMinR", ["iinMinR"]),
+        ("vinMaxL", ["vinMaxL"]), ("vinMaxR", ["vinMaxR"]), ("vmin2s", ["vmin2s"]), ("trips", ["trips"])]),
     "DBG IO ": ("io", 10, [
         ("spd", ["spdPos", "spdRaw", "spdState"], slash(3)), ("prof", ["profPos", "profRaw", "profState"], slash(3)),
         ("btn", ["btnLean", "btnRemote", "btnDisarm", "btnCal"], buttons), ("pend", ["pend"]), ("act", ["act"]),

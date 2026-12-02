@@ -4,6 +4,7 @@
 #include "../common.h"
 #include "../driveModes/lean_layout.h"
 #include "../bench_test.h"
+#include "../brake_lean_comp.h"
 
 namespace settings
 {
@@ -28,6 +29,9 @@ namespace settings
     extern config::EnumField<lean::SensorLayout, 2> sensorLayout;
     // Corner layout: rider-facing tuning, in inches of centre-of-pressure travel.
     extern config::ConfigField<float> cornerDeadzone, reachForward, reachBack, reachLeft, reachRight, passiveMargin;
+    // Corner layout: CoP inches taken off per m/s² of measured deceleration
+    // (brake_lean_comp.h). 0 = off.
+    extern config::ConfigField<float> brakeLeanComp;
     // Corner layout: per-channel empty-plate baseline (raw counts) and force gain.
     extern config::ConfigField<uint16_t> emptyPlateF, emptyPlateB, emptyPlateL, emptyPlateR;
     extern config::ConfigField<float> cornerGainF, cornerGainB, cornerGainL, cornerGainR;
@@ -37,7 +41,7 @@ namespace settings
     extern config::ProfileField<6> leanTurnMix;
     extern config::ConfigField<float> assistMaxBoostAmps, assistSlowdownRPM, assistSlowdownBoostFraction;
 
-    extern config::ConfigField<unsigned long> controllerTimeout, buttonDebounce;
+    extern config::ConfigField<unsigned long> controllerTimeout;
     extern config::ConfigField<uint32_t> controlPeriod;
     extern config::ConfigField<int> calibrationSamples, defaultFloor;
     extern config::ConfigField<uint8_t> leftVesc, rightVesc;

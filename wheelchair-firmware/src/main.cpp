@@ -7,6 +7,7 @@
 #include "rpm_setpoint_pid.h"
 #include "stop_band_guard.h"
 #include "turn_brake_hold.h"
+#include "brake_lean_comp.h"
 #include "button_guard.h"
 #include "common.h"
 #include "driveModes/DriveMode.h"
@@ -159,6 +160,10 @@ static void idleStopGuards(uint32_t now)
     }
 }
 
+// Braking lean compensation (brake_lean_comp.h): deceleration from the wheel
+// speeds -> inches taken off the CoP's forward coordinate in LEAN.
+static brakecomp::Compensator brakeComp;
+
 void setMotorPower(double left, double right, float dt)
 {
     // Turning the speed knob up takes effect at once (the PID still limits
@@ -245,7 +250,7 @@ static void applyRuntimeSettings()
     // setTuning() preserves the existing PID motion and error history.
     LINEAR_TO_RPM = 60.0f / settings::wheelCircumference.get();
     motors = {settings::leftVesc.get(), settings::rightVesc.get()};
-    // settings::buttonDebounce is no longer used: buttons qualify on fixed times (button_guard.h).
+    // Buttons qualify on fixed times (button_guard.h); the debounce setting (ID 41) is retired.
     leanMode.updateResponseCurve();
     leanMode.settingsChanged();
     const auto tuning = settings::normalPid.tuning();
@@ -842,6 +847,17 @@ static void updateDrive()
     }
 
     const float dt = period / 1000.0f;
+    // Braking lean compensation: runs every drive tick so it starts over outside
+    // LEAN. Ticks skipped by the calibration return above leave a gap in the
+    // status times, which it treats as stale. 0 with the setting at 0.
+    {
+        const auto wheel = [](const VescStatus &m) {
+            return brakecomp::WheelStatus{m.erpm / VESC_ERPM_PER_WHEEL_RPM, m.rpmFrames, m.lastRpmMs};
+        };
+        leanMode.setBrakeLeanShift(brakeComp.update(wheel(measuredMotors[0]), wheel(measuredMotors[1]),
+                                                    settings::wheelCircumference.get(), now,
+                                                    modeState.current() == LEAN, settings::brakeLeanComp.get()));
+    }
     MotorTargets targets;
     switch (modeState.current())
     {
@@ -1291,6 +1307,10 @@ static void publishTelemetry()
         telemetry::Telemetry::logf("DBG R %lu %d %d %d %d\n", static_cast<unsigned long>(now), raw[0], raw[1], raw[2], raw[3]);
         // 20 Hz centre of pressure in inches (corner layout only).
         leanMode.publishCentreOfPressure(now);
+        // 20 Hz braking lean compensation, only in LEAN while rolling (about 40
+        // bytes; nothing at rest or in other modes, so the link is no busier there).
+        if (modeState.current() == LEAN && brakeComp.moving())
+            leanMode.publishBrakeLeanComp(now, brakeComp.accel());
     }
     publishMotorLine(now);
     telemetry::TelemetryFrame frame;

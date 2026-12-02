@@ -35,6 +35,7 @@ How Claude connects to the chair, reads its data, and runs experiments with the 
   - The telemetry CSV row at 20 Hz (post-gain values; the dashboard parses it).
   - `DBG R <ms> F B L R`: raw ADC counts, 20 Hz.
   - `DBG COP <ms> x y dx dy total`: centre of pressure in inches and its offset from the calibrated (upright) neutral, 20 Hz, corner layout only (`chair_sql.py` table `cop`).
+  - `DBG BLC <ms> a shift y yc`: braking lean compensation, 20 Hz, only in LEAN on the corner layout while rolling (mean wheel speed over 0.2 m/s either way). `a` = acceleration from the wheel speeds (m/s², negative = slowing, 90 ms low-pass), `shift` = inches taken off the CoP's forward coordinate, `y` = CoP y as measured, `yc` = the y the lean command used (`y - shift`). Sent with the setting at 0 too (`shift` 0), so `a` against `y` gives the gain before switching it on. Table `blc`.
   - `DBG M <ms> curL curR dutyL dutyR iinL iinR pidL pidR accL accR rateL rateR intL intR lim vinL vinR`, 20 Hz: VESC motor current, battery (input) current and duty, plus the RPM smoother's internals (`pid` is its RPM before the clamp to measured ± `MAX_RPM_COMMAND_DIFF`; `lim` is the slewed speed cap). `vin` = battery voltage, the highest STATUS_5 value since the previous line, so a regen surge into a tripped battery shows between samples. Table `motor`.
   - `DBG VFAULT id= code= name= ...` the moment a VESC's fault code changes, including back to `NONE`. It carries the currents, erpm, duty and voltage from that poll. Table `vfault`.
   - `DBG EVT <ms> <kind> ...` on every qualified button press/release (`btn <line> down|up`), mode or selection change (`why=seat-empty|selected`), rail or CoP-jump disarm, calibration press/end, profile and settings change. Table `evt`.
@@ -128,7 +129,7 @@ python -X utf8 tools\chair_watch.py --replay --since 19:28 --until 19:30   # the
 
 ## Reading the data
 - **SQL:** `python -X utf8 tools\chair_sql.py "SELECT ..."` (also `--schema`, `--trend N`, `--file <csv>`).
-  - Tables: `t` (telemetry rows), `raw` (20 Hz raw), `sens`, `corner`, `cop`, `vesc`, `vval`, `vfault`, `motor`, `sys`, `io`, `btn`, `evt`, `msg` (text lines; `kind` `TAP`/`CORRUPT`/...). `--schema` lists the columns.
+  - Tables: `t` (telemetry rows), `raw` (20 Hz raw), `sens`, `corner`, `cop`, `blc`, `vesc`, `vval`, `vfault`, `motor`, `sys`, `io`, `btn`, `evt`, `msg` (text lines; `kind` `TAP`/`CORRUPT`/...). `--schema` lists the columns.
   - VESC settings: `python -X utf8 tools\vesc_conf.py [log] [--all] [field ...]`.
 - **Quick look:** `python -X utf8 tools\chair_status.py` (see above), or `tools\chair_summary.py [secs]`.
 - **Experiment tools** in `../experiments/tools/`:
@@ -166,6 +167,10 @@ python -X utf8 tools\chair_watch.py --replay --since 19:28 --until 19:30   # the
   2. Optional, within those 10 s: relax (**passive**), hold CAL 1 s again: records the relaxed posture, so slumping doesn't creep forward. Forward reach is then measured from the relaxed point.
   3. Optional: keep either hold going past **4 s** (the CAL LED blinks fast), lean forward, back, left, right, then release: sets this rider's full-lean reach (each ≥ 1.2"). It ends in DISARM (issue #12). The reach is kept until a reach setting changes, the seat is empty for 3 s (new rider), or the profile changes.
   - A press with any corner carrying almost nothing (< 50 counts or < 5% of the load) is rejected: check that sensor. The LED stays on.
+- **Braking lean compensation (2026-12-01, `src/brake_lean_comp.h`):** setting `Braking lean compensation` (id 97, Lean control / Corner layout reach), inches per m/s², 0–3, **default 0 = off**. Slowing down throws the rider's upper body forward; the CoP moves forward and the chair eases off the brake (logged: target 155 → 46 RPM on the lean-back, then back up to 118 RPM during the stop). With a gain set, the firmware takes `gain × deceleration` (at most 3") off the CoP's y before the lean command, only while rolling forward and slowing; it fades out between 0.5 and 0.2 m/s and is zero in reverse, with wheel speeds over 100 ms old, and outside LEAN. The jump check, `DBG COP` and calibration keep the measured CoP.
+  - Tuning: log stops with the setting at 0, read the forward CoP lurch per m/s² off `DBG BLC` (`y` against `a`), set a gain below that, then step up. Too high feeds back: slowing reads as a back lean and brakes harder.
+  - `python -X utf8 tools\chair_config.py set "braking lean" 0.3` (DISARM only), `0` switches it off.
+  - The old `Button debounce` setting (id 41, unused) was retired to make room: a dashboard profile upload was at 413 of 415 bytes.
 - **Sensor faults disarm LEAN:** a raw reading ≤ 340 or ≥ 4000 on any channel (both layouts), or, on the corner layout, the CoP stepping more than 0.75" between control ticks (a sensor dropping out).
 - **Empty-plate baseline:** configured under "Corner layout sensors" (with per-channel gains, all 1.0). While DISARMED with the seat empty and steady for 3 s, the firmware re-zeroes it in RAM (logs "Empty plate re-zeroed"), if within 30 counts of the configured value. Reseating the plate moved it ≈10 counts (391/406/427/400 → 383/396/420/404).
 - **Accuracy (E12, plate on):** 28.2 lb at four known spots located within 0.4" (typically 0.25") with gains 1.0. See `../experiments/README.md`.

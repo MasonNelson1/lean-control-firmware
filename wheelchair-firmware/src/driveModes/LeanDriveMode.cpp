@@ -214,7 +214,15 @@ MotorTargets LeanDriveMode::getTargetsFromSample()
         }
         // The corner deadzone is in inches inside cornerCommand, with the output
         // ramping from its edge, so the normalised deadband is skipped (0).
-        const auto raw = lean::cornerCommand(cop.at, neutralZone(), activeReach());
+        // Braking lean compensation (brake_lean_comp.h, 2026-12-01): a forward lean
+        // is y above the neutral zone, and slowing down throws the rider's weight
+        // forward (y up), so the expected shift comes OFF y. Only this command
+        // uses the moved point; cop itself (jump check above, DBG COP,
+        // calibration) stays as measured. 0 leaves the point untouched.
+        lean::Point steerFrom = cop.at;
+        if (brakeLeanShift > 0.0f)
+            steerFrom.y -= brakeLeanShift;
+        const auto raw = lean::cornerCommand(steerFrom, neutralZone(), activeReach());
         // Shape first with no flip, then apply the reverse-turn flip with hysteresis
         // on the SHAPED speed (court 2026-11-22). A single threshold at -0.1 chattered
         // while turning on the spot with a slight back lean; and the raw speed is the
@@ -604,4 +612,17 @@ void LeanDriveMode::publishCentreOfPressure(uint32_t now) const
                                located ? cop.at.x : NAN, located ? cop.at.y : NAN,
                                offset ? cop.at.x - neutral.at.x : NAN, offset ? cop.at.y - neutral.at.y : NAN,
                                cop.total);
+}
+
+void LeanDriveMode::publishBrakeLeanComp(uint32_t now, float accel) const
+{
+    if (layout() != lean::SensorLayout::Corner)
+        return;
+    // ms, filtered acceleration from the wheel speeds (m/s², negative = slowing),
+    // inches taken off the CoP's y, y as measured and y as the lean command saw
+    // it (nan when the load is too small to locate). Bare numbers like DBG COP:
+    // 20 Hz on a link that already clips lines.
+    const bool located = cop.valid;
+    telemetry::Telemetry::logf("DBG BLC %lu %.2f %.2f %.2f %.2f\n", static_cast<unsigned long>(now), accel,
+                               brakeLeanShift, located ? cop.at.y : NAN, located ? cop.at.y - brakeLeanShift : NAN);
 }

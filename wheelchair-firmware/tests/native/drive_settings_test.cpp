@@ -59,7 +59,7 @@ int main() {
             &settings::frontGain, &settings::rearGain, &settings::leftGain, &settings::rightGain,
             &settings::leanForewardBackResponse, &settings::leanSideToSideResponse, &settings::assistResponse, &settings::leanTurnMix,
             &settings::assistMaxBoostAmps, &settings::assistSlowdownRPM, &settings::assistSlowdownBoostFraction,
-            &settings::controllerTimeout, &settings::buttonDebounce,
+            &settings::controllerTimeout,
             &settings::controlPeriod, &settings::calibrationSamples, &settings::defaultFloor,
             &settings::leftVesc, &settings::rightVesc, &settings::wheelCircumference,
             &settings::normalPid.lowTau, &settings::normalPid.highTau, &settings::normalPid.ki,
@@ -68,6 +68,7 @@ int main() {
             &settings::transitionPid.kd, &settings::transitionPid.filter, &settings::transitionPid.maxJerk,
             &settings::sensorLayout, &settings::cornerDeadzone,
             &settings::reachForward, &settings::reachBack, &settings::reachLeft, &settings::reachRight, &settings::passiveMargin,
+            &settings::brakeLeanComp,
             &settings::emptyPlateF, &settings::emptyPlateB, &settings::emptyPlateL, &settings::emptyPlateR,
             &settings::cornerGainF, &settings::cornerGainB, &settings::cornerGainL, &settings::cornerGainR,
             &settings::benchTest, &settings::regenLimit

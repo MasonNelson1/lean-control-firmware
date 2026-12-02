@@ -25,6 +25,12 @@ class LeanDriveMode : public DriveMode
 public:
     // main.cpp sets this each tick: reference speed / speed-knob cap (corner layout turn).
     void setTurnKnobScale(float scale) { turnKnobScale = scale; }
+    // main.cpp sets this each LEAN tick, before getTargetsFromSample(): inches to
+    // take off the CoP's forward (y) coordinate for the corner lean command only
+    // (brake_lean_comp.h). 0 = none. The jump check, DBG COP and calibration keep
+    // the measured CoP.
+    void setBrakeLeanShift(float inches) { brakeLeanShift = inches; }
+    float getBrakeLeanShift() const { return brakeLeanShift; }
     // True once after a hold calibration wrote new reach settings (main.cpp saves them to the active profile).
     bool takeReachSave() { const bool p = reachSavePending; reachSavePending = false; return p; }
     // Raw 12-bit counts outside [SensorRailLow, SensorRailHigh] mean a shorted,
@@ -122,6 +128,9 @@ public:
     void publishSensorStatus() const;
     // 20 Hz DBG COP line on the corner layout; nothing on the plus layout.
     void publishCentreOfPressure(uint32_t now) const;
+    // 20 Hz DBG BLC line (braking lean compensation) on the corner layout; main.cpp
+    // calls it only in LEAN while rolling. accel = the filtered estimate, m/s².
+    void publishBrakeLeanComp(uint32_t now, float accel) const;
     // Once-a-second DBG CORNER line (neutral zone, reach boxes, baseline) on the
     // corner layout; nothing on the plus layout.
     void publishCornerStatus() const;
@@ -148,4 +157,5 @@ public:
     bool reachSavePending = false;
     bool reverseFlipped = false; // corner reverse-turn flip latch (see getTargetsFromSample)
     float turnKnobScale = 1.0f;
+    float brakeLeanShift = 0.0f; // inches off CoP y for the corner command (setBrakeLeanShift)
 };

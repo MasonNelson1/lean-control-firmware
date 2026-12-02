@@ -515,7 +515,10 @@ def build(args):
 
     # Sensors
     cop = q1(db, "SELECT x, y, dx, dy, total FROM cop WHERE x IS NOT NULL ORDER BY s DESC LIMIT 1")
+    jumps = [e for e in evs if e.kind == "cop-jump-live"]
     S["sensors"] = {
+        "cop_jump_live": {"n": len(jumps), "last": cl.clock(jumps[-1].t), "raw": jumps[-1].data.get("raw")}
+        if jumps else None,
         "seated": None if not sens else bool(sens[0]), "seat_load": sens[4] if sens else None,
         "raw": list(sens[5:9]) if sens else None, "railed": None if not sens else bool(sens[3]),
         "layout": sens[10] if sens else None, "total": row[7] if row else None,
@@ -669,6 +672,9 @@ def render(S):
                     f"{f1(cop['dy'], '+.2f')}" if cop else "") + f" · {s['layout']}")
     else:
         L.append("Sensors   no DBG SENSORS in window")
+    j = s["cop_jump_live"]
+    if j:
+        L[-1] += f" · CoP jumps, all channels live (no disarm) ×{j['n']}, last {j['last']} raw={j['raw']}"
 
     d = S["drive"]
     if d["actual"]:

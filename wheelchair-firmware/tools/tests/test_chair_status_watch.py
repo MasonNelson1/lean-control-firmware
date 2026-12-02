@@ -437,6 +437,19 @@ class StatusTest(TmpDir):
         self.assertIsNone(S["buttons"]["io_kind"])
         chair_status.render(S)
 
+    def test_cop_jump_live_is_noted_not_an_alert(self):
+        log = Log()
+        for i in range(10):
+            log.second(i, 50 + i, mode="LEAN")
+        log.at(3.5, "DBG EVT 8500 cop-jump-live raw=799/872/604/743")
+        log.at(6.5, "DBG EVT 11500 cop-jump-live raw=684/895/474/648")
+        log.write(self.path())
+        S = self.status(("last", 9))
+        self.assertFalse([a for a in S["alerts"] if a["kind"] in ("sensor-disarm", "brake")])
+        self.assertEqual(S["sensors"]["cop_jump_live"]["n"], 2)
+        self.assertEqual(S["sensors"]["cop_jump_live"]["raw"], "684/895/474/648")
+        self.assertIn("CoP jumps, all channels live (no disarm) ×2", chair_status.render(S))
+
 
 # --------------------------------------------------------------------------- watcher
 
@@ -525,6 +538,17 @@ class WatchTest(unittest.TestCase):
         self.assertIn("safety brake ON (seat-empty)", out[0])
         self.assertIn("SENSOR FAULT rail-disarm", out[0])
         self.assertIn("VESC L FAULT ABS_OVER_CURRENT", out[1])
+
+    def test_cop_jump_live_is_its_own_line(self):
+        log = Log()
+        log.second(0, 10, mode="LEAN")
+        log.at(1.10, "DBG EVT 6110 cop-jump-live raw=799/872/604/743")
+        log.second(1.2, 11, mode="LEAN")
+        out = self.run_watch(log)
+        self.check_lines(out)
+        self.assertEqual(len(out), 1, out)
+        self.assertIn("CoP jump, all channels live (no disarm) raw=799/872/604/743", out[0])
+        self.assertNotIn("SENSOR FAULT", out[0])
 
     def test_repeated_fault_counted_not_repeated(self):
         log = Log()

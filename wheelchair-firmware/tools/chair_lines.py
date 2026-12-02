@@ -592,6 +592,10 @@ class Tracker:
             return [Event(t, "brake", None, on=bool(w) and w[0] == "on", why=d.get("why", "?"))]
         if kind in ("rail-disarm", "cop-jump"):
             return [Event(t, "sensor-disarm", kind, raw=d.get("raw"))]
+        if kind == "cop-jump-live":
+            # A CoP jump with every channel live (firmware 2026-12-01+): logged, no disarm, no brake.
+            # Suspect the plate (rocking on a diagonal) before the software.
+            return [Event(t, "cop-jump-live", None, raw=d.get("raw"))]
         if kind in ("regen-trip", "regen-reset"):
             return [Event(t, kind, None, **fields_of(d))]
         if kind == "stop-guard":

@@ -129,6 +129,8 @@ class Watch:
             self.power_pending = e if e.data["changed"] and not self.boot else None   # a pending boot line says it
             if self.boot and self.boot["stamp"]:
                 self._print_boot()
+        elif k == "cop-jump-live":
+            self.say(e.t, f"CoP jump, all channels live (no disarm) raw={e.data.get('raw')}")
         elif k == "vesc-silent":
             self.say(e.t, f"VESC {e.key} NOT REPORTING on CAN (STATUS_1 "
                           + ("never seen" if e.data["age"] < 0 else f"{e.data['age']:.0f} ms old") + ")")

@@ -818,14 +818,30 @@ static void updateDrive()
         // Corner layout: a CoP step no body can make in one tick is a sensor
         // dropping out (lean::MaxCopStep). getTargetsFromSample already returned
         // zero; disarm like a rail fault.
+        // 2026-12-01 (Charles, live on the chair): the jump fired three times in five
+        // minutes with all four sensors healthy (e.g. 19:51:36 raw=799/872/604/743,
+        // back-right unloading ~500 counts in ~100 ms; plate rocking on a diagonal is
+        // suspected). A dead or unplugged channel reads at the amplifier zero
+        // (lean::DeadChannelRawMax), so only a jump with such a channel disarms. A
+        // jump with every channel live is logged; that tick's command was already
+        // zero, and driving continues on the next one.
         if (SENSOR_RAIL_DISARM && leanMode.centreOfPressureJumped())
         {
-            telemetry::Telemetry::logf("Centre of pressure jumped; sensor fault suspected; disarming.\n");
             const auto &raw = leanMode.getRawReadings();
-            telemetry::Telemetry::logf("DBG EVT %lu cop-jump raw=%d/%d/%d/%d\n", static_cast<unsigned long>(now),
-                                       raw[0], raw[1], raw[2], raw[3]);
-            latchSafetyBrake("cop-jump");
-            modeState.requestDisarm();
+            bool deadChannel = false;
+            for (const int r : raw)
+                deadChannel |= r <= lean::DeadChannelRawMax;
+            if (deadChannel)
+            {
+                telemetry::Telemetry::logf("Centre of pressure jumped with a dead channel; sensor fault; disarming.\n");
+                telemetry::Telemetry::logf("DBG EVT %lu cop-jump raw=%d/%d/%d/%d\n", static_cast<unsigned long>(now),
+                                           raw[0], raw[1], raw[2], raw[3]);
+                latchSafetyBrake("cop-jump");
+                modeState.requestDisarm();
+            }
+            else
+                telemetry::Telemetry::logf("DBG EVT %lu cop-jump-live raw=%d/%d/%d/%d\n", static_cast<unsigned long>(now),
+                                           raw[0], raw[1], raw[2], raw[3]);
         }
         break;
 

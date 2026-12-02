@@ -698,7 +698,23 @@ static void updateModeLEDs()
 
 static void applySeatedLatch()
 {
-    const auto transition = modeState.applySeat(leanMode.isSeated(), millis());
+    // Charles 2026-12-01 (riders are seatbelted, e-stop in hand): an empty seat
+    // while armed only logs (DBG EVT would-disarm why=seat-empty, at most 1/s); the
+    // chair stays in its mode. LEAN itself commands nothing without a valid seat
+    // load. Arming from DISARM still needs a real seat reading.
+    bool seated = leanMode.isSeated();
+    static uint32_t lastWouldSeat = 0;
+    if (!seated && common::SENSOR_FAULTS_LOG_ONLY && modeState.current() != DISARM)
+    {
+        if (millis() - lastWouldSeat >= 1000)
+        {
+            lastWouldSeat = millis();
+            telemetry::Telemetry::logf("DBG EVT %lu would-disarm why=seat-empty mode=%s\n",
+                                       static_cast<unsigned long>(lastWouldSeat), modeName(modeState.current()));
+        }
+        seated = true;
+    }
+    const auto transition = modeState.applySeat(seated, millis());
     if (!transition.changed)
         return;
     // Clear old motion on every entry to Disarm, including the mode button.

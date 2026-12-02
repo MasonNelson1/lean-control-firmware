@@ -1,11 +1,11 @@
-"""Decode VESC mcconf/appconf dumps (firmware 6.06) from the tap log.
+r"""Decode VESC mcconf/appconf dumps (firmware 6.06) from the tap log.
 
 The Teensy dumps raw COMM_GET_MCCONF / COMM_GET_APPCONF replies as
   DBG VCONF id=<vesc> cmd=<14|17> len=<n> off=<o> <hex>
 lines. This reassembles them and decodes every field using the field order in
 tools/vesc/confgenerator_6_06.c (copied from vedderb/bldc release_6_06).
 
-usage: python3 tools/vesc_conf.py [log.csv] [--all] [field ...]
+usage: python -X utf8 tools\vesc_conf.py [log.csv] [--all] [field ...]
 """
 import re, struct, sys, os, math
 HERE = os.path.dirname(os.path.abspath(__file__))

@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Upload the current build whenever the Teensy is plugged in over USB (WSL).
+# Upload the current build whenever the Teensy is plugged in over USB (WSL only:
+# it asks Windows through powershell.exe; on Windows use tools/upload_on_plug.ps1).
 #   tools/upload_on_plug.sh           one upload, then exit (whoever started it gets notified)
 #   tools/upload_on_plug.sh --watch   keep going: every plug-in gets the latest build
 # Uploads only if the build differs from the last one uploaded here. After an

@@ -15,9 +15,9 @@ Details: `src/stop_band_guard.h`, constants and their reasons in `src/drive_cons
 - ASSIST, DISARM and calibration (they don't send RPM commands, so the guard never touches them).
 
 ## 1. Bench test, wheels off the ground
-Chair on blocks, both drive wheels clear, tap running (`python.exe tools/chair_tap.py --port COM4`).
+Chair on blocks, both drive wheels clear, tap running (`python -X utf8 tools\chair_tap.py`).
 
-1. Check the VESCs still hold 300: `python3 tools/vesc_conf.py s_pid_min_erpm` should print 300 for both ids (2 and 26) once a dump has come through (about 30 s). If either says 900, stop and tell Charles (the 8 RPM floor sits inside a 900 ERPM stop band).
+1. Check the VESCs still hold 300: `python -X utf8 tools\vesc_conf.py s_pid_min_erpm` should print 300 for both ids (2 and 26) once a dump has come through (about 30 s). If either says 900, stop and tell Charles (the 8 RPM floor sits inside a 900 ERPM stop band).
 2. Lowest speed knob. Drive the wheels with a teammate seated in LEAN (the chair on blocks) or from REMOTE.
 3. Spin both wheels forward past ~30 RPM, then command a hard stop (sit upright / centre the remote). Repeat 5×.
 4. Spin forward while turning, then stop. Spin in place one way, then flick to the other way. Repeat each 3×.
@@ -28,9 +28,9 @@ What the log should show:
 - During the guard the CSV's smoothed RPM for that wheel reads 8 (or −8), never between −8 and 8 while the wheel is above 11.
 - **No** `DBG VFAULT … ABS_OVER_CURRENT` lines.
 
-```bash
-python3 tools/chair_sql.py "SELECT host_time, detail FROM evt WHERE kind='stop-guard'"
-python3 tools/chair_sql.py "SELECT host_time, side, name, imot, erpm FROM vfault"
+```powershell
+python -X utf8 tools\chair_sql.py "SELECT host_time, detail FROM evt WHERE kind='stop-guard'"
+python -X utf8 tools\chair_sql.py "SELECT host_time, side, name, imot, erpm FROM vfault"
 ```
 
 If you see no `stop-guard` lines at all, the wheels never got above 14 RPM (it arms above 14): spin them faster.

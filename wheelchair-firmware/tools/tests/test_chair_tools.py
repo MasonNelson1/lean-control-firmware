@@ -3,7 +3,7 @@
 The sample lines are in the exact formats the firmware prints (src/vesc_monitor.h,
 src/main.cpp; tests/native/vesc_monitor_test.cpp checks the same prefixes).
 
-    python3 -m unittest discover -s tools/tests
+    python -X utf8 -m unittest discover -s tools/tests
 """
 import contextlib
 import io

@@ -9,7 +9,7 @@ From this project, with PlatformIO installed:
 ```sh
 pio run -d controller-firmware -e esp32dev
 pio run -d controller-firmware -e esp32dev -t buildfs
-python3 controller-firmware/tools/website_size.py
+python -X utf8 controller-firmware/tools/website_size.py
 pio run -d reciever-firmware -e uno_receiver
 ```
 

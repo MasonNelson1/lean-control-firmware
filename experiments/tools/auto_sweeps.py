@@ -1,5 +1,5 @@
 """Find lean sweeps automatically in a tap log and measure each one.
-usage: python3 -I auto_sweeps.py <tap.csv> <start HH:MM:SS> <end HH:MM:SS> <neutral_start> <neutral_end>
+usage: python -X utf8 -I auto_sweeps.py <tap.csv> <start HH:MM:SS> <end HH:MM:SS> <neutral_start> <neutral_end>
 Neutral = an active-neutral hold inside the window (baseline + noise).
 A sweep = CoP leaves neutral by > 0.06 on one axis; start = last sample within 0.015 of
 neutral before it, peak = first sample reaching 95 % of the excursion maximum.

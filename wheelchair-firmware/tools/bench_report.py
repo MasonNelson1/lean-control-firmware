@@ -1,13 +1,13 @@
-"""Left-vs-right report of a wheels-off bench test (firmware src/bench_test.h).
+r"""Left-vs-right report of a wheels-off bench test (firmware src/bench_test.h).
 
-    python3 tools/bench_report.py                    # latest run in logs/live/current.csv
-    python3 tools/bench_report.py --file logs/live/X.csv
-    python3 tools/bench_report.py --list             # every run in the log
-    python3 tools/bench_report.py --run 2            # the second run (1-based; -1 = latest)
-    python3 tools/bench_report.py --no-html          # table only
+    python -X utf8 tools\bench_report.py                    # latest run in logs/live/current.csv
+    python -X utf8 tools\bench_report.py --file logs/live/X.csv
+    python -X utf8 tools\bench_report.py --list             # every run in the log
+    python -X utf8 tools\bench_report.py --run 2            # the second run (1-based; -1 = latest)
+    python -X utf8 tools\bench_report.py --no-html          # table only
 
 Start a run with the wheels OFF THE GROUND, nobody in the chair, in DISARM:
-    python.exe tools/chair_config.py set "bench" 1
+    python -X utf8 tools\chair_config.py set "bench" 1
 
 Prints one row per step from the firmware's `DBG BENCH ... sum` lines (computed
 on the Teensy at 200 Hz over the last 2 s of each hold) and flags:
@@ -18,7 +18,7 @@ on the Teensy at 200 Hz over the last 2 s of each hold) and flags:
          brake step: a side never got below 3 RPM
 Writes a chart (RPM and motor current, left vs right on the same axes, from the
 20 Hz CSV and `DBG M` lines) to ../experiments/bench-<log>-run<N>.html.
-Runs under plain WSL python (it only reads the file chair_tap.py writes).
+Needs nothing but Python (it only reads the file chair_tap.py writes).
 """
 
 import argparse
@@ -341,7 +341,7 @@ def main(argv=None):
     runs = split_runs(read_log(args.file))
     if not runs:
         print(f"No bench test in {args.file}. Start one (wheels off, DISARM, seat empty):\n"
-              f'    python.exe tools/chair_config.py set "bench" 1')
+              '    python -X utf8 tools\\chair_config.py set "bench" 1')
         return 1
     if args.list:
         for i, run in enumerate(runs, 1):

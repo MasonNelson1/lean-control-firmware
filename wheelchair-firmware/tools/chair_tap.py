@@ -1,11 +1,12 @@
-"""Read-only tap on the chair's telemetry, so Claude (or anyone) can tail it live.
+r"""Read-only tap on the chair's telemetry, so Claude (or anyone) can tail it live.
 
-Run with WINDOWS Python from WSL (WSL can't see Bluetooth or USB serial):
-    python.exe tools/chair_tap.py            # auto-picks the paired HC-06's outgoing COM port
-    python.exe tools/chair_tap.py --port COM7
-    python.exe tools/chair_tap.py --list     # show serial ports
-    python.exe tools/chair_tap.py --bt       # straight RFCOMM to the HC-06, no COM port
-                                             # (also the fallback when no BT COM port exists)
+Run with Windows Python, always with -X utf8 (Windows defaults to cp1252):
+    python -X utf8 tools\chair_tap.py            # auto-picks the paired HC-06's outgoing COM port
+    python -X utf8 tools\chair_tap.py --port COM7
+    python -X utf8 tools\chair_tap.py --list     # show serial ports
+    python -X utf8 tools\chair_tap.py --bt       # straight RFCOMM to the HC-06, no COM port
+                                                 # (also the fallback when no BT COM port exists)
+Not from WSL: it can't see Bluetooth or USB serial.
 
 Reconnects by itself after an e-stop or power cycle.
 Writes every telemetry line, prefixed with the laptop's time, to

@@ -4,7 +4,7 @@ bench_emit.cpp drives src/bench_test.h with simulated motors and prints a
 tap-format CSV, so these tests break if the DBG BENCH format and the report
 drift apart. Needs g++ (skipped without it).
 
-    python3 -m unittest discover -s tools/tests
+    python -X utf8 -m unittest discover -s tools/tests
 """
 import contextlib
 import io

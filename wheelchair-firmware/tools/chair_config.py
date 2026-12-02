@@ -1,11 +1,11 @@
-"""Read and change the chair's firmware settings live, through the tap's bridge.
+r"""Read and change the chair's firmware settings live, through the tap's bridge.
 
-Run with WINDOWS Python from WSL (the bridge listens on Windows localhost):
-    python.exe tools/chair_config.py list [--json]
-    python.exe tools/chair_config.py get "turn reach"
-    python.exe tools/chair_config.py set "braking current" -20 "max rpm" 3000
-    python.exe tools/chair_config.py save        # persist RAM settings to EEPROM
-    python.exe tools/chair_config.py revert      # drop unsaved RAM changes
+Run with Windows Python (the bridge listens on Windows localhost):
+    python -X utf8 tools\chair_config.py list [--json]
+    python -X utf8 tools\chair_config.py get "turn reach"
+    python -X utf8 tools\chair_config.py set "braking current" -20 "max rpm" 3000
+    python -X utf8 tools\chair_config.py save        # persist RAM settings to EEPROM
+    python -X utf8 tools\chair_config.py revert      # drop unsaved RAM changes
 
 Needs tools/chair_tap.py running (it owns the HC-06 and serves
 ws://127.0.0.1:8766). Stdlib only. Speaks the same COBS/CRC configuration
@@ -397,7 +397,7 @@ class Link:
             self.sock = socket.create_connection((host, port), timeout=timeout)
         except OSError as e:
             raise BridgeError(f"can't reach the tap's bridge at ws://{host}:{port} ({e}). "
-                              "Is `python.exe tools/chair_tap.py` running (without --no-bridge)?") from None
+                              "Is `python -X utf8 tools\\chair_tap.py` running (without --no-bridge)?") from None
         key = base64.b64encode(os.urandom(16)).decode()
         self.sock.sendall((f"GET / HTTP/1.1\r\nHost: {host}:{port}\r\nUpgrade: websocket\r\n"
                            f"Connection: Upgrade\r\nSec-WebSocket-Key: {key}\r\n"
@@ -629,7 +629,8 @@ def cmd_simple(name, done_message):
 
 
 def main(argv=None):
-    # Windows Python writes cp1252 to a pipe; units like "1/s²" need UTF-8 in WSL.
+    # Windows Python writes cp1252 to a pipe; units like "1/s²" need UTF-8
+    # (belt and braces for runs without -X utf8).
     for stream in (sys.stdout, sys.stderr):
         try:
             stream.reconfigure(encoding="utf-8")

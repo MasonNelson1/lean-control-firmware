@@ -3,7 +3,8 @@
 Teensy 4.1 firmware for a lean-driven wheelchair (Boise State capstone). Read
 the code; the docs can be stale.
 
-- Build `pio run` · Upload `pio run -t upload` · Tests `./run-tests.sh`
+- Build `pio run` · Upload `pio run -t upload` · Tests `./run-tests.sh` (on Windows it runs in WSL with nvm sourced; see `building-with-charles.md`)
+- Laptop tools: Windows Python, `python -X utf8 tools\<tool>.py`
 - **Ask before uploading code that commands a motor.**
 - Weird sensor data: investigate the hardware first (plate, bolts, preload, wiring). Prefer an easy hardware fix over a software workaround.
 - Chair experiments are catalogued in `../experiments/README.md` (setup, protocol, data, results).

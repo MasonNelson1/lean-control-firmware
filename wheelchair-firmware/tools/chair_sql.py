@@ -1,9 +1,9 @@
-"""Ask questions of a chair telemetry log in SQL instead of reading raw rows.
+r"""Ask questions of a chair telemetry log in SQL instead of reading raw rows.
 
-    python3 tools/chair_sql.py "SELECT ..."                 # live tap (logs/live/current.csv)
-    python3 tools/chair_sql.py --file logs/live/X.csv "SELECT ..."
-    python3 tools/chair_sql.py --schema                     # tables and columns
-    python3 tools/chair_sql.py --trend 5                    # 5-second buckets of the main signals
+    python -X utf8 tools\chair_sql.py "SELECT ..."                 # live tap (logs/live/current.csv)
+    python -X utf8 tools\chair_sql.py --file logs/live/X.csv "SELECT ..."
+    python -X utf8 tools\chair_sql.py --schema                     # tables and columns
+    python -X utf8 tools\chair_sql.py --trend 5                    # 5-second buckets of the main signals
 
 Tables (SQLite, in memory, rebuilt on every call):
   t      one row per telemetry sample: s (seconds since log start), host_time,
@@ -140,7 +140,7 @@ def num(x):
 
 def load(path):
     db = sqlite3.connect(":memory:")
-    with open(path, newline="") as f:
+    with open(path, newline="", encoding="utf-8", errors="replace") as f:
         reader = csv.reader(f)
         header = next(reader)
         cols = ["s"] + header

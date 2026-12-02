@@ -1,9 +1,9 @@
-"""Compact summary of the live chair tap (logs/live/current.csv), instead of raw rows.
+r"""Compact summary of the live chair tap (logs/live/current.csv), instead of raw rows.
 
-    python3 tools/chair_summary.py            # last 10 s
-    python3 tools/chair_summary.py 60         # last 60 s
-    python3 tools/chair_summary.py all        # whole tap session
-    CHAIR_TAP=other.csv python3 tools/chair_summary.py   # another log
+    python -X utf8 tools\chair_summary.py            # last 10 s
+    python -X utf8 tools\chair_summary.py 60         # last 60 s
+    python -X utf8 tools\chair_summary.py all        # whole tap session
+    $env:CHAIR_TAP='other.csv'; python -X utf8 tools\chair_summary.py   # another log
 
 Prints link health, mode and mode changes, the sensor layout, per-signal
 min/mean/max, the centre of pressure (corner layout), wheel target vs actual,
@@ -11,7 +11,7 @@ VESC health (temperatures, voltage, currents and peaks, faults, status-frame
 ages, GET_VALUES poll), the Teensy (loop time, Bluetooth drops), events,
 warnings, and the firmware's text messages, de-duplicated (the 20 Hz DBG R,
 DBG COP and DBG M lines and the 1 Hz health lines are summarised, not listed).
-Runs under plain WSL python (it only reads the file chair_tap.py writes).
+Needs nothing but Python (it only reads the file chair_tap.py writes).
 """
 
 import csv
@@ -161,7 +161,7 @@ def stats(values):
 
 def main():
     window = sys.argv[1] if len(sys.argv) > 1 else "10"
-    with open(PATH, newline="") as f:
+    with open(PATH, newline="", encoding="utf-8", errors="replace") as f:
         reader = csv.reader(f)
         header = next(reader)
         lines = [r for r in reader if r]

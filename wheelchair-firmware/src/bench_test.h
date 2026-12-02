@@ -3,7 +3,7 @@
 // Wheels-off bench test (Charles, 2026-11-22: the quick-release pins had to be
 // hammered out, so check the drivetrain for binding and collect per-side tuning
 // data). Started from the laptop with
-//     python.exe tools/chair_config.py set "bench" 1
+//     python -X utf8 tools\chair_config.py set "bench" 1
 // It runs only in DISARM with the seat empty, both VESCs reporting and both
 // wheels still, drives LEFT AND RIGHT WITH THE SAME COMMAND so the sides can be
 // compared, and logs `DBG BENCH` lines (tools/bench_report.py reads them).

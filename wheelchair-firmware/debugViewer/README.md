@@ -30,7 +30,8 @@ pseudo-terminal and PlatformIO (`pio` on PATH). Bluetooth also works here.
     .venv/bin/pip install -r requirements.txt
     .venv/bin/python app.py --replay device-monitor-261106-101548.log
 
-On Windows, use `.venv\Scripts\python.exe` in place of `.venv/bin/python`.
+On Windows, use `.venv\Scripts\python.exe -X utf8` in place of `.venv/bin/python`
+(Windows Python otherwise reads and writes files as cp1252).
 On WSL, create the environment in your Linux home directory if a virtual
 environment under `/mnt/c` has broken Python links.
 

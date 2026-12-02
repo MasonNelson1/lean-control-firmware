@@ -8,10 +8,10 @@ first column, then the firmware's telemetry CSV, firmware text lines and
 
 ## How data is captured
 - Telemetry comes over Bluetooth (HC-06 "LEANReciever", PIN 8976). Read it with
-  `python.exe wheelchair-firmware/tools/chair_tap.py --port COM4` (Windows Python
-  from WSL; it reconnects by itself after an e-stop). That writes
-  `wheelchair-firmware/logs/live/*.csv` at 20 Hz.
-- Query with `python3 wheelchair-firmware/tools/chair_sql.py --file <csv> "SQL"`.
+  `python -X utf8 wheelchair-firmware\tools\chair_tap.py` (Windows Python; it
+  finds the Bluetooth COM port or connects over RFCOMM, and reconnects by itself
+  after an e-stop). That writes `wheelchair-firmware/logs/live/*.csv` at 20 Hz.
+- Query with `python -X utf8 wheelchair-firmware\tools\chair_sql.py --file <csv> "SQL"`.
 - Raw counts: zero force on any sensor reads **≈372** (amplifier offset).
   Until the `DBG SENSORS` firmware is uploaded, raw counts are back-calculated
   from telemetry: raw = 400 + value / gain (uncalibrated floor 400, gains

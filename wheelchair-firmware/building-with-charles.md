@@ -1,6 +1,6 @@
 # Building with Charles: live chair setup
 
-How Claude connects to the chair, reads its data, and runs experiments with the team. Charles's laptop: WSL (Ubuntu) on Windows.
+How Claude connects to the chair, reads its data, and runs experiments with the team. Charles's laptop: native Windows (PowerShell); WSL (Ubuntu) only for the native C++ tests.
 
 ## Working rules
 - **Live sessions:** Charles records with the `live` skill. Answer from `~/live/current/transcript.md` (it runs ≈6 s behind the data), say who you're responding to, and write findings to `notes/<date>-meeting-findings.md` as you go.
@@ -20,13 +20,14 @@ How Claude connects to the chair, reads its data, and runs experiments with the 
 
 ## Bluetooth telemetry (the chair's live data)
 - **Module:** HC-06 on Teensy `Serial1`; shows in Windows as **"LEANReciever"**, PIN **8976**.
-  - Windows lists it twice. Pair the **classic** entry, the one that asks for the PIN. The BLE entry gets no COM port.
-  - "Connected → not connected" flicker is normal until a program opens the port. Outgoing port is **COM4**.
+  - Windows lists it twice. Pair the **classic** entry, the one that asks for the PIN, to get a COM port. The BLE entry gets none; the tap then connects straight over RFCOMM instead.
+  - "Connected → not connected" flicker is normal until a program opens the port.
   - It takes **one connection at a time**: either the dashboard or the tap.
-- **Tap:** run with Windows Python from WSL.
-  ```bash
-  cd wheelchair-firmware && python.exe tools/chair_tap.py --port COM4   # run in background
+- **Tap:** Windows Python, always with `-X utf8` (Windows Python defaults to cp1252; an encoding error once crashed the tap).
+  ```powershell
+  cd wheelchair-firmware; python -X utf8 tools\chair_tap.py   # run in background
   ```
+  - Picks the paired HC-06's Bluetooth COM port by itself. With none (often only the BLE pairing exists), it connects straight over RFCOMM to the module's MAC. `--bt` forces that, `--port COMx` picks a port, `--list` shows them.
   - Writes `logs/live/<stamp>.csv` and `logs/live/current.csv` (laptop time + every line).
   - Reconnects by itself after e-stops and logs `TAP link up/down`.
   - Background jobs stop at 2 h; restart it.
@@ -50,19 +51,19 @@ How Claude connects to the chair, reads its data, and runs experiments with the 
 
 ## Changing firmware settings live (`chair_config.py`)
 - Talks to the chair through the tap's bridge (the tap must be running), so it works alongside the dashboard. Windows Python, stdlib only:
-  ```bash
-  python.exe tools/chair_config.py list [--json]              # id, group, name, value, default, limits, units
-  python.exe tools/chair_config.py get "forward" 92           # case-insensitive substring or id
-  python.exe tools/chair_config.py set "full lean left" 1.8 "deadzone" 0.3   # RAM only (dashboard Apply)
-  python.exe tools/chair_config.py save                       # persist (dashboard Save); revert drops RAM edits
+  ```powershell
+  python -X utf8 tools\chair_config.py list [--json]              # id, group, name, value, default, limits, units
+  python -X utf8 tools\chair_config.py get "forward" 92           # case-insensitive substring or id
+  python -X utf8 tools\chair_config.py set "full lean left" 1.8 "deadzone" 0.3   # RAM only (dashboard Apply)
+  python -X utf8 tools\chair_config.py save                       # persist (dashboard Save); revert drops RAM edits
   ```
 - `set` checks every value against the firmware's min/max before sending anything, prints `old -> new` as acknowledged by the chair, and refuses ambiguous names (use `Group / Name` or the id). Set/save/revert work only in **DISARM**: the firmware refuses otherwise (exit code 3). Writes are never retried; on a missing ACK, `get` to check.
 
 ## Wheels-off bench test (`src/bench_test.h`)
 - **Wheels off the ground, nobody in the chair, DISARM** (DISARM LED steady, not blinking: a blinking safety brake refuses it; press DISARM to clear). Then:
-  ```bash
-  python.exe tools/chair_config.py set "bench" 1      # RUN; "bench" 0 aborts
-  python3 tools/bench_report.py                       # after it ends: table + chart in ../experiments/
+  ```powershell
+  python -X utf8 tools\chair_config.py set "bench" 1      # RUN; "bench" 0 aborts
+  python -X utf8 tools\bench_report.py                    # after it ends: table + chart in ../experiments/
   ```
 - About 65 s, both wheels on the same command: creep 3/5/8 RPM (3 s each; 300 min ERPM ≈ 5.2 wheel RPM), 15/30/60/90 RPM forward then reverse (5 s each, stats over the last 2 s), brake to still, 0→60→0 steps twice (3 s each), spin to 90 RPM, 15 A brake.
 - **Starts only if** DISARM, seat empty, no button held, safety brake off, no VESC settings write running, both VESCs' STATUS_1 under 200 ms old and no fault code, both wheels under 3 RPM. Otherwise logs `DBG BENCH ... refused why=...` and sets the field back to OFF.
@@ -73,10 +74,10 @@ How Claude connects to the chair, reads its data, and runs experiments with the 
 - `bench_report.py` flags current asymmetry > 25% (holds above 0.5 A), RPM ripple > 10% of the setpoint, and missed setpoints. `--list`, `--run N`, `--file`, `--no-html`.
 
 ## Reading the data
-- **SQL:** `python3 tools/chair_sql.py "SELECT ..."` (also `--schema`, `--trend N`, `--file <csv>`).
+- **SQL:** `python -X utf8 tools\chair_sql.py "SELECT ..."` (also `--schema`, `--trend N`, `--file <csv>`).
   - Tables: `t` (telemetry rows), `raw` (20 Hz raw), `sens`, `corner`, `cop`, `vesc`, `vval`, `vfault`, `motor`, `sys`, `io`, `evt`, `msg` (text lines; `kind` `TAP`/`CORRUPT`/...). `--schema` lists the columns.
-  - VESC settings: `python3 tools/vesc_conf.py [log] [--all] [field ...]`.
-- **Quick look:** `python3 tools/chair_summary.py [secs]`.
+  - VESC settings: `python -X utf8 tools\vesc_conf.py [log] [--all] [field ...]`.
+- **Quick look:** `python -X utf8 tools\chair_summary.py [secs]`.
 - **Experiment tools** in `../experiments/tools/`:
   - `auto_sweeps.py`: finds lean sweeps automatically and gives range and curve.
   - `cop_inches.py`: centre of pressure in plate inches.
@@ -89,9 +90,16 @@ How Claude connects to the chair, reads its data, and runs experiments with the 
   - Riders: Mason ≈ the rider's size; Charles is heavier.
 
 ## Uploading firmware
-- `pio run` builds; `pio run -t upload` uploads. `wsl_upload.py` hands off to the Windows Teensy tools.
-- `tools/upload_on_plug.sh` (run in background) waits for the Teensy on USB (VID 16C0) and uploads the current build once, if it differs from the last one uploaded.
+- `pio run` builds; `pio run -t upload` uploads (native Windows `pio`, a uv tool).
+- `powershell -ExecutionPolicy Bypass -File tools\upload_on_plug.ps1` (run in background) waits for the Teensy on USB (VID 16C0) and uploads the current build once, if it differs from the last one uploaded. `-Watch` keeps going: every plug-in gets the latest build.
 - Teensy USB shows as COM3.
+- WSL leftovers, kept for anyone still on Linux/WSL: `tools/upload_on_plug.sh [--watch]` does the same under WSL (it asks Windows through `powershell.exe`), and `wsl_upload.py` makes `pio run -t upload` under WSL hand off to the Windows Teensy tools. On Windows and plain Linux `wsl_upload.py` does nothing.
+
+## Tests
+- Windows has no `g++`, so `./run-tests.sh` runs inside WSL against this clone. nvm puts `node` on the PATH only in interactive shells, hence the `source`:
+  ```powershell
+  wsl -e bash -c 'source ~/.nvm/nvm.sh && cd /mnt/c/Users/CharlesFriley/Projects/LEAN-Codebase/wheelchair-firmware && ./run-tests.sh'
+  ```
 
 ## Plate and sensors (as of 2026-11-22: rectangle)
 - **Rectangle layout** since 2026-11-22, one sensor per corner. Channels keep their pin names: **R = front-right, L = front-left, F = back-left, B = back-right**. Positions (inches from the old plus centre) live in `src/driveModes/lean_layout.h`.

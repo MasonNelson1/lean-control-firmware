@@ -27,6 +27,13 @@ Python tests) from this folder:
 ./run-tests.sh native    # firmware only
 ```
 
+On Windows (no `g++`), run it inside WSL against the Windows clone; sourcing
+nvm puts `node` on the PATH for the dashboard tests:
+
+```powershell
+wsl -e bash -c 'source ~/.nvm/nvm.sh && cd /mnt/c/Users/CharlesFriley/Projects/LEAN-Codebase/wheelchair-firmware && ./run-tests.sh'
+```
+
 Coverage includes button priorities, debounce latches, seat recovery, hold and
 release boundaries, interrupted profile confirmations, clock rollover, CSV
 columns, feedback expiry, and serial backpressure. Hardware behavior still

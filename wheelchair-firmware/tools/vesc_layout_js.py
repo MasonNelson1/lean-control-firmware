@@ -1,10 +1,10 @@
-"""Generate debugViewer/vesc-conf-layout.js from tools/vesc/confgenerator_6_06.c.
+r"""Generate debugViewer/vesc-conf-layout.js from tools/vesc/confgenerator_6_06.c.
 
 The dashboard decodes the DBG VCONF dumps (COMM_GET_MCCONF / COMM_GET_APPCONF
 replies) with this field order, the same one tools/vesc_conf.py uses.
 
-    python3 tools/vesc_layout_js.py            # rewrite the file
-    python3 tools/vesc_layout_js.py --check    # exit 1 if it is out of date
+    python -X utf8 tools\vesc_layout_js.py            # rewrite the file
+    python -X utf8 tools\vesc_layout_js.py --check    # exit 1 if it is out of date
 """
 import json
 import os

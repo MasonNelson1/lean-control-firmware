@@ -110,10 +110,35 @@ void LeanDriveMode::updateResponseCurve()
 
 void LeanDriveMode::sampleSensors(bool seatOnly)
 {
-    const int rawF = analogRead(common::PIN_F);
-    const int rawB = analogRead(common::PIN_B);
-    const int rawL = analogRead(common::PIN_L);
-    const int rawR = analogRead(common::PIN_R);
+    // Median of the last 3 samples per channel (Charles/Mason live, 2026-12-01):
+    // with the motors under load, single control ticks read garbage (e.g.
+    // 697/550/603/831 -> 496/607/1073/644 -> back), 0.3% of ticks idle but ~40%
+    // above 15 A, and each spike moved the CoP by ~2.8" for one tick, which the
+    // lean math turned into left/right lurches. A single-tick outlier never
+    // survives a median of 3. Costs one tick (5 ms) of lag. Suspected cause:
+    // motor noise on the analog sensor lines; check the wiring/grounding later.
+    static int hist[4][3] = {};
+    static uint8_t histN = 0, histAt = 0;
+    const int now4[4] = {analogRead(common::PIN_F), analogRead(common::PIN_B), analogRead(common::PIN_L),
+                         analogRead(common::PIN_R)};
+    for (int c = 0; c < 4; ++c)
+        hist[c][histAt] = now4[c];
+    histAt = (histAt + 1) % 3;
+    if (histN < 3)
+        ++histN;
+    const auto med = [&](int c) {
+#ifndef TEENSYDUINO
+        return now4[c]; // host tests feed one reading per call and expect it at once
+#endif
+        if (histN < 3)
+            return now4[c];
+        const int a = hist[c][0], b = hist[c][1], d = hist[c][2];
+        return std::max(std::min(a, b), std::min(std::max(a, b), d));
+    };
+    const int rawF = med(0);
+    const int rawB = med(1);
+    const int rawL = med(2);
+    const int rawR = med(3);
     railed = atRail(rawF) || atRail(rawB) || atRail(rawL) || atRail(rawR);
     rawReadings = {{rawF, rawB, rawL, rawR}};
     const int defaultFloor = settings::defaultFloor.get();

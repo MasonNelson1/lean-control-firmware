@@ -107,10 +107,20 @@ namespace
     {
         for (int i = 0; i < count; ++i)
         {
+            // Draw the four readings last channel first, explicitly. They used to be
+            // four calls in one argument list, whose order C++ leaves unspecified:
+            // g++ (which generated plus_golden_expected.h) goes right to left, clang
+            // left to right, so the hashes only matched under g++.
             if (i % 2)
-                sensors(near(centre[0]), near(centre[1]), near(centre[2]), near(centre[3]));
+            {
+                const int r = near(centre[3]), l = near(centre[2]), b = near(centre[1]), f = near(centre[0]);
+                sensors(f, b, l, r);
+            }
             else
-                sensors(rawSample(), rawSample(), rawSample(), rawSample());
+            {
+                const int r = rawSample(), l = rawSample(), b = rawSample(), f = rawSample();
+                sensors(f, b, l, r);
+            }
             if (i % 7 == 0)
                 mode.sampleSensors(/*seatOnly=*/true); // seat-only refresh must not touch telemetry
             record(run, mode, mode.getTargets());

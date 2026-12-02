@@ -1,6 +1,6 @@
 # Building with Charles: live chair setup
 
-How Claude connects to the chair, reads its data, and runs experiments with the team. Charles's laptop: native Windows (PowerShell); WSL (Ubuntu) only for the native C++ tests.
+How Claude connects to the chair, reads its data, and runs experiments with the team. Charles's laptop: native Windows (PowerShell), tests included; WSL (Ubuntu) is no longer needed.
 
 ## Working rules
 - **Live sessions:** Charles records with the `live` skill. Answer from `~/live/current/transcript.md` (it runs ≈6 s behind the data), say who you're responding to, and write findings to `notes/<date>-meeting-findings.md` as you go.
@@ -134,10 +134,13 @@ python -X utf8 tools\drag_asym.py                         # left/right drag at m
 - WSL leftovers, kept for anyone still on Linux/WSL: `tools/upload_on_plug.sh [--watch]` does the same under WSL (it asks Windows through `powershell.exe`), and `wsl_upload.py` makes `pio run -t upload` under WSL hand off to the Windows Teensy tools. On Windows and plain Linux `wsl_upload.py` does nothing.
 
 ## Tests
-- Windows has no `g++`, so `./run-tests.sh` runs inside WSL against this clone. nvm puts `node` on the PATH only in interactive shells, hence the `source`:
-  ```powershell
-  wsl -e bash -c 'source ~/.nvm/nvm.sh && cd /mnt/c/Users/CharlesFriley/Projects/LEAN-Codebase/wheelchair-firmware && ./run-tests.sh'
-  ```
+- Native on Windows, no WSL: `python -X utf8 tools\run_tests.py [native|tools|viewer|all] [--changed] [-j N]`. About 6 s warm, 16 s cold. One line per test, a summary, exit code 1 on any failure.
+- Compiler: zig's bundled clang. One-time install, no admin, ~400 MB under `%APPDATA%\uv\tools`: `uv tool install ziglang`.
+- A test recompiles only when its sources or any header it includes change (content hash; cache in `.pio/native-tests-win/`). All tests compile and run in parallel.
+- `--changed` runs only what uncommitted edits touch: `src/` and `tests/native/` edits rerun the native tests that include the edited file; `tools/` edits rerun the tools tests; `debugViewer/` edits rerun the dashboard tests. `--since origin/main` also counts commits after that ref.
+- Dashboard Python tests use `debugViewer/.venv-win` (the runner creates it with `uv` from `requirements.txt` on first use; `VIEWER_PYTHON` overrides).
+- Windows-only differences from g++ (all in the runner, none in firmware code): `-fno-sanitize=undefined` and `-ffp-contract=off`, plus `tests/native/host_libm/glibc_logf_powf.cpp`, glibc's exact `logf`/`powf`, so `plus_golden` matches bit for bit. One dashboard test (wired USB monitoring, which needs Linux's `pty`) is skipped on Windows.
+- Linux/WSL (Mason): `./run-tests.sh` still works as before (g++).
 
 ## Plate and sensors (as of 2026-11-22: rectangle)
 - **Rectangle layout** since 2026-11-22, one sensor per corner. Channels keep their pin names: **F = front-left, B = back-left, L = back-right, R = front-right** (re-mapped 2026-12-01 after a rewire; before that F = back-left, B = back-right, L = front-left). Positions (inches from the old plus centre) live in `src/driveModes/lean_layout.h`.

@@ -2,13 +2,15 @@
 
 bench_emit.cpp drives src/bench_test.h with simulated motors and prints a
 tap-format CSV, so these tests break if the DBG BENCH format and the report
-drift apart. Needs g++ (skipped without it).
+drift apart. Needs a C++ compiler: $CXX if set (tools/run_tests.py sets it), else
+g++ (skipped without one).
 
     python -X utf8 -m unittest discover -s tools/tests
 """
 import contextlib
 import io
 import os
+import shlex
 import shutil
 import subprocess
 import sys
@@ -20,14 +22,16 @@ ROOT = os.path.normpath(os.path.join(HERE, "..", ".."))
 sys.path.insert(0, os.path.join(HERE, ".."))
 import bench_report  # noqa: E402
 
+CXX = shlex.split(os.environ.get("CXX", "g++"))
 
-@unittest.skipUnless(shutil.which("g++"), "needs g++ to build the firmware emitter")
+
+@unittest.skipUnless(shutil.which(CXX[0]), "needs g++ (or $CXX) to build the firmware emitter")
 class BenchReportTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.tmp = tempfile.mkdtemp()
-        cls.exe = os.path.join(cls.tmp, "bench_emit")
-        subprocess.run(["g++", "-std=c++17", "-Wall", "-Wextra", "-Werror", "-I", os.path.join(ROOT, "src"),
+        cls.exe = os.path.join(cls.tmp, "bench_emit.exe" if os.name == "nt" else "bench_emit")
+        subprocess.run([*CXX, "-std=c++17", "-Wall", "-Wextra", "-Werror", "-I", os.path.join(ROOT, "src"),
                         os.path.join(HERE, "bench_emit.cpp"), "-o", cls.exe], check=True)
 
     @classmethod

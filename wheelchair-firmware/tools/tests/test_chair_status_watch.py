@@ -182,11 +182,23 @@ class TrackerTest(unittest.TestCase):
         log.at(25.0, "TAP link up on bt:98:DA:60:0A:41:3C")
         # 20 s later the uptime says 7 s: it restarted ~18 s ago, while no line came through
         log.second(25.2, 7)
+        log.second(26.2, 8)
         tr, evs = self.run_log(log)
         boots = [e for e in evs if e.kind == "boot"]
         self.assertEqual(len(boots), 1)
         self.assertAlmostEqual(boots[0].t, log.t0 + 25.26 - 7, delta=0.5)
         self.assertIn("link-down", self.kinds(evs))
+        self.assertIn("link was down", boots[0].data["why"])
+
+    def test_clipped_uptime_is_not_a_restart(self):
+        log = Log()
+        for i in range(5):
+            log.second(i, 116 + i)
+        log.at(5.0, "DBG BOOT stamp=2aed3e97 new=0 up=1DBG R 120010 460 843 978 597")   # real, 20:01:59
+        for i in range(5, 8):
+            log.second(i + 0.1, 116 + i)
+        tr, evs = self.run_log(log)
+        self.assertNotIn("boot", self.kinds(evs))
 
     def test_bench_run_steps_glitches_and_headline(self):
         log = Log()

@@ -124,7 +124,7 @@ class Watch:
             on = e.data["on"]
             for h in (self.health, self.health_closing):
                 if not on and h:                    # the ramp-down before "off" is not news
-                    h["ev"] = {kind: [x for x in xs if not (kind in cl.POWER_NOISE and e.t - x.t <= 5.0)]
+                    h["ev"] = {kind: [x for x in xs if not (cl.power_noise(x) and e.t - x.t <= 5.0)]
                                for kind, xs in h["ev"].items()}
             self.power_pending = e if e.data["changed"] and not self.boot else None   # a pending boot line says it
             if self.boot and self.boot["stamp"]:
@@ -140,6 +140,10 @@ class Watch:
                            if a in d)
             self.say(e.t, f"{k.upper() if k == 'regen-trip' else k} {det}")
         elif k == "link-down":
+            for h in (self.health, self.health_closing):
+                if h:                               # an e-stop: the bus ramp-down before the link died
+                    h["ev"] = {kind: [x for x in xs if not (cl.power_noise(x) and e.t - 5.0 - x.t <= 5.0)]
+                               for kind, xs in h["ev"].items()}
             self._link_down(e)
         elif k == "link-up":
             self._link_up(e)
@@ -154,7 +158,7 @@ class Watch:
             restart = e.data.get("why", "").startswith("uptime")
             self.boot = {"t": e.data.get("at") or e.t if restart else e.t, "deadline": self.now + BOOT_WAIT,
                          "mode": e.data.get("mode"), "stamp": None, "notes": [], "pre": notes,
-                         "restart_at": e.t if restart else None}
+                         "restart_at": e.t if restart else None, "link": "link was down" in e.data.get("why", "")}
         elif k == "stamp":
             if self.boot:
                 self.boot["stamp"] = e.data
@@ -280,8 +284,9 @@ class Watch:
                 fw += " (first boot of this build)"
         else:
             fw = "firmware stamp not seen yet"
-        what = (f"chair restarted at ~{cl.clock(b['restart_at'])} while the link was down"
-                if b["restart_at"] is not None else "chair booted")
+        what = ("chair booted" if b["restart_at"] is None else
+                f"chair restarted at ~{cl.clock(b['restart_at'])} " +
+                ("while the link was down" if b["link"] else "(its boot lines were lost)"))
         pw = "" if self.tr.power is None else ", battery on" if self.tr.power else ", battery OFF"
         parts = b["pre"] + [f"{what}: {fw}, {self.tr.mode or b['mode'] or '?'}{pw}"] + b["notes"]
         self.say(b["t"], "; ".join(parts))

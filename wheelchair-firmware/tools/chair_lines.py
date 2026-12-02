@@ -355,6 +355,8 @@ class Tracker:
         self.vesc_silent = {"L": None, "R": None}  # time it went silent
         self.stamp_seen = False            # a DBG BOOT line since the last boot
         self.link_up_t = None
+        self.up_candidate = None           # (t, uptime) that looked like a restart, awaiting a second reading
+        self.link_dropped = False          # a TAP link down since the last uptime reading
         self.stats = {"lines": 0, "clipped": 0, "rows": 0, "tap": 0}
 
     # -- helpers
@@ -390,8 +392,20 @@ class Tracker:
         if self.up is not None and self.up_t is not None:
             lag = (t - self.up_t) - (up - self.up)
             if lag > 5 and (self.booted_at is None or t - self.booted_at > up + 5):
-                out = self._boot(t - up, "uptime reset (restart while the link was down?)")
+                # A clipped line can look whole ("DBG BOOT ... up=1" from "up=120"): believe a
+                # restart only when the next reading agrees with this one.
+                cand = self.up_candidate
+                if cand is None or abs((t - cand[0]) - (up - cand[1])) > 3:
+                    self.up_candidate = (t, up)
+                    return out
+                self.up_candidate = None
+                why = "uptime reset" + (" (restart while the link was down)" if self.link_dropped else
+                                        " (restart; its boot lines were lost)")
+                out = self._boot(cand[0] - cand[1], why)
+            elif self.up_candidate is not None:
+                self.up_candidate = None          # the odd reading was a clipped line
         self.up, self.up_t = up, t
+        self.link_dropped = False
         return out
 
     def since_boot(self, t):
@@ -435,6 +449,7 @@ class Tracker:
     def _tap(self, t, text):
         if text.startswith("TAP link down"):
             self.link_up = False
+            self.link_dropped = True
             self.power, self.vin_last, self.off_since = None, {}, None  # unknown until the chair talks again
             why = text[text.find("(") + 1:text.rfind(")")] if "(" in text else ""
             return [Event(t, "link-down", None, why=why)]
@@ -693,6 +708,8 @@ class Tracker:
             if b:
                 out += b
                 prev = None
+            elif self.up_candidate is not None:
+                return out        # maybe a restart (confirmed by the next reading): its counters started over
         if prev:
             def delta(key, i=None, n=None):
                 a, b = d.get(key), prev.get(key)
@@ -845,12 +862,19 @@ POWER_NOISE = ("vbus", "stale-vesc", "vesc-silent", "gap")
 
 def drop_power_down_noise(events, before=5.0):
     """Events minus what switching the battery off causes in the seconds before the
-    tracker calls it off (the bus ramping down through 48 V, the VESCs going quiet)."""
+    tracker calls it off (the bus ramping down through 48 V, the VESCs going quiet).
+    An e-stop also takes the link down before "off" can be seen: a link drop counts too
+    (the tap notices 5 s after the last line)."""
     offs = [e.t for e in events if e.kind == "power" and not e.data["on"]]
+    offs += [e.t - 5.0 for e in events if e.kind == "link-down"]
     if not offs:
         return events
-    return [e for e in events if not (e.kind in POWER_NOISE and any(0 <= o - e.t <= before for o in offs)
-                                      and not (e.kind == "vbus" and e.data.get("v", 0) > VBUS_HI))]
+    return [e for e in events if not (power_noise(e) and any(0 <= o - e.t <= before for o in offs))]
+
+
+def power_noise(e):
+    """An event that powering down produces (an over-voltage spike is never that)."""
+    return e.kind in POWER_NOISE and not (e.kind == "vbus" and e.data.get("v", 0) > VBUS_HI)
 
 
 def headline(bench_last):

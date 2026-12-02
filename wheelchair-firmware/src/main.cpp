@@ -6,6 +6,7 @@
 #include "regen_limit.h"
 #include "rpm_setpoint_pid.h"
 #include "stop_band_guard.h"
+#include "turn_brake_hold.h"
 #include "button_guard.h"
 #include "common.h"
 #include "driveModes/DriveMode.h"
@@ -194,15 +195,17 @@ void setMotorPower(double left, double right, float dt)
     // NO_PLUG_RPM", which was the same short).
     constexpr float TURN_BRAKE_MIN_DIFF_RPM = 5.0f;
     constexpr float NO_PLUG_RPM = 15.0f;
+    // turn_brake_hold.h: only while both wheels roll the same way, and never above
+    // last tick's command (2026-12-01 runaway in a spin / reverse request).
+    static float lastSent[2] = {0.0f, 0.0f};
     if (fabsf(halfDiff) > TURN_BRAKE_MIN_DIFF_RPM)
     {
         const bool leftOutside = halfDiff > 0.0f; // left faster = turning right = left is outside
         float &outside = leftOutside ? leftRpms : rightRpms;
         const float outsideMeasured = leftOutside ? leftMeasuredRPM : rightMeasuredRPM;
-        if (outsideMeasured > NO_PLUG_RPM && outside < outsideMeasured)
-            outside = std::min(outsideMeasured, maxRPM);
-        else if (outsideMeasured < -NO_PLUG_RPM && outside > outsideMeasured)
-            outside = std::max(outsideMeasured, -maxRPM);
+        const float insideMeasured = leftOutside ? rightMeasuredRPM : leftMeasuredRPM;
+        outside = turnbrake::holdOutside(outside, outsideMeasured, insideMeasured, lastSent[leftOutside ? 0 : 1],
+                                         NO_PLUG_RPM, maxRPM);
     }
     // Last step before CAN: a wheel still rolling gets +-STOP_GUARD_FLOOR_RPM in its
     // own direction instead of a near-zero or reversed command (stop_band_guard.h).
@@ -215,6 +218,8 @@ void setMotorPower(double left, double right, float dt)
     logStopGuard(1, rightMeasuredRPM, rightWanted, now);
     vescSetWheelRPM(can1, motors.leftId, leftRpms);
     vescSetWheelRPM(can1, motors.rightId, rightRpms);
+    lastSent[0] = leftRpms;
+    lastSent[1] = rightRpms;
     motorTelemetry = {leftTargetRPM, rightTargetRPM, leftRpms, rightRpms};
 }
 

@@ -63,6 +63,7 @@ NATIVE = [  # (name, include dirs, sources)
     ("drive_knobs", ["src"], ["tests/native/drive_knobs_test.cpp"]),
     ("rpm_setpoint_pid", ["src"], ["tests/native/rpm_setpoint_pid_test.cpp"]),
     ("stop_band_guard", ["src"], ["tests/native/stop_band_guard_test.cpp"]),
+    ("turn_brake_hold", ["src"], ["tests/native/turn_brake_hold_test.cpp"]),
     ("mode_state_machine", ["src"], ["tests/native/mode_state_machine_test.cpp", "src/ModeStateMachine.cpp"]),
     ("bench_test", ["src"], ["tests/native/bench_test_test.cpp"]),
     ("regen_limit", ["src", "tests/native"], ["tests/native/regen_limit_test.cpp"]),

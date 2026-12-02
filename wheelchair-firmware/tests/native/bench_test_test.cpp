@@ -147,7 +147,6 @@ static void gates()
         {"not-disarmed", [](Inputs &in) { in.mode = common::LEAN; }},
         {"not-disarmed", [](Inputs &in) { in.mode = common::REMOTE; }},
         {"not-disarmed", [](Inputs &in) { in.mode = common::ASSIST; }},
-        {"button", [](Inputs &in) { in.button = true; }},
         {"seated", [](Inputs &in) { in.seated = true; }},
         {"safety-brake", [](Inputs &in) { in.safetyBrake = true; }},
         {"vesc-busy", [](Inputs &in) { in.vescBusy = true; }},
@@ -211,7 +210,6 @@ static void aborts()
 {
     struct Abort { const char *why; std::function<void(Inputs &)> set; };
     const std::vector<Abort> reasons = {
-        {"button", [](Inputs &in) { in.button = true; }},
         {"seated", [](Inputs &in) { in.seated = true; }},
         {"safety-brake", [](Inputs &in) { in.safetyBrake = true; }},
         {"vesc-busy", [](Inputs &in) { in.vescBusy = true; }},
@@ -243,6 +241,35 @@ static void aborts()
             CHECK(!r.routine.active() && released && has(r.lines, std::string("released why=") + a.why));
             CHECK(r.tick().cmd == Cmd::None);
         });
+    // 2026-12-01: noise on the CAL line kept aborting runs with nobody touching the
+    // chair; buttons are logged, not acted on, during a wheels-off run.
+    test("button pulses during a run are logged with the step, never abort it", [] {
+        Rig r;
+        r.start();
+        r.runFor(12000);
+        const std::string step = r.routine.stepName();
+        r.routine.noteButton(r.in.nowMs, "cal", 3, false);
+        r.routine.noteButton(r.in.nowMs, "lean", 180000, true);
+        r.tick();
+        CHECK(has(r.lines, "btn src=cal us=3 q=0 step=" + step) && has(r.lines, "btn src=lean us=180000 q=1 step=" + step));
+        r.runUntilIdle();
+        CHECK(has(r.lines, "done ms=") && !has(r.lines, "abort"));
+    });
+    test("a noisy line can't push out step lines (button lines are dropped and counted first)", [] {
+        Rig r;
+        r.start();
+        for (int i = 0; i < 100; ++i)
+            r.routine.noteButton(r.in.nowMs, "cal", 1, false);
+        CHECK(r.routine.buttonsDropped() == 100 - (Routine::MaxLines - Routine::ReservedLines));
+        CHECK(r.routine.droppedLines() == 0);
+        r.runUntilIdle();
+        CHECK(has(r.lines, "done ms=") && r.routine.droppedLines() == 0);
+    });
+    test("buttons are not logged by an idle routine", [] {
+        Rig r;
+        r.routine.noteButton(0, "cal", 1, false);
+        CHECK(!r.routine.hasLine());
+    });
     test("aborts when the field is set back to OFF", [] {
         Rig r;
         r.start();
@@ -287,9 +314,9 @@ static void aborts()
         Rig r;
         r.start();
         r.runFor(12000);
-        r.in.button = true;
+        r.in.seated = true;
         r.tick();
-        r.in.button = false;
+        r.in.seated = false;
         r.field = true;
         r.tick();
         CHECK(r.last.cmd == Cmd::Brake || r.last.cmd == Cmd::Release);

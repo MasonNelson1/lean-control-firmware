@@ -41,6 +41,15 @@ LINES = [
     "DBG IO spd=3/2048/S prof=1/150/S btn=0100 pend=0 act=1 sel=LEAN cur=DISARM seated=0",
     "DBG EVT 61000 mode DISARM sel=LEAN why=seat-empty",
     "DBG EVT 61010 btn lean down",
+    # e2a3ab7 (2026-12-01 morning): flawed per-sample glitch counts, not parsed.
+    "DBG IO spd=3/2048/S prof=1/150/S btn=0000 pend=0 act=1 sel=LEAN cur=DISARM seated=0 glE=0/0/0 glL=0/0/0/5123",
+    "DBG IO spd=3/2048/S prof=1/150/S btn=0000 pend=0 act=1 sel=LEAN cur=LEAN seated=1 gl=0/1/0/7 "
+    "glMaxUs=0/4/0/38 pr=2/0/1/1 bn=3/0/0/2 bd=0/0/0/1 bl=0",
+    "DBG BTN 61500 src=cal us=12 q=0 k=g mode=LEAN imL=8.2 imR=7.9 iinL=2.1 iinR=2.0 rpmL=60.1 rpmR=59.8 vin=50.3",
+    "DBG BTN 61900 src=lean us=145000 q=1 k=p mode=DISARM imL=0.0 imR=0.0 iinL=0.0 iinR=0.0 rpmL=0.0 rpmR=0.0 vin=50.4",
+    # Garbled: no ms, then a run-in line.
+    "DBG BTN src=cal us=3 q=0 k=g mode=LEAN",
+    "DBG BTN 62000 src=cal us=3 q=0 k=g mode=LEAN imL=8.2 DBG BTN 62001 src=cal us=4",
 ]
 
 
@@ -69,8 +78,16 @@ class ChairToolsTest(unittest.TestCase):
         self.assertEqual(db.execute("SELECT time_ms, curL, pidL, accL, rateR, lim FROM motor").fetchone(),
                          (61023, -23, -50.1, -512, 9, 1.42))
         self.assertEqual(db.execute("SELECT ctrlMax, dropLines, btFree FROM sys ORDER BY s DESC").fetchone(), (7, 1, 12))
-        self.assertEqual(db.execute("SELECT spdPos, spdRaw, spdState, btnLean, btnRemote, act, sel, cur FROM io").fetchone(),
+        self.assertEqual(db.execute("SELECT spdPos, spdRaw, spdState, btnLean, btnRemote, act, sel, cur FROM io ORDER BY s").fetchone(),
                          (3, 2048, "S", 0, 1, 1, "LEAN", "DISARM"))
+        # Old IO lines parse with the button counts NULL; new ones fill them.
+        self.assertEqual(db.execute("SELECT glCal, prLean FROM io ORDER BY s").fetchall(),
+                         [(None, None), (None, None), (7, 2)])
+        self.assertEqual(db.execute("SELECT glMaxCal, bnLean, bnCal, bdCal, btnLost, cur FROM io WHERE glCal IS NOT NULL")
+                         .fetchone(), (38, 3, 2, 1, 0, "LEAN"))
+        self.assertEqual(db.execute("SELECT time_ms, src, us, q, k, mode, imL, iinR, rpmL, vin FROM btn ORDER BY s").fetchall(),
+                         [(61500, "cal", 12, 0, "g", "LEAN", 8.2, 2.0, 60.1, 50.3),
+                          (61900, "lean", 145000, 1, "p", "DISARM", 0, 0, 0, 50.4)])
         self.assertEqual(db.execute("SELECT time_ms, kind, detail FROM evt ORDER BY time_ms").fetchall(),
                          [(61000, "mode", "DISARM sel=LEAN why=seat-empty"), (61010, "btn", "lean down")])
         # The 20 Hz motor line stays out of msg; the rest are kept as text too.
@@ -94,6 +111,8 @@ class ChairToolsTest(unittest.TestCase):
         self.assertIn("WARN: Bluetooth TX buffer overflowed", text)
         self.assertIn("12:00:11.000 61000 mode DISARM sel=LEAN why=seat-empty", text)
         self.assertIn("WARN: VESC 26: no GET_VALUES reply", text)
+        self.assertIn("button pulses: lean 0 glitch / 1 press / 0 bounce; cal 1 glitch, longest 12 us / 0 press", text)
+        self.assertIn("WARN: 1 glitch pulse(s) on the cal button line", text)
         # Summarised lines are not repeated in the message list.
         messages = text.split("firmware messages")[-1]
         self.assertNotIn("DBG VVAL", messages)

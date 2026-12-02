@@ -166,7 +166,7 @@ namespace settings
     ConfigField<unsigned long> controllerTimeout(registry(), 40,
                                                  {timing, "Controller timeout", "Maximum time since the last accepted controller packet before remote targets go to zero.", "ms"}, 100, 30, 500);
     ConfigField<unsigned long> buttonDebounce(registry(), 41,
-                                              {timing, "Button debounce", "Time a physical button state must remain stable before the firmware accepts it.", "ms"}, 50, 5, 150);
+                                              {timing, "Button debounce", "Unused since 2026-12-01: buttons now qualify on fixed times (drive_constants.h: 20 ms, DISARM 5 ms, CAL held 1 s). Kept so saved settings still load.", "ms"}, 50, 5, 150);
     ConfigField<uint32_t> controlPeriod(registry(), 42,
                                         {timing, "Control period", "Interval between wheel command / PID updates. ", "ms"}, 5, 2, 15);
 

@@ -37,7 +37,10 @@ How Claude connects to the chair, reads its data, and runs experiments with the 
   - `DBG COP <ms> x y dx dy total`: centre of pressure in inches and its offset from the calibrated (upright) neutral, 20 Hz, corner layout only (`chair_sql.py` table `cop`).
   - `DBG M <ms> curL curR dutyL dutyR iinL iinR pidL pidR accL accR rateL rateR intL intR lim`, 20 Hz: VESC motor/input current and duty, plus the RPM smoother's internals (`pid` is its RPM before the clamp to measured ± `MAX_RPM_COMMAND_DIFF`; `lim` is the slewed speed cap). Table `motor`.
   - `DBG VFAULT id= code= name= ...` the moment a VESC's fault code changes, including back to `NONE`. It carries the currents, erpm, duty and voltage from that poll. Table `vfault`.
-  - `DBG EVT <ms> <kind> ...` on every button press/release, mode or selection change (`why=seat-empty|selected`), rail or CoP-jump disarm, calibration press/end, profile and settings change. Table `evt`.
+  - `DBG EVT <ms> <kind> ...` on every qualified button press/release (`btn <line> down|up`), mode or selection change (`why=seat-empty|selected`), rail or CoP-jump disarm, calibration press/end, profile and settings change. Table `evt`.
+    - `cal-hold-start held_ms= rpmL= rpmR=`: CAL held 1 s with the chair stopped; calibration starts now.
+    - `cal-ignored why=short|moving|stale held_ms= rpmL= rpmR=` (LEAN only): released before 1 s, a wheel or command at 2 RPM or more at the 1 s mark, or no VESC status under 200 ms old to prove the chair is stopped.
+  - `DBG BTN <ms> src=<lean|remote|disarm|cal> us=<µs LOW> q=<0|1> k=<p|b|g> mode= imL= imR= iinL= iinR= rpmL= rpmR= vin=`: one line per LOW pulse on a button line, when it ends (`src/button_guard.h`). `<ms>` = when it started; the currents (motor `im`, battery `iin`), RPM and battery voltage are the latest VESC status at that moment. `q=1` is the qualified press itself; `k` = press, bounce (within 50 ms of a press, or chatter while held) or glitch (anything else). At most ~20 lines/s; the rest are counted (`DBG IO bd=`). Table `btn`.
   - `DBG EVT <ms> stop-guard <L|R> on|off meas= cmd= n=`: the stop-band guard (`src/stop_band_guard.h`) replaced a near-zero or reversed RPM command on a wheel still rolling with ±8 RPM in its own direction (`on`), or let go below 11 RPM (`off`). `cmd` = the command before the guard, `n` = engagements since boot. At most one line per wheel per 100 ms.
   - Once a second (each on its own 20 Hz tick, so no burst overruns the HC-06):
     - `DBG SENSORS`: raw, floors, W, seat load, seated/calibrated/railed flags, `layout=PLUS|CORNER`.
@@ -45,7 +48,7 @@ How Claude connects to the chair, reads its data, and runs experiments with the 
     - `DBG VESC`: per VESC (`side=L|R`), every CAN status frame (1–5): age, frames, ERPM, current, duty, MOSFET and motor temperature, voltage, input current, current peaks since the last line (`ipk`, `iinpk`), Ah/Wh used/charged, tachometer, and per-type age `ages=s1/../s5` (`-1` = never sent; STATUS_5 needs `can_status_msgs_r2`).
     - `DBG VVAL`: per VESC, `COMM_GET_VALUES` (polled 10 Hz alternating, so each VESC every 200 ms; a VESC holds a fault for only 500 ms): fault code, averaged currents, temperatures, `n=asked/replies/lost`, `lat` (slowest reply ms).
     - `DBG SYS`: loop time, control-tick spacing, CPU temperature, CAN rx/tx-fail/error counters, Bluetooth bytes and lines sent and dropped (`drop=`), least TX space.
-    - `DBG IO`: knobs (position/raw/state), buttons held, pending/active profile, selected/current mode, seated.
+    - `DBG IO`: knobs (position/raw/state), buttons held, pending/active profile, selected/current mode, seated, then per button line since boot, each `lean/remote/disarm/cal`: `gl` glitches, `glMaxUs` longest glitch (µs), `pr` qualified presses, `bn` bounce pulses, `bd` pulses with no `DBG BTN` line, and `bl` pulses lost before the loop saw them (all lines). Firmware before 2026-12-01 evening sent `glE`/`glL` instead (loop samples, not pulses: a single press added thousands).
     - `DYNAMIC_GAINS`.
   - The dashboard hides `DBG` lines from its console. Its **Motor controllers** cards show each VESC's health (temps, voltage, currents, last fault, frame ages); the **VESC settings** page decodes the `DBG VCONF` dumps into every setting, side by side. Read-only: it never changes VESC settings. On the corner layout it moves the channel tiles to their corners and draws the plate: live CoP with a 2 s trail, neutral (+), relaxed posture (○), the no-output box and the full-lean box.
 
@@ -66,8 +69,9 @@ How Claude connects to the chair, reads its data, and runs experiments with the 
   python -X utf8 tools\bench_report.py                    # after it ends: table + chart in ../experiments/
   ```
 - About 65 s, both wheels on the same command: creep 3/5/8 RPM (3 s each; 300 min ERPM ≈ 5.2 wheel RPM), 15/30/60/90 RPM forward then reverse (5 s each, stats over the last 2 s), brake to still, 0→60→0 steps twice (3 s each), spin to 90 RPM, 15 A brake.
-- **Starts only if** DISARM, seat empty, no button held, safety brake off, no VESC settings write running, both VESCs' STATUS_1 under 200 ms old and no fault code, both wheels under 3 RPM. Otherwise logs `DBG BENCH ... refused why=...` and sets the field back to OFF.
-- **Aborts** on any button (held or pressed), the seat becoming occupied, a VESC silent for 200 ms or reporting a fault (a new fault episode counts too), the field set to OFF, a stop/spin-up/brake step timing out (6 s), the safety brake latching, or a VESC settings write starting (it can't start during a run anyway): 15 A brake until both wheels are under 3 RPM (at most 4 s), then zero current. Leaving DISARM stops it at once (the new mode owns the motors).
+- **Starts only if** DISARM, seat empty, safety brake off, no VESC settings write running, both VESCs' STATUS_1 under 200 ms old and no fault code, both wheels under 3 RPM. Otherwise logs `DBG BENCH ... refused why=...` and sets the field back to OFF.
+- **Aborts** on the seat becoming occupied, a VESC silent for 200 ms or reporting a fault (a new fault episode counts too), the field set to OFF, a stop/spin-up/brake step timing out (6 s), the safety brake latching, or a VESC settings write starting (it can't start during a run anyway): 15 A brake until both wheels are under 3 RPM (at most 4 s), then zero current. Leaving DISARM stops it at once (the new mode owns the motors). Manual stops: `set "bench" 0` or the e-stop.
+- **Buttons don't stop it** (2026-12-01: noise on the CAL line kept aborting runs with nobody touching the chair). Each pulse is logged as `DBG BENCH <ms> btn src=<line> us=<dur> q=<0|1> step=<step>` (plus the normal `DBG BTN`). A qualified press that changes the mode (REMOTE, LEAN, a DISARM hold into ASSIST) still ends it as `why=mode`.
 - While it runs the CAL LED blinks fast.
 - The field is **RAM only**: never in EEPROM or a profile, OFF at power-on, OFF when the routine ends, and setting it doesn't trigger the 2 s auto-save.
 - Lines: `DBG BENCH <ms> begin|refused|abort|released|done ...` and per step `step=<name> start|sum|end`. `sum` carries per side `i`/`isd` (motor current mean/sd, A), `rpm`/`rsd`, `ok` (reached the setpoint within 10% or 1.5 RPM); steps add `t90` (ms), `ovs` (% overshoot), `setl` (ms to stay within 5%, -1 never); brake adds `stopL/stopR` (ms to < 3 RPM). Raw data: the 20 Hz CSV (actual RPM) and `DBG M` (currents).
@@ -75,7 +79,7 @@ How Claude connects to the chair, reads its data, and runs experiments with the 
 
 ## Reading the data
 - **SQL:** `python -X utf8 tools\chair_sql.py "SELECT ..."` (also `--schema`, `--trend N`, `--file <csv>`).
-  - Tables: `t` (telemetry rows), `raw` (20 Hz raw), `sens`, `corner`, `cop`, `vesc`, `vval`, `vfault`, `motor`, `sys`, `io`, `evt`, `msg` (text lines; `kind` `TAP`/`CORRUPT`/...). `--schema` lists the columns.
+  - Tables: `t` (telemetry rows), `raw` (20 Hz raw), `sens`, `corner`, `cop`, `vesc`, `vval`, `vfault`, `motor`, `sys`, `io`, `btn`, `evt`, `msg` (text lines; `kind` `TAP`/`CORRUPT`/...). `--schema` lists the columns.
   - VESC settings: `python -X utf8 tools\vesc_conf.py [log] [--all] [field ...]`.
 - **Quick look:** `python -X utf8 tools\chair_summary.py [secs]`.
 - **Experiment tools** in `../experiments/tools/`:
@@ -104,10 +108,11 @@ How Claude connects to the chair, reads its data, and runs experiments with the 
 ## Plate and sensors (as of 2026-11-22: rectangle)
 - **Rectangle layout** since 2026-11-22, one sensor per corner. Channels keep their pin names: **F = front-left, B = back-left, L = back-right, R = front-right** (re-mapped 2026-12-01 after a rewire; before that F = back-left, B = back-right, L = front-left). Positions (inches from the old plus centre) live in `src/driveModes/lean_layout.h`.
 - **Firmware setting `Sensor layout`** (dashboard, Lean control): `CORNER` (default) steers from the centre of pressure; `PLUS` is the old math, kept intact. Changing it needs a recalibration.
-- **Corner calibration (every LEAN entry):**
-  1. Sit upright and engaged (**active neutral**), short press: sets neutral. The calibrate LED then blinks slowly for 10 s.
-  2. Optional, within those 10 s: relax (**passive**), short press again: records the relaxed posture, so slumping doesn't creep forward. Forward reach is then measured from the relaxed point.
-  3. Optional: **hold** either press and lean forward, back, left, right, then release: sets this rider's full-lean reach (each ≥ 1.2"). It ends in DISARM. The reach is kept until a reach setting changes, the seat is empty for 3 s (new rider), or the profile changes.
+- **Buttons (2026-12-01):** a press counts once its line has been LOW without a break for 20 ms (DISARM 5 ms); release needs 20 ms HIGH. A spike on a line does nothing (`DBG BTN k=g`).
+- **Corner calibration (every LEAN entry):** every CAL press is a **1 s hold**, and only with the chair stopped (both wheels and commands under 2 RPM); calibration starts at the 1 s mark, not on release. Shorter, or while moving: `DBG EVT cal-ignored`.
+  1. Sit upright and engaged (**active neutral**), hold CAL 1 s: sets neutral. The calibrate LED then blinks slowly for 10 s.
+  2. Optional, within those 10 s: relax (**passive**), hold CAL 1 s again: records the relaxed posture, so slumping doesn't creep forward. Forward reach is then measured from the relaxed point.
+  3. Optional: keep either hold going past **4 s** (the CAL LED blinks fast), lean forward, back, left, right, then release: sets this rider's full-lean reach (each ≥ 1.2"). It ends in DISARM (issue #12). The reach is kept until a reach setting changes, the seat is empty for 3 s (new rider), or the profile changes.
   - A press with any corner carrying almost nothing (< 50 counts or < 5% of the load) is rejected: check that sensor. The LED stays on.
 - **Sensor faults disarm LEAN:** a raw reading ≤ 340 or ≥ 4000 on any channel (both layouts), or, on the corner layout, the CoP stepping more than 0.75" between control ticks (a sensor dropping out).
 - **Empty-plate baseline:** configured under "Corner layout sensors" (with per-channel gains, all 1.0). While DISARMED with the seat empty and steady for 3 s, the firmware re-zeroes it in RAM (logs "Empty plate re-zeroed"), if within 30 counts of the configured value. Reseating the plate moved it ≈10 counts (391/406/427/400 → 383/396/420/404).

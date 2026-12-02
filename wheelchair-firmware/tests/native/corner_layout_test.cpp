@@ -477,12 +477,12 @@ namespace
             mode.sampleSensors();
             return mode.updateCalibration(now, held);
         };
-        step(Forward, 1299); // before the 300 ms hold: ignored
+        step(Forward, 1000 + common::CAL_REACH_HOLD_MS - 1); // before the reach hold: ignored
         for (const auto &raw : {Right, Forward, Left, BackTouch, ActiveNeutral})
-            step(raw, 1400);
+            step(raw, 1100 + common::CAL_REACH_HOLD_MS);
         assert(mode.getTelemetry().stopped);
         assert(mode.getTargetsFromSample().left == 0);
-        assert(step(ActiveNeutral, 1500, false));
+        assert(step(ActiveNeutral, 1200 + common::CAL_REACH_HOLD_MS, false));
         const auto reach = mode.activeReach();
         // Each direction's furthest travel from neutral (CoP at hold averages).
         assert(near(reach.forward, (0.4265f + 1.6349f) * lean::ReachUseFraction, 0.001f));
@@ -504,8 +504,8 @@ namespace
         sensors(ActiveNeutral);
         mode.beginCalibration(2000);
         for (const auto &raw : {Forward, BackTouch, Left})
-            step(raw, 2400);
-        assert(step(ActiveNeutral, 2500, false));
+            step(raw, 2100 + common::CAL_REACH_HOLD_MS);
+        assert(step(ActiveNeutral, 2200 + common::CAL_REACH_HOLD_MS, false));
         assert(messages.find("Reach calibration rejected: right reached 0.49 in, required 1.20.") != std::string::npos);
         assert(mode.activeReach().right == reach.right && mode.activeReach().forward == reach.forward);
 

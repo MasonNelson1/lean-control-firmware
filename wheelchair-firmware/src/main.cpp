@@ -1,11 +1,11 @@
 #include <Arduino.h>
-#include <ezButton.h>
 #include "vesc_can.h"
 #include "vesc_probe.h"
 #include "vesc_apply.h"
 #include "vesc_monitor.h"
 #include "rpm_setpoint_pid.h"
 #include "stop_band_guard.h"
+#include "button_guard.h"
 #include "common.h"
 #include "driveModes/DriveMode.h"
 #include "driveModes/LeanDriveMode.h"
@@ -64,10 +64,6 @@ float userMaxSpeedMS = knobs::speedLimitMS(0);
 // TODO: a stop/fault should bypass smoothing and reset BOTH PID instances.
 
 // MISC CONSTANTS and vars
-ezButton calibrateButton(PIN_CAL_BUTTON);
-ezButton leanModeButton(PIN_LEAN_BUTTON);
-ezButton remoteModeButton(PIN_REMOTE_BUTTON);
-ezButton disarmModeButton(PIN_DISARM_BUTTON);
 static uint32_t calibrationPressedAt = 0;
 
 RPMSetpointPID leftRPMSetpointPID(RPMSetpointPID::defaultTuning());
@@ -91,20 +87,20 @@ static vescapply::Applier vescApplier; // one-shot approved VESC settings write 
 static vescmon::Monitor vescMonitor;   // read-only GET_VALUES poll + fault watch (vesc_monitor.h)
 
 // Wheels-off bench test (bench_test.h), started by the RAM-only "Bench test"
-// setting. buttonActivity: any button held, pressed or edged since the bench
-// last looked (it aborts on any of them).
+// setting. Buttons are logged into it, never acted on (see bench_test.h).
 static bench::Routine benchRoutine;
-static bool buttonActivity = false;
 
-// Button-line glitch counters (2026-12-01: the bench test aborted twice on
-// "button" with nobody near the chair, while the motors ran). Counts every
-// interrupt edge and every raw LOW sample that did NOT come with a debounced
-// press, per line, so the log shows which wire picks up noise. Reported in
-// DBG IO (cumulative) and as rate-limited DBG EVT btn-glitch lines.
-// Order: lean, remote, disarm, cal. Only the first three have edge interrupts.
-static uint32_t glitchEdges[3] = {0, 0, 0};
-static uint32_t glitchLows[4] = {0, 0, 0, 0};
-static uint32_t lastGlitchLogMs = 0;
+// Button lines (button_guard.h, 2026-12-01: noise on the CAL line after a
+// rewire). CHANGE interrupts timestamp every LOW pulse on all four lines; loop()
+// qualifies presses (LOW without a break for drive_constants.h's times),
+// classifies each pulse (press / bounce / glitch) and logs it as DBG BTN.
+// Line order everywhere: lean, remote, disarm, cal.
+static const uint8_t buttonPins[btnguard::Lines] = {PIN_LEAN_BUTTON, PIN_REMOTE_BUTTON, PIN_DISARM_BUTTON, PIN_CAL_BUTTON};
+static btnguard::Capture buttonCapture; // written by the interrupts; read with interrupts off
+static btnguard::Context buttonContext; // what the chair is doing; refreshed every loop, read by the interrupts
+static btnguard::Guard buttonGuard;
+static btnguard::CalHold calHold;
+static btnguard::RateLimiter buttonLog(common::BUTTON_LOG_PER_S, common::BUTTON_LOG_PER_S);
 
 static telemetry::MotorCommands motorTelemetry{};
 static telemetry::Telemetry telemetryOutput;
@@ -239,10 +235,7 @@ static void applyRuntimeSettings()
     // setTuning() preserves the existing PID motion and error history.
     LINEAR_TO_RPM = 60.0f / settings::wheelCircumference.get();
     motors = {settings::leftVesc.get(), settings::rightVesc.get()};
-    calibrateButton.setDebounceTime(settings::buttonDebounce.get());
-    leanModeButton.setDebounceTime(settings::buttonDebounce.get());
-    remoteModeButton.setDebounceTime(settings::buttonDebounce.get());
-    disarmModeButton.setDebounceTime(settings::buttonDebounce.get());
+    // settings::buttonDebounce is no longer used: buttons qualify on fixed times (button_guard.h).
     leanMode.updateResponseCurve();
     leanMode.settingsChanged();
     const auto tuning = settings::normalPid.tuning();
@@ -250,25 +243,12 @@ static void applyRuntimeSettings()
     rightRPMSetpointPID.setTuning(tuning);
 }
 
-// Interrupts latch raw presses; ezButton confirms the debounced press in loop().
-// Never call ezButton, print, or command motors from an interrupt handler.
-static volatile bool leanEdgePending = false;
-static volatile bool remoteEdgePending = false;
-static volatile bool disarmEdgePending = false;
-
-void onLeanButtonPress()
+// CHANGE interrupts only timestamp the line (micros() and the level read now).
+// Never print, decide or command motors from an interrupt handler.
+template <uint8_t Line, uint8_t Pin>
+static void onButtonChange()
 {
-    leanEdgePending = true;
-}
-
-void onRemoteButtonPress()
-{
-    remoteEdgePending = true;
-}
-
-void onDisarmButtonPress()
-{
-    disarmEdgePending = true;
+    buttonCapture.onEdge(Line, digitalReadFast(Pin) == LOW, micros(), buttonContext);
 }
 // Apply the knobs' current positions and report them as one text line.
 // Non-CSV lines show up as console text in the debug viewer.
@@ -441,11 +421,26 @@ void setup()
     if (lastProfilePosition != knobs::Invalid)
         activateProfile(lastProfilePosition);
     applyKnobs();
-    // ezButton configures the pins as INPUT_PULLUP: pressing connects to GND.
-
-    attachInterrupt(digitalPinToInterrupt(PIN_LEAN_BUTTON), onLeanButtonPress, FALLING);
-    attachInterrupt(digitalPinToInterrupt(PIN_REMOTE_BUTTON), onRemoteButtonPress, FALLING);
-    attachInterrupt(digitalPinToInterrupt(PIN_DISARM_BUTTON), onDisarmButtonPress, FALLING);
+    // Buttons pull their line to GND. A line already LOW at power-on counts as
+    // held, not as a press.
+    for (int l = 0; l < btnguard::Lines; ++l)
+        pinMode(buttonPins[l], INPUT_PULLUP);
+    delayMicroseconds(50); // let the pull-ups charge the lines
+    noInterrupts();
+    for (int l = 0; l < btnguard::Lines; ++l)
+    {
+        const bool low = digitalRead(buttonPins[l]) == LOW;
+        buttonCapture.seed(l, low, micros());
+        if (low)
+            buttonGuard.seedHeld(l, buttonCapture.line(l).startUs);
+        if (low && l == btnguard::Cal)
+            calHold.seedHeld();
+    }
+    interrupts();
+    attachInterrupt(digitalPinToInterrupt(PIN_LEAN_BUTTON), onButtonChange<btnguard::Lean, PIN_LEAN_BUTTON>, CHANGE);
+    attachInterrupt(digitalPinToInterrupt(PIN_REMOTE_BUTTON), onButtonChange<btnguard::Remote, PIN_REMOTE_BUTTON>, CHANGE);
+    attachInterrupt(digitalPinToInterrupt(PIN_DISARM_BUTTON), onButtonChange<btnguard::Disarm, PIN_DISARM_BUTTON>, CHANGE);
+    attachInterrupt(digitalPinToInterrupt(PIN_CAL_BUTTON), onButtonChange<btnguard::Cal, PIN_CAL_BUTTON>, CHANGE);
 
     // motors
     vescBegin(can1);
@@ -454,81 +449,170 @@ void setup()
     telemetry::Telemetry::logf("Setup successful, ready to drive.\n");
 }
 
-// DBG EVT for every debounced press and release, accepted by the mode state
-// machine or not (a press with the seat empty is discarded there).
-static void logButtonEvents(const ModeStateMachine::Inputs &input)
+// The latest VESC status, for the DBG BTN context and the CAL stopped-check.
+static float wheelRPM(int side) { return measuredMotors[side].erpm / VESC_ERPM_PER_WHEEL_RPM; }
+static float batteryVolts()
 {
-    const struct
+    // STATUS_5 when the VESC sends it (can_status_msgs_r2), else the last GET_VALUES reply.
+    for (int i = 0; i < 2; ++i)
+        if (measuredMotors[i].inputVoltage > 0.0f)
+            return measuredMotors[i].inputVoltage;
+    for (int i = 0; i < 2; ++i)
+        if (vescMonitor.side(i).have)
+            return vescMonitor.side(i).values.inputVoltage;
+    return 0.0f;
+}
+
+static btnguard::Motion chairMotion(uint32_t now)
+{
+    btnguard::Motion m;
+    const auto fresh = [now](const VescStatus &v) {
+        return v.rpmFrames != 0 && now - v.lastRpmMs <= common::CAL_STATUS_FRESH_MS;
+    };
+    m.fresh = fresh(measuredMotors[0]) && fresh(measuredMotors[1]);
+    m.rpmL = wheelRPM(0);
+    m.rpmR = wheelRPM(1);
+    // Commanded: the larger of the target and the RPM last sent (0 outside LEAN/REMOTE).
+    m.cmdL = max(fabsf(motorTelemetry.leftTargetRPM), fabsf(motorTelemetry.leftSmoothedRPM));
+    m.cmdR = max(fabsf(motorTelemetry.rightTargetRPM), fabsf(motorTelemetry.rightSmoothedRPM));
+    return m;
+}
+
+// One DBG BTN line per finished LOW pulse, at most BUTTON_LOG_PER_S a second:
+//   DBG BTN <ms> src=<line> us=<µs LOW> q=<1 the qualified press itself|0> k=<p press|b bounce|g glitch>
+//           mode=<mode> imL= imR= (motor A) iinL= iinR= (battery A) rpmL= rpmR= vin=
+// <ms> is when the pulse started; the context is the latest VESC status at that moment.
+// The rest are counted per line (DBG IO bd=). During a bench run each pulse also
+// goes into the run's log (DBG BENCH btn).
+static void logButtonPulses(uint32_t nowMs, uint32_t nowUs)
+{
+    btnguard::Classified c;
+    while (buttonGuard.pop(c))
     {
-        const char *name;
-        const ModeStateMachine::Button &button;
-    } buttons[] = {{"lean", input.lean}, {"remote", input.remote}, {"disarm", input.disarm}, {"cal", input.calibrate}};
-    for (const auto &b : buttons)
-        if (b.button.pressed || b.button.released)
-            telemetry::Telemetry::logf("DBG EVT %lu btn %s %s\n", static_cast<unsigned long>(millis()), b.name,
-                                       b.button.pressed ? "down" : "up");
+        const btnguard::Pulse &p = c.pulse;
+        const bool press = c.kind == btnguard::Kind::Press;
+        benchRoutine.noteButton(nowMs, btnguard::lineName(p.line), p.us(), press);
+        if (!buttonLog.allow(nowMs))
+        {
+            buttonGuard.noteDropped(p.line);
+            continue;
+        }
+        const btnguard::Context &x = p.ctx;
+        char line[176];
+        snprintf(line, sizeof(line),
+                 "DBG BTN %lu src=%s us=%lu q=%d k=%c mode=%s imL=%.1f imR=%.1f iinL=%.1f iinR=%.1f rpmL=%.1f "
+                 "rpmR=%.1f vin=%.1f\n",
+                 static_cast<unsigned long>(nowMs - (nowUs - p.startUs) / 1000), btnguard::lineName(p.line),
+                 static_cast<unsigned long>(p.us()), press ? 1 : 0, btnguard::kindLetter(c.kind),
+                 modeName(static_cast<mode>(x.mode)), x.imL, x.imR, x.iinL, x.iinR, x.rpmL, x.rpmR, x.vin);
+        // Leave room for a whole 20 Hz tick (≈ 500 bytes, see setup()): a noisy
+        // line must never crowd out the telemetry rows. ~110 bytes x 20/s is ~40%
+        // of the HC-06's practical ~5.8 kB/s, so under load DBG BTN yields (bd=).
+        constexpr size_t TickHeadroom = 512;
+        if (!telemetry::Telemetry::hasRoom(strlen(line) + TickHeadroom))
+        {
+            buttonGuard.noteDropped(p.line);
+            continue;
+        }
+        telemetry::Telemetry::logf("%s", line);
+    }
+}
+
+// Interrupt timestamps -> qualified presses and releases (button_guard.h).
+// Returns micros() at the sample; fills the raw levels and the lines' states.
+static uint32_t updateButtonGuard(bool rawLow[btnguard::Lines], btnguard::Capture::LineState lines[btnguard::Lines])
+{
+    static btnguard::Pulse done[btnguard::Capture::RingSize];
+    btnguard::Context context;
+    context.mode = static_cast<uint8_t>(modeState.current());
+    context.imL = measuredMotors[0].current;
+    context.imR = measuredMotors[1].current;
+    context.iinL = measuredMotors[0].inputCurrent;
+    context.iinR = measuredMotors[1].inputCurrent;
+    context.rpmL = wheelRPM(0);
+    context.rpmR = wheelRPM(1);
+    context.vin = batteryVolts();
+    size_t count = 0;
+    noInterrupts();
+    buttonContext = context;
+    while (count < btnguard::Capture::RingSize && buttonCapture.pop(done[count]))
+        ++count;
+    for (int l = 0; l < btnguard::Lines; ++l)
+    {
+        lines[l] = buttonCapture.line(l);
+        rawLow[l] = digitalReadFast(buttonPins[l]) == LOW;
+    }
+    const uint32_t nowUs = micros();
+    interrupts();
+    buttonGuard.update(nowUs, lines, rawLow, done, count);
+    return nowUs;
+}
+
+// The CAL rule (drive_constants.h CAL_HOLD_MS): a calibration starts once the
+// CAL line has been LOW without a break for 1 s while LEAN is active and the
+// chair is stopped. Returns true when it should start now.
+static bool updateCalHold(uint32_t nowMs, uint32_t nowUs, bool rawLow, const btnguard::Capture::LineState &line)
+{
+    const bool held = buttonGuard.held(btnguard::Cal);
+    const uint32_t lowMs = held && line.low && rawLow ? (nowUs - line.startUs) / 1000 : 0;
+    // How long the press was down (at its release), for the log.
+    const uint32_t heldMs = (line.endUs - buttonGuard.pressStartUs(btnguard::Cal)) / 1000;
+    const bool armed = modeState.selected() == LEAN && modeState.current() == LEAN;
+    const btnguard::Motion motion = chairMotion(nowMs);
+    const auto result = calHold.update(held, buttonGuard.released(btnguard::Cal), lowMs, armed, motion);
+    using R = btnguard::CalHold::Result;
+    if (result == R::Start)
+    {
+        calibrationPressedAt = nowMs - lowMs; // when this unbroken LOW began
+        telemetry::Telemetry::logf("DBG EVT %lu cal-hold-start held_ms=%lu rpmL=%.1f rpmR=%.1f\n",
+                                   static_cast<unsigned long>(nowMs), static_cast<unsigned long>(lowMs), motion.rpmL,
+                                   motion.rpmR);
+    }
+    else if (result != R::None)
+        // DBG EVT <ms> cal-ignored why=short|moving|stale held_ms= rpmL= rpmR= (stale: no fresh VESC status)
+        telemetry::Telemetry::logf("DBG EVT %lu cal-ignored why=%s held_ms=%lu rpmL=%.1f rpmR=%.1f\n",
+                                   static_cast<unsigned long>(nowMs), btnguard::resultName(result),
+                                   static_cast<unsigned long>(result == R::Short ? heldMs : lowMs), motion.rpmL,
+                                   motion.rpmR);
+    return result == R::Start;
 }
 
 // Hardware adapter: the state machine owns all pending presses and timers.
+// Its Button.edge used to be the raw FALLING-edge interrupt, latched as a
+// "pending" press until ezButton's 50 ms debounce confirmed it. Now edge and
+// pressed are both the qualified press, so nothing latches on a spike.
 static void updateModeInputs()
 {
-    ModeStateMachine::Inputs input;
-    noInterrupts();
-    input.lean.edge = leanEdgePending;
-    input.remote.edge = remoteEdgePending;
-    input.disarm.edge = disarmEdgePending;
-    leanEdgePending = remoteEdgePending = disarmEdgePending = false;
-    interrupts();
+    bool rawLow[btnguard::Lines];
+    btnguard::Capture::LineState lines[btnguard::Lines];
+    const uint32_t nowUs = updateButtonGuard(rawLow, lines);
+    const uint32_t nowMs = millis();
+    // DBG EVT btn <line> down|up for every qualified press and release.
+    for (int l = 0; l < btnguard::Lines; ++l)
+        if (buttonGuard.pressed(l) || buttonGuard.released(l))
+            telemetry::Telemetry::logf("DBG EVT %lu btn %s %s\n", static_cast<unsigned long>(nowMs),
+                                       btnguard::lineName(l), buttonGuard.pressed(l) ? "down" : "up");
+    const bool calStart = updateCalHold(nowMs, nowUs, rawLow[btnguard::Cal], lines[btnguard::Cal]);
+    logButtonPulses(nowMs, nowUs);
 
-    leanModeButton.loop();
-    remoteModeButton.loop();
-    calibrateButton.loop();
-    disarmModeButton.loop();
-    input.lean.pressed = leanModeButton.isPressed();
-    input.lean.released = leanModeButton.isReleased();
-    input.remote.pressed = remoteModeButton.isPressed();
-    input.remote.released = remoteModeButton.isReleased();
-    input.disarm.pressed = disarmModeButton.isPressed();
-    input.disarm.released = disarmModeButton.isReleased();
+    ModeStateMachine::Inputs input;
+    const auto button = [](int l) {
+        ModeStateMachine::Button b;
+        b.edge = b.pressed = buttonGuard.pressed(l);
+        b.released = buttonGuard.released(l);
+        return b;
+    };
+    input.lean = button(btnguard::Lean);
+    input.remote = button(btnguard::Remote);
+    input.disarm = button(btnguard::Disarm);
     if (input.disarm.pressed && modeState.current() == DISARM)
         releaseSafetyBrake("disarm-press");
-    input.calibrate.pressed = calibrateButton.isPressed();
-    if (input.calibrate.pressed)
-        calibrationPressedAt = millis();
-    input.calibrate.released = calibrateButton.isReleased();
-    input.leanHeld = leanModeButton.getStateRaw() == LOW;
+    input.calibrate.pressed = calStart;
+    input.calibrate.released = buttonGuard.released(btnguard::Cal);
+    input.leanHeld = rawLow[btnguard::Lean];
     input.profileSettled = profileKnob.settled();
     input.pendingProfile = pendingProfile;
     input.calibrationActive = leanMode.calibrationActive();
-    if (input.lean.edge || input.remote.edge || input.disarm.edge || input.lean.pressed || input.remote.pressed ||
-        input.disarm.pressed || input.calibrate.pressed || leanModeButton.getStateRaw() == LOW ||
-        remoteModeButton.getStateRaw() == LOW || disarmModeButton.getStateRaw() == LOW ||
-        calibrateButton.getStateRaw() == LOW)
-        buttonActivity = true;
-    {
-        const bool edges[3] = {input.lean.edge, input.remote.edge, input.disarm.edge};
-        const bool presses[4] = {input.lean.pressed, input.remote.pressed, input.disarm.pressed, input.calibrate.pressed};
-        ezButton *lines[4] = {&leanModeButton, &remoteModeButton, &disarmModeButton, &calibrateButton};
-        static const char *names[4] = {"lean", "remote", "disarm", "cal"};
-        for (int i = 0; i < 4; ++i)
-        {
-            // A real press is debounced LOW; a glitch is an edge or raw LOW without one.
-            const bool edge = i < 3 && edges[i] && !presses[i] && lines[i]->getState() != LOW;
-            const bool low = lines[i]->getStateRaw() == LOW && lines[i]->getState() != LOW && !presses[i];
-            if (edge)
-                ++glitchEdges[i];
-            if (low)
-                ++glitchLows[i];
-            // At most one line per 100 ms so a noisy wire can't flood the link.
-            if ((edge || low) && millis() - lastGlitchLogMs >= 100)
-            {
-                lastGlitchLogMs = millis();
-                telemetry::Telemetry::logf("DBG EVT %lu btn-glitch src=%s kind=%s\n", static_cast<unsigned long>(millis()),
-                                           names[i], edge ? "edge" : "low");
-            }
-        }
-    }
-    logButtonEvents(input);
     const mode selectedBefore = modeState.selected();
     // Refresh only the seat reading, leaving the control/telemetry sample intact.
     if (modeState.needsSeatSample(input))
@@ -631,8 +715,6 @@ static bench::Output updateBench(uint32_t now)
     in.requested = settings::benchTest.get() != bench::Request::Off;
     in.mode = modeState.current();
     in.seated = leanMode.isSeated();
-    in.button = buttonActivity;
-    buttonActivity = false;
     in.safetyBrake = safetyBrake;
     in.vescBusy = vescApplier.active();
     for (int i = 0; i < 2; ++i)
@@ -700,7 +782,7 @@ static void updateDrive()
     }
     if (leanMode.calibrationActive())
     {
-        if (leanMode.updateCalibration(millis(), calibrateButton.getState() == LOW))
+        if (leanMode.updateCalibration(millis(), buttonGuard.held(btnguard::Cal)))
         {
             telemetry::Telemetry::logf("DBG EVT %lu cal-end disarm\n", static_cast<unsigned long>(millis()));
             modeState.requestDisarm();
@@ -919,22 +1001,39 @@ static void publishSystemLine(uint32_t now)
 
 // 1 Hz: knobs (position 1-4 / raw ADC / S settled, F faulted, - settling),
 // buttons as raw levels (1 = held: lean remote disarm cal), the profile knob's
-// pending and active slots (0 = none), selected and current mode, seat.
+// pending and active slots (0 = none), selected and current mode, seat. Then the
+// button lines since boot, each as lean/remote/disarm/cal (button_guard.h):
+// gl = glitches (LOW pulses that were neither a press nor its bounce), glMaxUs =
+// the longest glitch (µs), pr = qualified presses, bn = bounce pulses, bd = pulses
+// with no DBG BTN line (rate limit or full link), bl = pulses lost before the
+// loop saw them (interrupt ring full, all lines).
 static void publishInputsLine()
 {
     const auto knob = [](const knobs::RotarySwitch &k) { return k.faulted() ? 'F' : k.settled() ? 'S' : '-'; };
-    const auto held = [](ezButton &b) { return b.getStateRaw() == LOW ? 1 : 0; };
+    const auto held = [](int l) { return digitalReadFast(buttonPins[l]) == LOW ? 1 : 0; };
+    char counts[5][48];
+    for (int c = 0; c < 5; ++c)
+    {
+        uint32_t v[btnguard::Lines];
+        for (int l = 0; l < btnguard::Lines; ++l)
+        {
+            const btnguard::LineStats &st = buttonGuard.stats(l);
+            v[l] = c == 0 ? st.glitches : c == 1 ? st.glitchMaxUs : c == 2 ? st.presses : c == 3 ? st.bounces : st.dropped;
+        }
+        snprintf(counts[c], sizeof(counts[c]), "%lu/%lu/%lu/%lu", static_cast<unsigned long>(v[0]),
+                 static_cast<unsigned long>(v[1]), static_cast<unsigned long>(v[2]), static_cast<unsigned long>(v[3]));
+    }
+    noInterrupts();
+    const uint32_t lost = buttonCapture.lost();
+    interrupts();
     telemetry::Telemetry::logf("DBG IO spd=%d/%u/%c prof=%d/%u/%c btn=%d%d%d%d pend=%d act=%d sel=%s cur=%s seated=%d "
-                               "glE=%lu/%lu/%lu glL=%lu/%lu/%lu/%lu\n",
+                               "gl=%s glMaxUs=%s pr=%s bn=%s bd=%s bl=%lu\n",
                                speedKnob.position() + 1, static_cast<unsigned>(speedKnob.lastRaw()), knob(speedKnob),
                                profileKnob.position() + 1, static_cast<unsigned>(profileKnob.lastRaw()), knob(profileKnob),
-                               held(leanModeButton), held(remoteModeButton), held(disarmModeButton), held(calibrateButton),
+                               held(btnguard::Lean), held(btnguard::Remote), held(btnguard::Disarm), held(btnguard::Cal),
                                pendingProfile + 1, activeProfile + 1, modeName(modeState.selected()),
-                               modeName(modeState.current()), leanMode.isSeated() ? 1 : 0,
-                               static_cast<unsigned long>(glitchEdges[0]), static_cast<unsigned long>(glitchEdges[1]),
-                               static_cast<unsigned long>(glitchEdges[2]), static_cast<unsigned long>(glitchLows[0]),
-                               static_cast<unsigned long>(glitchLows[1]), static_cast<unsigned long>(glitchLows[2]),
-                               static_cast<unsigned long>(glitchLows[3]));
+                               modeName(modeState.current()), leanMode.isSeated() ? 1 : 0, counts[0], counts[1],
+                               counts[2], counts[3], counts[4], static_cast<unsigned long>(lost));
 }
 
 // Once-a-second lines go out on their own 20 Hz tick (slot = tick % 20) so no

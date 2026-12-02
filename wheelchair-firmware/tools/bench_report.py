@@ -231,6 +231,13 @@ def interpretation(run):
             out.append(f"Steady holds: the {side} side draws {pct:.0f}% more current on average ({verdict}).")
     flagged = [s.get("step") for s in run["steps"] if flags_for(s)]
     out.append(f"Flagged steps: {', '.join(flagged)}." if flagged else "No step flagged.")
+    # Buttons are logged, not acted on, during a run (firmware 2026-12-01).
+    btns = [e[3] for e in run["events"] if e[0] == "bench" and e[3].get("what") == "btn"]
+    if btns:
+        lines = sorted({d.get("src", "?") for d in btns})
+        presses = sum(d.get("q") == "1" for d in btns)
+        out.append(f"Button pulses during the run (logged, not acted on): {len(btns)} on {', '.join(lines)}, "
+                   f"{presses} qualified press(es).")
     return out
 
 

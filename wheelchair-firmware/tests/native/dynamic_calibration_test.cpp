@@ -55,38 +55,38 @@ int main()
     // A short press calibrates neutral and keeps the configured gains.
     sensors(1000, 1000, 1000, 1000);
     mode.beginCalibration(100);
-    assert(!sample(mode, 399, false));
+    assert(!sample(mode, 4099, false));
     assert(!mode.calibrationActive());
-    assert(!mode.calibrationLEDOn(399));
+    assert(!mode.calibrationLEDOn(4099));
     assert(mode.getUserWeightEstimate() == 1000);
     assert(mode.getDynamicGains() == configured);
 
     // Peaks use floor-subtracted ADC readings, independently of the active gains.
     mode.beginCalibration(1000);
     sensors(4095, 4095, 4095, 4095);
-    sample(mode, 1299);
-    assert(!mode.calibrationLEDOn(1299));
+    sample(mode, 4999);
+    assert(!mode.calibrationLEDOn(4999));
     sensors(1100, 1000, 1000, 1000);
-    sample(mode, 1300);
-    assert(mode.calibrationLEDOn(1300));
-    assert(!mode.calibrationLEDOn(1400));
-    assert(mode.calibrationLEDOn(1500));
+    sample(mode, 5000);
+    assert(mode.calibrationLEDOn(5000));
+    assert(!mode.calibrationLEDOn(5100));
+    assert(mode.calibrationLEDOn(5200));
     sensors(1000, 1200, 1000, 1000);
-    sample(mode, 1400);
+    sample(mode, 5100);
     sensors(1000, 1000, 1400, 1000);
-    sample(mode, 1500);
+    sample(mode, 5200);
     sensors(1000, 1000, 1000, 1800);
-    sample(mode, 1600);
+    sample(mode, 5300);
     assert(mode.getTelemetry().stopped);
     const auto stopped = mode.getTargetsFromSample();
     assert(stopped.left == 0 && stopped.right == 0);
     // A sample taken after release must not contribute to the peaks.
     sensors(4095, 4095, 4095, 4095);
-    assert(sample(mode, 1700, false));
-    assert(!sample(mode, 1705, false)); // completion is reported once
+    assert(sample(mode, 5400, false));
+    assert(!sample(mode, 5405, false)); // completion is reported once
     checkGains(mode, 10, 5, 2.5f, 1.25f);
     assert(!mode.calibrationActive());
-    assert(!mode.calibrationLEDOn(1700));
+    assert(!mode.calibrationLEDOn(5400));
     assert(messages.find("DYNAMIC_GAINS F=10.0000 B=5.0000 L=2.5000 R=1.2500") != std::string::npos);
     sensors(1100, 1200, 1400, 1800);
     mode.sampleSensors();
@@ -105,8 +105,8 @@ int main()
     // A single sensor below 10% rejects all four candidates.
     mode.beginCalibration(2000);
     sensors(1320, 1500, 1600, 1319);
-    sample(mode, 2300);
-    assert(sample(mode, 2400, false)); // rejected attempts also require Disarm
+    sample(mode, 6000);
+    assert(sample(mode, 6100, false)); // rejected attempts also require Disarm
     checkGains(mode, 10, 5, 2.5f, 1.25f);
     assert(messages.find("right maximum 119, required 120.0") != std::string::npos);
 
@@ -114,84 +114,84 @@ int main()
     sensors(1200, 1200, 1200, 1200);
     mode.beginCalibration(3000);
     sensors(1800, 1800, 1800, 1800);
-    sample(mode, 3300);
+    sample(mode, 7000);
     mode.cancelCalibration();
     assert(!mode.calibrationActive());
-    assert(!sample(mode, 3400, false));
-    assert(!mode.calibrationLEDOn(3400));
+    assert(!sample(mode, 7100, false));
+    assert(!mode.calibrationLEDOn(7100));
     checkGains(mode, 10, 5, 2.5f, 1.25f);
 
     // A delayed first update (e.g. long neutral averaging) enters collection.
     sensors(1200, 1200, 1200, 1200);
     mode.beginCalibration(4000);
     sensors(1320, 1200, 1200, 1200);
-    sample(mode, 5000);
+    sample(mode, 8700);
     sensors(1200, 1320, 1200, 1200);
-    sample(mode, 5005);
+    sample(mode, 8705);
     sensors(1200, 1200, 1320, 1200);
-    sample(mode, 5010);
+    sample(mode, 8710);
     sensors(1200, 1200, 1200, 1320);
-    sample(mode, 5015);
-    sample(mode, 5100, false);
+    sample(mode, 8715);
+    sample(mode, 8800, false);
     checkGains(mode, 10, 10, 10, 10); // exact threshold is accepted
 
     // Hold timing and LED timing survive uint32_t millis() rollover.
     sensors(1000, 1000, 1000, 1000);
     const uint32_t start = UINT32_MAX - 100;
     mode.beginCalibration(start);
-    sample(mode, start + 299);
-    assert(!mode.calibrationLEDOn(start + 299));
+    sample(mode, start + 3999);
+    assert(!mode.calibrationLEDOn(start + 3999));
     sensors(1500, 1000, 1000, 1000);
-    sample(mode, start + 300);
+    sample(mode, start + 4000);
     sensors(1000, 1500, 1000, 1000);
-    sample(mode, start + 305);
+    sample(mode, start + 4005);
     sensors(1000, 1000, 1500, 1000);
-    sample(mode, start + 310);
+    sample(mode, start + 4010);
     sensors(1000, 1000, 1000, 1500);
-    sample(mode, start + 315);
-    assert(mode.calibrationLEDOn(start + 300));
-    assert(!mode.calibrationLEDOn(start + 400));
-    sample(mode, start + 500, false);
+    sample(mode, start + 4015);
+    assert(mode.calibrationLEDOn(start + 4000));
+    assert(!mode.calibrationLEDOn(start + 4100));
+    sample(mode, start + 4200, false);
     checkGains(mode, 2, 2, 2, 2);
 
     // Pair each raw peak with its simultaneous opposite reading, before gains.
     sensors(1000, 1000, 1000, 1000);
     mode.beginCalibration(7000);
     sensors(1400, 900, 1000, 1000); // larger difference, but not the front maximum
-    sample(mode, 7300);
+    sample(mode, 11000);
     sensors(1500, 1200, 1000, 1000); // front peak 500, opposite 200
-    sample(mode, 7305);
+    sample(mode, 11005);
     sensors(1100, 1600, 1000, 1000); // back peak 600, opposite 100
-    sample(mode, 7310);
+    sample(mode, 11010);
     sensors(1000, 1000, 1400, 1100); // left peak 400, opposite 100
-    sample(mode, 7315);
+    sample(mode, 11015);
     sensors(1000, 1000, 1150, 1800); // right peak 800, opposite 150
-    sample(mode, 7320);
+    sample(mode, 11020);
     sensors(1500, 900, 1000, 1000); // tied front maximum retains the first peak sample
-    sample(mode, 7325);
-    sample(mode, 7330, false);
+    sample(mode, 11025);
+    sample(mode, 11030, false);
     checkGains(mode, 1000.0f / 300, 2, 1000.0f / 300, 1000.0f / 650);
 
     // Signed opposite readings below neutral contribute to the difference.
     sensors(1000, 1000, 1000, 1000);
     mode.beginCalibration(8000);
     sensors(1400, 900, 1000, 1000);
-    sample(mode, 8300);
+    sample(mode, 12000);
     sensors(900, 1400, 1000, 1000);
-    sample(mode, 8305);
+    sample(mode, 12005);
     sensors(1000, 1000, 1400, 900);
-    sample(mode, 8310);
+    sample(mode, 12010);
     sensors(1000, 1000, 900, 1400);
-    sample(mode, 8315);
-    sample(mode, 8320, false);
+    sample(mode, 12015);
+    sample(mode, 12020, false);
     checkGains(mode, 2, 2, 2, 2);
 
     // Peaks can meet the existing 10% threshold but have invalid pair differences.
     sensors(1000, 1000, 1000, 1000);
     mode.beginCalibration(9000);
     sensors(1500, 1600, 1400, 1400);
-    sample(mode, 9300);
-    sample(mode, 9310, false);
+    sample(mode, 13000);
+    sample(mode, 13010, false);
     checkGains(mode, 2, 2, 2, 2);
     assert(messages.find("front difference at peak -100 must be positive") != std::string::npos);
     assert(messages.find("left difference at peak 0 must be positive") != std::string::npos);
@@ -200,8 +200,8 @@ int main()
     sensors(0, 0, 0, 0);
     mode.beginCalibration(10000);
     sensors(100, 100, 100, 100);
-    sample(mode, 10300);
-    sample(mode, 10400, false);
+    sample(mode, 14000);
+    sample(mode, 14100, false);
     checkGains(mode, 2, 2, 2, 2);
 
     // The startup/profile hook restores the configured defaults explicitly.

@@ -39,9 +39,16 @@ Tables (SQLite, in memory, rebuilt on every call):
          since boot), btFree (least TX space this second), cfg (config reply bytes)
   io     1 Hz 'DBG IO': spdPos, spdRaw, spdState, profPos, profRaw, profState (S settled,
          F fault, - settling), btnLean, btnRemote, btnDisarm, btnCal (1 = held), pend, act
-         (profile slots, 0 none), sel, cur (modes), seated
+         (profile slots, 0 none), sel, cur (modes), seated. Button lines since boot (firmware
+         2026-12-01+, NULL before), per line Lean/Remote/Disarm/Cal: gl* glitches, glMax* longest
+         glitch (us), pr* qualified presses, bn* bounce pulses, bd* pulses with no DBG BTN line;
+         btnLost (pulses lost before the loop saw them, all lines). Older glE/glL are not parsed.
+  btn    'DBG BTN', one per LOW pulse on a button line (at most ~20/s): time_ms (pulse start),
+         src (lean/remote/disarm/cal), us (LOW duration), q (1 = the qualified press itself),
+         k (p press, b bounce, g glitch), mode, imL/imR (motor A), iinL/iinR (battery A),
+         rpmL/rpmR, vin: what the chair was doing when the pulse started
   evt    'DBG EVT' events: time_ms, kind (btn, select, mode, rail-disarm, cop-jump, cal-press,
-         cal-end, profile, settings), detail
+         cal-hold-start, cal-ignored, cal-end, profile, settings), detail
 Output is capped at 80 rows; aggregate with GROUP BY CAST(s/N AS INT) for trends.
 """
 
@@ -97,11 +104,22 @@ KV = {
         ("cpuC", ["cpuC"]), ("canRx", ["canRx"]), ("canTxFail", ["canTxFail"]), ("tec", ["tec"]), ("rec", ["rec"]),
         ("bt", ["btBytes", "btLines"], slash(2)), ("drop", ["dropBytes", "dropLines"], slash(2)),
         ("btFree", ["btFree"]), ("cfg", ["cfg"])]),
-    "DBG IO ": ("io", 10, [
+    "DBG IO ": ("io", 8, [
         ("spd", ["spdPos", "spdRaw", "spdState"], slash(3)), ("prof", ["profPos", "profRaw", "profState"], slash(3)),
         ("btn", ["btnLean", "btnRemote", "btnDisarm", "btnCal"], buttons), ("pend", ["pend"]), ("act", ["act"]),
-        ("sel", ["sel"]), ("cur", ["cur"]), ("seated", ["seated"])]),
+        ("sel", ["sel"]), ("cur", ["cur"]), ("seated", ["seated"]),
+        ("gl", ["glLean", "glRemote", "glDisarm", "glCal"], slash(4)),
+        ("glMaxUs", ["glMaxLean", "glMaxRemote", "glMaxDisarm", "glMaxCal"], slash(4)),
+        ("pr", ["prLean", "prRemote", "prDisarm", "prCal"], slash(4)),
+        ("bn", ["bnLean", "bnRemote", "bnDisarm", "bnCal"], slash(4)),
+        ("bd", ["bdLean", "bdRemote", "bdDisarm", "bdCal"], slash(4)), ("bl", ["btnLost"])]),
+    "DBG BTN ": ("btn", 3, [
+        ("src", ["src"]), ("us", ["us"]), ("q", ["q"]), ("k", ["k"]), ("mode", ["mode"]), ("imL", ["imL"]),
+        ("imR", ["imR"]), ("iinL", ["iinL"]), ("iinR", ["iinR"]), ("rpmL", ["rpmL"]), ("rpmR", ["rpmR"]),
+        ("vin", ["vin"])]),
 }
+# These lines carry the firmware ms as their first word: a time_ms column first.
+TIMED = {"DBG BTN "}
 
 
 def kv_row(text, need, spec):
@@ -155,8 +173,8 @@ def load(path):
         db.execute("CREATE TABLE motor (s, host_time, time_ms, curL, curR, dutyL, dutyR, iinL, iinR, pidL, pidR, "
                    "accL, accR, rateL, rateR, intL, intR, lim)")
         db.execute("CREATE TABLE evt (s, host_time, time_ms, kind, detail)")
-        for table, _, spec in KV.values():
-            names = [c for item in spec for c in item[1]]
+        for prefix, (table, _, spec) in KV.items():
+            names = (["time_ms"] if prefix in TIMED else []) + [c for item in spec for c in item[1]]
             db.execute(f"CREATE TABLE {table} (s, host_time, {', '.join(names)})")
         t0 = None
         for r in reader:
@@ -198,6 +216,9 @@ def load(path):
             for prefix, (table, need, spec) in KV.items():
                 if text.startswith(prefix):
                     row = kv_row(text, need, spec)
+                    if row is not None and prefix in TIMED:
+                        first = text.split()[2] if len(text.split()) > 2 else ""
+                        row = [int(first)] + row if first.isdigit() else None
                     if row is not None:
                         db.execute(f"INSERT INTO {table} VALUES ({','.join('?' * (len(row) + 2))})", [s, r[0]] + row)
                     break

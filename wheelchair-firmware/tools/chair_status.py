@@ -460,9 +460,10 @@ def build(args):
         v = q1(db, "SELECT age, vin, current, iin, duty, erpm, fetC, motC, age1, s FROM vesc WHERE side=? "
                    "ORDER BY s DESC LIMIT 1", (side,))
         pk = q1(db, "SELECT MAX(ABS(ipk)), MAX(ABS(current)), MIN(iinpk), MAX(iinpk), MAX(fetC), "
-                    "MIN(CASE WHEN vin > 1 THEN vin END), MAX(vin) FROM vesc WHERE side=?", (side,))
-        mpk = q1(db, f"SELECT MAX(ABS(cur{il})), MIN(iin{il}), MAX(iin{il}), MIN(CASE WHEN vin{il} > 1 THEN vin{il} END), "
-                     f"MAX(vin{il}) FROM motor")
+                    "MIN(CASE WHEN typeof(vin) IN ('integer','real') AND vin BETWEEN 1 AND 70 THEN vin END), "
+                    "MAX(CASE WHEN typeof(vin) IN ('integer','real') AND vin BETWEEN 1 AND 70 THEN vin END) FROM vesc WHERE side=?", (side,))
+        mpk = q1(db, f"SELECT MAX(ABS(cur{il})), MIN(iin{il}), MAX(iin{il}), MIN(CASE WHEN typeof(vin{il}) IN ('integer','real') AND vin{il} BETWEEN 1 AND 70 THEN vin{il} END), "
+                     f"MAX(CASE WHEN typeof(vin{il}) IN ('integer','real') AND vin{il} BETWEEN 1 AND 70 THEN vin{il} END) FROM motor")
         vv = q1(db, "SELECT fault, faults, lastFault, lost, replies, age FROM vval WHERE side=? ORDER BY s DESC LIMIT 1",
                 (side,))
         def nums(*xs):  # a clipped line can leave text in a numeric column
@@ -477,8 +478,8 @@ def build(args):
             "rpm": round(v[5] / cl.ERPM_PER_RPM, 1) if v and v[5] is not None else None,
             "fet_c": v[6] if v else None, "motor_c": v[7] if v and v[7] is not None and v[7] > -50 else None,
             "peak_current": peak_i, "peak_iin_regen": iin_lo, "peak_iin": iin_hi,
-            "vin_min": min([x for x in (pk[5] if pk else None, mpk[3] if mpk else None) if x], default=None),
-            "vin_max": max([x for x in (pk[6] if pk else None, mpk[4] if mpk else None) if x], default=None),
+            "vin_min": min(nums(pk[5] if pk else None, mpk[3] if mpk else None), default=None),
+            "vin_max": max(nums(pk[6] if pk else None, mpk[4] if mpk else None), default=None),
             "fault_now": cl.FAULTS[int(vv[0])] if vv and vv[0] is not None and int(vv[0]) < len(cl.FAULTS) else None,
             "fault_episodes": vv[1] if vv else None, "polls_lost": vv[3] if vv else None,
             "faults_in_window": [f"{e.data['name']}@{cl.clock(e.t)}" for e in evs if e.kind == "fault" and e.key == side]}

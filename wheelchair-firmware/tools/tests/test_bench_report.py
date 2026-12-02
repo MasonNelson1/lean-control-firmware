@@ -70,10 +70,11 @@ class BenchReportTest(unittest.TestCase):
         self.assertIn("right side draws", text)
 
     def test_aborted_run(self):
-        path = self.log(1.0, 12000)  # a button 12 s in
+        path = self.log(1.0, 12000)  # someone sits down 12 s in; a CAL glitch at 2 s
         code, text = self.report("--file", path, "--no-html")
         self.assertEqual(code, 3)
-        self.assertIn("ABORTED why=button", text)
+        self.assertIn("ABORTED why=seated", text)
+        self.assertIn("Button pulses during the run (logged, not acted on): 1 on cal, 0 qualified", text)
 
     def test_runs_are_listed_and_selected(self):
         first = self.log(name="a.csv")

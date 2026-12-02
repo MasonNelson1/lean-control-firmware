@@ -114,7 +114,7 @@ namespace
         return {mode.getTelemetry().speed, mode.getTelemetry().turn};
     }
 
-    // A short press of the calibrate button: press, then release before 300 ms.
+    // A short press of the calibrate button: press, then release before the reach hold.
     void shortPress(LeanDriveMode &mode, const lean::Counts &raw, uint32_t at)
     {
         sensors(raw);
@@ -129,7 +129,7 @@ namespace
     {
         sensors(start);
         mode.beginCalibration(at);
-        uint32_t now = at + 300;
+        uint32_t now = at + common::CAL_REACH_HOLD_MS;
         for (const auto &raw : leans)
         {
             sensors(raw);

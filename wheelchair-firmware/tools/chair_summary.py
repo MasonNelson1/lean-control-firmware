@@ -23,7 +23,7 @@ import re
 
 # Summarised below instead of listed with the firmware messages.
 SUMMARISED = ("DBG R ", "DBG COP ", "DBG M ", "DBG VESC ", "DBG VVAL ", "DBG SYS ", "DBG IO ", "DBG VCONF ",
-              "DBG VESCPROBE ", "DBG EVT ")
+              "DBG VESCPROBE ", "DBG EVT ", "DBG BTN ")
 STATUS_NAMES = ("STATUS_1", "STATUS_2", "STATUS_3", "STATUS_4", "STATUS_5")
 
 
@@ -98,6 +98,27 @@ def vesc_health(vesc, vval, faults, motor):
               f"input {d.get('iin')} A, erpm {d.get('erpm')}, duty {d.get('duty')}, vin {d.get('vin')} V")
         if d.get("code") not in (None, "0"):
             warn.append(f"VESC {d.get('id')} faulted: {d.get('name')} at {host}")
+    return warn
+
+
+def button_health(btns):
+    """DBG BTN pulses in the window, per line: glitches (k=g), presses, bounces."""
+    warn = []
+    if not btns:
+        return warn
+    parts = []
+    for line in ("lean", "remote", "disarm", "cal"):
+        mine = [d for d in btns if d.get("src") == line]
+        if not mine:
+            continue
+        glitches = [num(d.get("us")) or 0 for d in mine if d.get("k") == "g"]
+        presses = sum(d.get("k") == "p" for d in mine)
+        bounces = sum(d.get("k") == "b" for d in mine)
+        longest = f", longest {max(glitches):.0f} us" if glitches else ""
+        parts.append(f"{line} {len(glitches)} glitch{longest} / {presses} press / {bounces} bounce")
+        if glitches:
+            warn.append(f"{len(glitches)} glitch pulse(s) on the {line} button line (DBG BTN k=g; chair_sql table btn)")
+    print("button pulses: " + "; ".join(parts))
     return warn
 
 
@@ -176,7 +197,7 @@ def main():
         lines = [r for r in lines if last_t - secs(r[0]) <= float(window)]
 
     rows, texts, cops, layout = [], OrderedDict(), [], None
-    vesc, vval, faults, motor, sys_lines, events = [], [], [], [], [], []
+    vesc, vval, faults, motor, sys_lines, events, btns = [], [], [], [], [], [], []
     for r in lines:
         if len(r) == len(header):
             rows.append(dict(zip(header, r)))
@@ -187,6 +208,10 @@ def main():
                 d = kv(msg)
                 if d is not None:
                     into.append(d)
+        if msg.startswith("DBG BTN ") and msg.split()[2].isdigit():  # ms first, else garbled
+            d = kv(msg)
+            if d is not None:
+                btns.append(d)
         if msg.startswith("DBG VFAULT "):
             faults.append((r[0], msg))
         if msg.startswith("DBG EVT "):
@@ -244,6 +269,7 @@ def main():
                 warn.append(f"sensor {k} perfectly flat while not disarmed")
         warn += vesc_health(vesc, vval, faults, motor)
         warn += teensy_health(sys_lines, events)
+        warn += button_health(btns)
         for w in warn:
             print("WARN:", w)
 

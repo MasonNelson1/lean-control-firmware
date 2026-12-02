@@ -72,6 +72,49 @@ constexpr uint32_t REGEN_TRIP_RECENT_MS = 300;
 constexpr float REGEN_TRIP_VIN_VALID = 40.0f;
 constexpr uint32_t REGEN_TRIP_REARM_MS = 2000;
 
+// Button qualification (button_guard.h). 2026-12-01: after a rewire the wheels-off
+// bench test aborted three times on "button" with nobody near the chair, and the
+// glitch telemetry caught a raw LOW on the CAL line (pin 4) while the motors ran.
+// Noise coupled from the motor wiring lasts microseconds; a human press lasts
+// 80 ms or more. So a press counts only once its line has been LOW without a break
+// for the qualification time; the interrupts only timestamp pulses for DBG BTN.
+//  - LEAN, REMOTE, and the CAL line's own press/release: 20 ms, 4x shorter than
+//    the quickest human tap, 2000x a 10 us spike. The DISARM hold into ASSIST
+//    starts from a qualified DISARM press.
+//  - DISARM: 5 ms. It is the stop request, so it stays fast (was 50 ms debounce),
+//    still 500x a 10 us spike.
+//  - Release: the line HIGH without a break for 20 ms. Shorter HIGH blips while a
+//    button is held are contact chatter, not a release (ezButton used to give the
+//    same tolerance with its 50 ms debounce).
+//  - Bounce window 50 ms (telemetry only): pulses ending up to 50 ms before a
+//    qualified press starts, inside it, or starting up to 50 ms after its release
+//    are contact bounce, not glitches.
+constexpr uint32_t BUTTON_QUALIFY_MS = 20;
+constexpr uint32_t DISARM_QUALIFY_MS = 5;
+constexpr uint32_t BUTTON_RELEASE_MS = 20;
+constexpr uint32_t BUTTON_BOUNCE_MS = 50;
+// DBG BTN lines: at most ~20 per second (burst of 20), the rest counted as dropped.
+// Each line is ~110 bytes and the HC-06 link is near its ~5.8 kB/s practical limit.
+constexpr uint32_t BUTTON_LOG_PER_S = 20;
+
+// CAL press: glitch-proof; Charles 2026-12-01: CAL doesn't need to be quick. In
+// LEAN a calibration zeroes both motors, so a glitch passing the old 50 ms debounce
+// mid-ride would have made the chair coast. A calibration now starts only when the
+// CAL line has been LOW without a break for CAL_HOLD_MS (it starts at that moment,
+// not on release, so the rider sees it take) AND the chair is stopped: both wheels
+// under CAL_STILL_RPM by a STATUS_1 under CAL_STATUS_FRESH_MS old, and nothing
+// commanding motion (target and sent RPM under CAL_STILL_RPM).
+constexpr uint32_t CAL_HOLD_MS = 1000;
+constexpr float CAL_STILL_RPM = 2.0f;
+constexpr uint32_t CAL_STATUS_FRESH_MS = 200;
+// Holding CAL on past this (from first touch) starts the dynamic reach
+// calibration, which ends in DISARM on release (issue #12, "long press disarms").
+// It was 300 ms after the press; with a 1 s start every "hold until it takes"
+// press would have drifted into it and disarmed. 4 s keeps it a deliberate act,
+// 3 s past the start.
+constexpr uint32_t CAL_REACH_HOLD_MS = 4000;
+static_assert(CAL_REACH_HOLD_MS >= CAL_HOLD_MS + 3000, "the reach hold must stay well past the calibration start");
+
 }
 
 namespace DriveConstants = common;

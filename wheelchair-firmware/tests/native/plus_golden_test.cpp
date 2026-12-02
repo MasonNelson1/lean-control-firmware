@@ -197,7 +197,7 @@ namespace
         sensors(900, 800, 700, 760);
         mode.beginCalibration(1000);
         const int peaks[][4] = {{1500, 650, 700, 760}, {820, 1400, 700, 760}, {900, 800, 1300, 600}, {900, 800, 600, 1250}};
-        uint32_t now = 1300;
+        uint32_t now = 1000 + common::CAL_REACH_HOLD_MS;
         for (const auto &p : peaks)
         {
             sensors(p[0], p[1], p[2], p[3]);

@@ -11,11 +11,17 @@
 // Pure logic, no Arduino: main.cpp feeds Inputs every control tick and sends
 // the returned Output to both VESCs. Tests: tests/native/bench_test_test.cpp.
 //
-// Abort (any button, seat occupied, a VESC silent or faulted, the field set
-// back to 0, a step timing out): brake both wheels to a stop, then release. If
+// Abort (seat occupied, a VESC silent or faulted, the safety brake, the field
+// set back to 0, a step timing out): brake both wheels to a stop, then release. If
 // the mode somehow left DISARM the new mode owns the motors, so it just stops.
 // Whenever it ends (done, aborted or refused) it asks main.cpp to set the
 // field back to 0.
+//
+// Buttons neither refuse nor abort a run. 2026-12-01: noise on the CAL line kept
+// aborting runs with nobody touching the chair; buttons are logged, not acted on,
+// during a wheels-off run (noteButton: `DBG BENCH <ms> btn ...`). A button that
+// changes the mode (a qualified REMOTE press, say) still ends it as "mode". The
+// manual stops are the laptop (`set "bench" 0`) and the e-stop.
 
 #include <cmath>
 #include <cstdarg>
@@ -98,7 +104,6 @@ struct Inputs
     bool requested = false; // the config field is non-zero
     common::mode mode = common::DISARM;
     bool seated = false;
-    bool button = false;      // any button held or pressed since the last tick
     bool safetyBrake = false; // main.cpp's automatic-disarm brake is latched
     bool vescBusy = false;    // a VESC settings write (vesc_apply.h) is running
     bool fresh[2] = {false, false};      // STATUS_1 within VescSilentMs, left/right
@@ -128,6 +133,7 @@ class Routine
 public:
     static constexpr size_t MaxLine = 320;
     static constexpr size_t MaxLines = 12;
+    static constexpr size_t ReservedLines = 4; // kept free of button lines for step/abort lines
 
     Output update(const Inputs &in)
     {
@@ -162,11 +168,27 @@ public:
     }
     uint32_t droppedLines() const { return dropped_; }
 
+    // A button pulse (button_guard.h) while a run is active: logged, never acted on.
+    //   DBG BENCH <ms> btn src=<line> us=<duration> q=<1 qualified press|0> step=<step>
+    // Never pushes out a step line: dropped (and counted) when the queue is nearly full.
+    void noteButton(uint32_t now, const char *src, uint32_t us, bool qualified)
+    {
+        if (!active())
+            return;
+        if (count_ + ReservedLines >= MaxLines)
+        {
+            ++buttonsDropped_;
+            return;
+        }
+        log(now, "btn src=%s us=%lu q=%d step=%s", src, static_cast<unsigned long>(us), qualified ? 1 : 0,
+            Steps[index_].name);
+    }
+    uint32_t buttonsDropped() const { return buttonsDropped_; }
+
     // Why a start would be refused right now (nullptr = all gates pass).
     static const char *refusal(const Inputs &in)
     {
         if (in.mode != common::DISARM) return "not-disarmed";
-        if (in.button) return "button";
         if (in.seated) return "seated";
         if (in.safetyBrake) return "safety-brake";
         if (in.vescBusy) return "vesc-busy";
@@ -220,8 +242,8 @@ private:
         out.clearRequest = true;
         if (const char *why = refusal(in))
         {
-            log(in.nowMs, "refused why=%s mode=%s seated=%d button=%d brake=%d fresh=%d/%d fault=%u/%u rpmL=%.1f rpmR=%.1f",
-                why, common::modeName(in.mode), in.seated, in.button, in.safetyBrake, in.fresh[0], in.fresh[1],
+            log(in.nowMs, "refused why=%s mode=%s seated=%d brake=%d fresh=%d/%d fault=%u/%u rpmL=%.1f rpmR=%.1f",
+                why, common::modeName(in.mode), in.seated, in.safetyBrake, in.fresh[0], in.fresh[1],
                 in.fault[0], in.fault[1], in.rpm[0], in.rpm[1]);
             return out;
         }
@@ -238,7 +260,6 @@ private:
     const char *abortReason(const Inputs &in) const
     {
         if (in.mode != common::DISARM) return "mode";
-        if (in.button) return "button";
         if (in.seated) return "seated";
         if (in.safetyBrake) return "safety-brake";
         if (in.vescBusy) return "vesc-busy";
@@ -517,5 +538,6 @@ private:
     char lines_[MaxLines][MaxLine] = {};
     size_t head_ = 0, count_ = 0;
     uint32_t dropped_ = 0;
+    uint32_t buttonsDropped_ = 0;
 };
 } // namespace bench

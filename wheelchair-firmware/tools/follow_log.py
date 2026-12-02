@@ -1,7 +1,7 @@
 r"""Follow the tap's live log and print lines matching a regex, one per line,
 flushed, so a watcher (or a person) sees chair events as they happen.
 
-    python -X utf8 tools\follow_log.py "btn-glitch|VFAULT|regen-trip"
+    python -X utf8 tools\follow_log.py "DBG BTN|VFAULT|regen-trip"
 
 Reopens current.csv when the tap restarts it. `tail -F` doesn't do this
 reliably on Windows, which is why this exists.

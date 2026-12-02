@@ -48,7 +48,9 @@ int main(int argc, char **argv)
     {
         in.nowMs = now;
         in.requested = field;
-        in.button = abortAt >= 0 && now >= 1000 + static_cast<uint32_t>(abortAt);
+        in.seated = abortAt >= 0 && now >= 1000 + static_cast<uint32_t>(abortAt); // someone sits down
+        if (abortAt >= 0 && now == 3000)
+            routine.noteButton(now, "cal", 4, false); // logged, not acted on
         for (int i = 0; i < 2; ++i)
         {
             in.rpm[i] = m[i].rpm;

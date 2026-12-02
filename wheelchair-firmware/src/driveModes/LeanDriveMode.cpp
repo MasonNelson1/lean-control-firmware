@@ -327,7 +327,9 @@ bool LeanDriveMode::updateCalibration(uint32_t now, bool buttonHeld)
         calibrationState = CalibrationState::Idle;
         return dynamicFinished;
     }
-    if (calibrationState == CalibrationState::Waiting && now - calibrationPressedAt >= 300)
+    // Dynamic (reach) calibration: CAL held on past CAL_REACH_HOLD_MS from first
+    // touch (it was 300 ms; drive_constants.h says why it moved).
+    if (calibrationState == CalibrationState::Waiting && now - calibrationPressedAt >= common::CAL_REACH_HOLD_MS)
     {
         calibrationState = CalibrationState::Collecting;
         collectionStartedAt = now;

@@ -389,4 +389,20 @@ Runs the E9 sweep through the firmware's corner math (constants read from `lean_
 | left | 0 / −0.968 | −0.004 / −0.968 |
 | back-touch | −0.977 / +0.011 | −0.979 / +0.011 |
 
-`--jumps`: the largest healthy CoP change between 20 Hz samples was 0.54" (11.7 in/s); getting out of the seat reached 1.17" per 50 ms. A channel dropping to 372 counts jumps the CoP by F ≥1.96", B ≥1.07", R ≥0.53" (1.06" for 95% of postures), L ≥0.22" (1.13" median). The firmware stops and disarms on a step over 0.75" between control ticks.
+`--jumps`: the largest healthy CoP change between 20 Hz samples was 0.54" (11.7 in/s); getting out of the seat reached 1.17" per 50 ms. A channel dropping to 372 counts jumps the CoP by back-left ≥1.96", back-right ≥1.07", front-right ≥0.53" (1.06" for 95% of postures), front-left ≥0.22" (1.13" median). The firmware stops and disarms on a step over 0.75" between control ticks.
+
+## E13: sensor channel identification after a rewire (2026-12-01, 18:39:50–18:43:05)
+**Setup:** rectangle (corner) layout, plate and seat on, nobody seated. The team had rewired the seat sensors since 11/22. Firmware: `charles/dev-setup` (`d609066`, stamp `0aeb80db`), empty-seat auto-zero on. Chair on USB power only (VESCs off).
+**Protocol:** Charles pressed firmly over one corner at a time, about 2 s each, in the order front-left, front-right, back-left, back-right. `tools/sensor_id_watch.py` reported the dominant channel of each press. Then we re-mapped in firmware, flashed (stamp `21b3c171`), and repeated the presses in the same order.
+**Data:** `data/2026-12-01-E13-press-before-remap.csv`, `data/2026-12-01-E13b-press-after-remap.csv`.
+
+| Corner pressed | Channel that lit (counts above empty) | Spill-over | Firmware before | Firmware after |
+|---|---|---|---|---|
+| front-left | F 602 / 241 | R 287 / 50 (front-right) | back-left ✗ | front-left ✓ |
+| front-right | R 1120 / 903 | F 82 / 139 (front-left) | front-right ✓ | front-right ✓ |
+| back-left | B 511 / 644 | L 38 / 26 (back-right) | back-right ✗ | back-left ✓ |
+| back-right | L 685 / 930 | R 43 / 77, B 11 / 4 | front-left ✗ | back-right ✓ |
+
+(Before / after values.)
+
+**Interpretation:** all four sensors and amplifiers work, one per corner, but the rewire moved three channels. The new map is **F = front-left, B = back-left, L = back-right, R = front-right**. The spill-over on every press lands on an adjacent corner under the new map, which is what a stiff plate does, and on the diagonal under the old one, which isn't physical. That cross-checks the map independently of the press order. The fix is in `src/driveModes/lean_layout.h` (`CornerPositions`, the empty-plate defaults and `CornerNames`), plus the dashboard's `plate-view.js` and the tools' labels. Corner coordinates are unchanged. **Any rider calibration made before this is invalid:** redo neutral and relaxed before riding in LEAN.

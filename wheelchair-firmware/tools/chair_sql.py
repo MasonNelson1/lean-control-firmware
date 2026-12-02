@@ -9,7 +9,7 @@ Tables (SQLite, in memory, rebuilt on every call):
   t      one row per telemetry sample: s (seconds since log start), host_time,
          time_ms, F, B, L, R, total, userWeight, speed, turn, *TargetRPM,
          (F/B/L/R are channels. PLUS layout: front/back/left/right, after floors and gains.
-          CORNER layout: back-left/back-right/front-left/front-right force above the empty plate.)
+          CORNER layout: front-left/back-left/back-right/front-right force above the empty plate.)
          *SmoothedRPM, *ActualRPM, *BoostCurrent, stopped, mode
   msg    firmware text lines: s, host_time, kind (first word; CORRUPT = row damaged on the radio link), text
   sens   parsed 'DBG SENSORS' lines: s, rawF, rawB, rawL, rawR, floorF..floorR,

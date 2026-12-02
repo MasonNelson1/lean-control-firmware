@@ -102,7 +102,7 @@ How Claude connects to the chair, reads its data, and runs experiments with the 
   ```
 
 ## Plate and sensors (as of 2026-11-22: rectangle)
-- **Rectangle layout** since 2026-11-22, one sensor per corner. Channels keep their pin names: **R = front-right, L = front-left, F = back-left, B = back-right**. Positions (inches from the old plus centre) live in `src/driveModes/lean_layout.h`.
+- **Rectangle layout** since 2026-11-22, one sensor per corner. Channels keep their pin names: **F = front-left, B = back-left, L = back-right, R = front-right** (re-mapped 2026-12-01 after a rewire; before that F = back-left, B = back-right, L = front-left). Positions (inches from the old plus centre) live in `src/driveModes/lean_layout.h`.
 - **Firmware setting `Sensor layout`** (dashboard, Lean control): `CORNER` (default) steers from the centre of pressure; `PLUS` is the old math, kept intact. Changing it needs a recalibration.
 - **Corner calibration (every LEAN entry):**
   1. Sit upright and engaged (**active neutral**), short press: sets neutral. The calibrate LED then blinks slowly for 10 s.

@@ -53,16 +53,34 @@ namespace
         assert(field.update(reinterpret_cast<const uint8_t *>(&value), sizeof(value)));
     }
 
-    // E9 (2026-11-22) hold averages, raw F/B/L/R. F = back-left, B = back-right,
-    // L = front-left, R = front-right.
-    constexpr lean::Counts PassiveNeutral{{849, 716, 677, 810}};
-    constexpr lean::Counts ActiveNeutral{{1038, 864, 657, 790}};
-    constexpr lean::Counts Forward{{927, 756, 1058, 1390}};
-    constexpr lean::Counts Right{{1002, 1180, 524, 865}};
-    constexpr lean::Counts Left{{1348, 773, 787, 698}};
-    constexpr lean::Counts BackTouch{{1093, 891, 469, 484}};
-    constexpr lean::Counts EmptyPlate{{391, 406, 427, 400}};
-    constexpr lean::Counts Reseated{{383, 396, 420, 404}}; // empty plate after reseating it
+    // Readings from 2026-11-22 in that day's F/B/L/R order (F = back-left,
+    // B = back-right, L = front-left, R = front-right), moved onto the channel at
+    // the same corner under the 2026-12-01 map (E13: F = front-left,
+    // B = back-left, L = back-right, R = front-right). See corner_layout_test.
+    constexpr lean::Counts nov22(int backLeft, int backRight, int frontLeft, int frontRight)
+    {
+        lean::Counts today{};
+        today[lean::F] = frontLeft;
+        today[lean::B] = backLeft;
+        today[lean::L] = backRight;
+        today[lean::R] = frontRight;
+        return today;
+    }
+    static_assert(lean::CornerPositions[lean::F].x < 0 && lean::CornerPositions[lean::F].y > 0 &&
+                      lean::CornerPositions[lean::B].x < 0 && lean::CornerPositions[lean::B].y < 0 &&
+                      lean::CornerPositions[lean::L].x > 0 && lean::CornerPositions[lean::L].y < 0 &&
+                      lean::CornerPositions[lean::R].x > 0 && lean::CornerPositions[lean::R].y > 0,
+                  "nov22() assumes the 2026-12-01 channel map; update it with lean::CornerPositions");
+
+    // E9 (2026-11-22) hold averages.
+    constexpr lean::Counts PassiveNeutral = nov22(849, 716, 677, 810);
+    constexpr lean::Counts ActiveNeutral = nov22(1038, 864, 657, 790);
+    constexpr lean::Counts Forward = nov22(927, 756, 1058, 1390);
+    constexpr lean::Counts Right = nov22(1002, 1180, 524, 865);
+    constexpr lean::Counts Left = nov22(1348, 773, 787, 698);
+    constexpr lean::Counts BackTouch = nov22(1093, 891, 469, 484);
+    constexpr lean::Counts EmptyPlate = nov22(391, 406, 427, 400); // == the lean::DefaultEmptyPlate* fallbacks
+    constexpr lean::Counts Reseated = nov22(383, 396, 420, 404);   // empty plate after reseating it
     constexpr int AmpOffset = 372;                         // what a channel with no force reads
 
     LeanDriveMode freshMode()
@@ -145,7 +163,7 @@ namespace
         assert(logged("** Relaxed posture x=-0.15 y=-0.90 in (+0.74 in from neutral); no speed from y=-1.78 to -0.75 **"));
         assert(!mode.calibrationLEDOn(6600)); // window closed
 
-        // replay_cop.py --passive passive-neutral gives the same numbers.
+        // replay_cop.py --passive passive-neutral gave the same numbers (11/22 channel map).
         MotorTargets t;
         cmd = drive(mode, PassiveNeutral, &t);
         assert(cmd.speed == 0 && cmd.turn == 0 && t.left == 0 && t.right == 0); // no creep
@@ -315,11 +333,11 @@ namespace
         // Court 2026-11-22: sitting back, front-left carried ~75 of ~2,050. Accepted now
         // (the old 5% share rule rejected it). 18:04: even 11-28 counts on front-left
         // must pass; only a raw reading at the amp zero (< DeadChannelRawMax) is dead.
-        shortPress(mode, {{1344, 1076, 427 + 75, 755}}, 30000);
+        shortPress(mode, nov22(1344, 1076, 427 + 75, 755), 30000);
         assert(mode.getNeutral().valid);
-        shortPress(mode, {{1500, 1300, 427 + 20, 800}}, 60000);
+        shortPress(mode, nov22(1500, 1300, 427 + 20, 800), 60000);
         assert(mode.getNeutral().valid);
-        shortPress(mode, {{1500, 1300, lean::DeadChannelRawMax - 6, 800}}, 90000);
+        shortPress(mode, nov22(1500, 1300, lean::DeadChannelRawMax - 6, 800), 90000);
         assert(!mode.getNeutral().valid);
     }
 
@@ -334,8 +352,8 @@ namespace
             shortPress(mode, ActiveNeutral, 1000);
             drive(mode, posture);
             lean::Counts raw = posture;
-            raw[lean::F] = AmpOffset; // back-left
-            raw[lean::B] = AmpOffset; // back-right
+            raw[lean::B] = AmpOffset; // back-left
+            raw[lean::L] = AmpOffset; // back-right
             sensors(raw);
             const auto t = mode.getTargets();
             assert(mode.centreOfPressureJumped());
@@ -350,7 +368,7 @@ namespace
         shortPress(mode, ActiveNeutral, 1000);
         drive(mode, ActiveNeutral);
         lean::Counts raw = ActiveNeutral;
-        raw[lean::L] = AmpOffset;
+        raw[lean::F] = AmpOffset; // front-left, the lightest corner in neutral
         sensors(raw);
         mode.getTargets();
         assert(!mode.centreOfPressureJumped());
@@ -512,15 +530,15 @@ namespace
         messages.clear();
         settle(Reseated, true, 10000);
         assert(mode.emptyPlateInUse() == Reseated);
-        assert(settings::emptyPlateF.get() == 391);
-        assert(logged("Empty plate re-zeroed: F=383 B=396 L=420 R=404 (configured 391/406/427/400)."));
+        assert(settings::emptyPlateF.get() == 427);
+        assert(logged("Empty plate re-zeroed: F=420 B=383 L=396 R=404 (configured 427/391/406/400)."));
         // The CoP now reads the reseated plate as zero load.
         sensors(Reseated);
         mode.sampleSensors();
         assert(mode.getTelemetry().front == 0 && mode.getTelemetry().right == 0);
         messages.clear();
         mode.publishCornerStatus();
-        assert(logged(" empty=383/396/420/404 auto=1\n"));
+        assert(logged(" empty=420/383/396/404 auto=1\n"));
         // Re-zeroing to the same values doesn't repeat the message.
         messages.clear();
         settle(Reseated, true, 20000);
@@ -541,7 +559,7 @@ namespace
         setLayout(SensorLayout::Corner);
         // A dashboard edit of a baseline replaces the zero.
         set(settings::emptyPlateF, uint16_t{390});
-        assert(mode.emptyPlateInUse()[lean::F] == 390 && mode.emptyPlateInUse()[lean::B] == 406);
+        assert(mode.emptyPlateInUse()[lean::F] == 390 && mode.emptyPlateInUse()[lean::B] == 391); // B back to configured, not the zero's 383
         settings::emptyPlateF.reset();
     }
 } // namespace

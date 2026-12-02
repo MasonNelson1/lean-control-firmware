@@ -132,7 +132,7 @@ def teensy_health(sys_lines, events):
     return warn
 
 # Corner layout: which corner each channel sits at (lean::CornerPositions).
-CORNER_NAMES = {"F": " back-left", "B": " back-right", "L": " front-left", "R": " front-right"}
+CORNER_NAMES = {"F": " front-left", "B": " back-left", "L": " back-right", "R": " front-right"}
 PATH = os.environ.get("CHAIR_TAP") or os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "logs", "live", "current.csv")
 NUM = ["F", "B", "L", "R", "total", "userWeight", "speed", "turn", "leftTargetRPM", "rightTargetRPM",
        "leftSmoothedRPM", "rightSmoothedRPM", "leftActualRPM", "rightActualRPM",

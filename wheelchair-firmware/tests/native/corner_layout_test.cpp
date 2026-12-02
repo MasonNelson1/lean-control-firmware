@@ -49,22 +49,45 @@ namespace
         assert(field.update(reinterpret_cast<const uint8_t *>(&value), sizeof(value)));
     }
 
-    // E9 (2026-11-22) hold averages, raw F/B/L/R, rounded like calibrate().
-    // F = back-left, B = back-right, L = front-left, R = front-right.
-    constexpr lean::Counts PassiveNeutral{{849, 716, 677, 810}};
-    constexpr lean::Counts ActiveNeutral{{1038, 864, 657, 790}};
-    constexpr lean::Counts Forward{{927, 756, 1058, 1390}};
-    constexpr lean::Counts Right{{1002, 1180, 524, 865}};
-    constexpr lean::Counts Left{{1348, 773, 787, 698}};
-    constexpr lean::Counts BackTouch{{1093, 891, 469, 484}};
-    constexpr lean::Counts EmptyPlate{{391, 406, 427, 400}};
+    // Real readings from 2026-11-22 are written exactly as logged, in that day's
+    // F/B/L/R column order, when the wiring was F = back-left, B = back-right,
+    // L = front-left, R = front-right. The sensors were rewired and re-mapped on
+    // 2026-12-01 (E13; now F = front-left, B = back-left, L = back-right,
+    // R = front-right). nov22() moves each reading onto the channel that sits at
+    // the same corner today, so every load lands on the same corner it did on
+    // the chair and the expected CoP/speed/turn are unchanged.
+    constexpr lean::Counts nov22(int backLeft, int backRight, int frontLeft, int frontRight)
+    {
+        lean::Counts today{};
+        today[lean::F] = frontLeft;
+        today[lean::B] = backLeft;
+        today[lean::L] = backRight;
+        today[lean::R] = frontRight;
+        return today;
+    }
+    static_assert(lean::CornerPositions[lean::F].x < 0 && lean::CornerPositions[lean::F].y > 0 &&
+                      lean::CornerPositions[lean::B].x < 0 && lean::CornerPositions[lean::B].y < 0 &&
+                      lean::CornerPositions[lean::L].x > 0 && lean::CornerPositions[lean::L].y < 0 &&
+                      lean::CornerPositions[lean::R].x > 0 && lean::CornerPositions[lean::R].y > 0,
+                  "nov22() assumes the 2026-12-01 channel map; update it with lean::CornerPositions");
+
+    // E9 (2026-11-22) hold averages, rounded like calibrate().
+    constexpr lean::Counts PassiveNeutral = nov22(849, 716, 677, 810);
+    constexpr lean::Counts ActiveNeutral = nov22(1038, 864, 657, 790);
+    constexpr lean::Counts Forward = nov22(927, 756, 1058, 1390);
+    constexpr lean::Counts Right = nov22(1002, 1180, 524, 865);
+    constexpr lean::Counts Left = nov22(1348, 773, 787, 698);
+    constexpr lean::Counts BackTouch = nov22(1093, 891, 469, 484);
+    constexpr lean::Counts EmptyPlate = nov22(391, 406, 427, 400); // == the lean::DefaultEmptyPlate* fallbacks
 
     void centreOfPressureMath()
     {
         const lean::Gains unity{{1, 1, 1, 1}};
-        // Force is counts above the empty plate times gain, floored at zero.
-        const auto forces = lean::cornerForces({{500, 400, 427, 1000}}, EmptyPlate, {{1, 2, 1, 0.5f}});
-        assert(forces[lean::F] == 109 && forces[lean::B] == 0 && forces[lean::L] == 0 && forces[lean::R] == 300);
+        // Force is counts above the empty plate times gain, floored at zero:
+        // front-left exactly at its empty plate, back-left 109 above, back-right
+        // below its own (gain 2 can't make that a load), front-right 600 × 0.5.
+        const auto forces = lean::cornerForces({{427, 500, 400, 1000}}, EmptyPlate, {{1, 1, 2, 0.5f}});
+        assert(forces[lean::F] == 0 && forces[lean::B] == 109 && forces[lean::L] == 0 && forces[lean::R] == 300);
 
         // One loaded corner puts the centre of pressure exactly on it.
         for (size_t i = 0; i < lean::Channels; ++i)
@@ -80,7 +103,7 @@ namespace
         assert(near(even.at.y, (-4.1875f - 4.25f + 3.0f + 2.9375f) / 4));
         assert(near(even.total, 400));
         // Load split 3:1 between front-right and back-left lands a quarter of the way.
-        const auto split = lean::centreOfPressure({{100, 0, 0, 300}});
+        const auto split = lean::centreOfPressure({{0, 100, 0, 300}});
         assert(near(split.at.x, (100 * -5.75f + 300 * 5.375f) / 400));
 
         // Too little load can't be located; never divide by (nearly) zero.
@@ -91,9 +114,9 @@ namespace
         // The E9 active-neutral hold matches experiments/E9-E10-rectangle.html.
         const auto neutral = lean::centreOfPressure(lean::cornerForces(ActiveNeutral, EmptyPlate, unity));
         assert(near(neutral.at.x, -0.2976f) && near(neutral.at.y, -1.6349f) && neutral.total == 1725);
-        // Gains act as a correction: halving back-right moves the CoP left and forward.
-        const auto halfBR = lean::centreOfPressure(lean::cornerForces(ActiveNeutral, EmptyPlate, {{1, 2, 1, 1}}));
-        assert(halfBR.at.x > neutral.at.x + 0.5f && halfBR.at.y < neutral.at.y);
+        // Gains act as a correction: doubling back-right moves the CoP right and back.
+        const auto doubleBR = lean::centreOfPressure(lean::cornerForces(ActiveNeutral, EmptyPlate, {{1, 1, 2, 1}}));
+        assert(doubleBR.at.x > neutral.at.x + 0.5f && doubleBR.at.y < neutral.at.y);
     }
 
     void mappingMath()
@@ -213,8 +236,9 @@ namespace
     }
 
     // The E9 holds through LeanDriveMode, calibrated in active neutral. The
-    // expected numbers are what experiments/tools/replay_cop.py computes for the
-    // same hold-average counts, so the script and the firmware agree.
+    // expected numbers are what experiments/tools/replay_cop.py computed for the
+    // same hold-average counts under the 2026-11-22 channel map (the script reads
+    // lean::CornerPositions, so run it on the E9 log with the pre-12-01 map).
     void e9Holds()
     {
         setLayout(SensorLayout::Corner);
@@ -231,9 +255,10 @@ namespace
         auto cmd = drive(mode, ActiveNeutral, &t);
         assert(cmd.speed == 0 && cmd.turn == 0 && t.left == 0 && t.right == 0);
         assert(!mode.getTelemetry().stopped);
-        // Telemetry F/B/L/R carry each channel's force above the empty plate.
-        assert(mode.getTelemetry().front == 647 && mode.getTelemetry().back == 458);
-        assert(mode.getTelemetry().left == 230 && mode.getTelemetry().right == 390);
+        // Telemetry F/B/L/R carry each channel's force above the empty plate:
+        // front-left 230, back-left 647, back-right 458, front-right 390.
+        assert(mode.getTelemetry().front == 230 && mode.getTelemetry().back == 647);
+        assert(mode.getTelemetry().left == 458 && mode.getTelemetry().right == 390);
 
         cmd = drive(mode, Forward, &t);
         assert(near(cmd.speed, 1) && near(cmd.turn, 0.06865f) && near(t.left, 1) && near(t.right, 1 - 0.06865f * lean::TurnAuthorityFast));
@@ -296,8 +321,8 @@ namespace
             for (int i = 0; i < 20; ++i)
                 drive(m, BackTouch);
             lean::Counts backRight = BackTouch;
-            backRight[lean::R] += 300; // lean right while reversing
-            backRight[lean::L] -= 100;
+            backRight[lean::R] += 300; // lean right while reversing: onto front-right...
+            backRight[lean::F] -= 100; // ...and off front-left
             const auto c = drive(m, backRight);
             assert(c.speed < 0 && c.turn > 0); // still turns right
             return;
@@ -363,7 +388,7 @@ namespace
     void seatDetectionIsLayoutIndependent()
     {
         // Total load is Σ(raw − default floor) on both layouts, against the same W.
-        const lean::Counts cases[] = {EmptyPlate, ActiveNeutral, BackTouch, {{420, 410, 430, 405}}, {{600, 560, 450, 420}}};
+        const lean::Counts cases[] = {EmptyPlate, ActiveNeutral, BackTouch, nov22(420, 410, 430, 405), nov22(600, 560, 450, 420)};
         for (const auto &raw : cases)
         {
             bool seated[2];
@@ -413,7 +438,9 @@ namespace
         mode.calibrate();
         auto cmd = drive(mode, ActiveNeutral, &t);
         assert(cmd.speed == 0 && cmd.turn == 0);
-        cmd = drive(mode, {{1138, 864, 657, 790}}, &t);
+        lean::Counts plusForward = ActiveNeutral; // 100 counts more on the plus layout's front channel
+        plusForward[lean::F] += 100;
+        cmd = drive(mode, plusForward, &t);
         const auto plus = lean::shapeCommand(
             lean::plusCommand(static_cast<int>(100 * settings::frontGain.get()), 0, mode.getUserWeightEstimate()),
             settings::deadband.get(), std::log(0.09f) / std::log(0.21f), std::log(0.20f) / std::log(0.35f));
@@ -533,12 +560,12 @@ namespace
         mode.sampleSensors();
         messages.clear();
         mode.publishSensorStatus();
-        assert(messages.find("DBG SENSORS raw=927/756/1058/1390 ") == 0);
+        assert(messages.find("DBG SENSORS raw=1058/927/756/1390 ") == 0);
         assert(messages.find(" railed=0 layout=CORNER\n") != std::string::npos);
         messages.clear();
         mode.publishCornerStatus();
         assert(messages == "DBG CORNER neutral=-0.30/-1.63 passive=nan/nan dead=-0.55/-0.05/-1.88/-1.38 "
-                           "full=-2.00/1.30/-3.53/0.37 reachCal=0 empty=391/406/427/400 auto=0\n");
+                           "full=-2.00/1.30/-3.53/0.37 reachCal=0 empty=427/391/406/400 auto=0\n");
         messages.clear();
         mode.publishDynamicGains(); // the dashboard shows the active layout's gains
         assert(messages == "DYNAMIC_GAINS F=1.0000 B=1.0000 L=1.0000 R=1.0000\n");
@@ -555,7 +582,7 @@ namespace
         messages.clear();
         fresh.publishCornerStatus();
         assert(messages == "DBG CORNER neutral=nan/nan passive=nan/nan dead=nan/nan/nan/nan "
-                           "full=nan/nan/nan/nan reachCal=0 empty=391/406/427/400 auto=0\n");
+                           "full=nan/nan/nan/nan reachCal=0 empty=427/391/406/400 auto=0\n");
 
         setLayout(SensorLayout::Plus);
         messages.clear();

@@ -96,6 +96,16 @@ static vescmon::Monitor vescMonitor;   // read-only GET_VALUES poll + fault watc
 static bench::Routine benchRoutine;
 static bool buttonActivity = false;
 
+// Button-line glitch counters (2026-12-01: the bench test aborted twice on
+// "button" with nobody near the chair, while the motors ran). Counts every
+// interrupt edge and every raw LOW sample that did NOT come with a debounced
+// press, per line, so the log shows which wire picks up noise. Reported in
+// DBG IO (cumulative) and as rate-limited DBG EVT btn-glitch lines.
+// Order: lean, remote, disarm, cal. Only the first three have edge interrupts.
+static uint32_t glitchEdges[3] = {0, 0, 0};
+static uint32_t glitchLows[4] = {0, 0, 0, 0};
+static uint32_t lastGlitchLogMs = 0;
+
 static telemetry::MotorCommands motorTelemetry{};
 static telemetry::Telemetry telemetryOutput;
 static MotorTargets assistBoostCurrent{};
@@ -495,6 +505,29 @@ static void updateModeInputs()
         remoteModeButton.getStateRaw() == LOW || disarmModeButton.getStateRaw() == LOW ||
         calibrateButton.getStateRaw() == LOW)
         buttonActivity = true;
+    {
+        const bool edges[3] = {input.lean.edge, input.remote.edge, input.disarm.edge};
+        const bool presses[4] = {input.lean.pressed, input.remote.pressed, input.disarm.pressed, input.calibrate.pressed};
+        ezButton *lines[4] = {&leanModeButton, &remoteModeButton, &disarmModeButton, &calibrateButton};
+        static const char *names[4] = {"lean", "remote", "disarm", "cal"};
+        for (int i = 0; i < 4; ++i)
+        {
+            // A real press is debounced LOW; a glitch is an edge or raw LOW without one.
+            const bool edge = i < 3 && edges[i] && !presses[i] && lines[i]->getState() != LOW;
+            const bool low = lines[i]->getStateRaw() == LOW && lines[i]->getState() != LOW && !presses[i];
+            if (edge)
+                ++glitchEdges[i];
+            if (low)
+                ++glitchLows[i];
+            // At most one line per 100 ms so a noisy wire can't flood the link.
+            if ((edge || low) && millis() - lastGlitchLogMs >= 100)
+            {
+                lastGlitchLogMs = millis();
+                telemetry::Telemetry::logf("DBG EVT %lu btn-glitch src=%s kind=%s\n", static_cast<unsigned long>(millis()),
+                                           names[i], edge ? "edge" : "low");
+            }
+        }
+    }
     logButtonEvents(input);
     const mode selectedBefore = modeState.selected();
     // Refresh only the seat reading, leaving the control/telemetry sample intact.
@@ -891,12 +924,17 @@ static void publishInputsLine()
 {
     const auto knob = [](const knobs::RotarySwitch &k) { return k.faulted() ? 'F' : k.settled() ? 'S' : '-'; };
     const auto held = [](ezButton &b) { return b.getStateRaw() == LOW ? 1 : 0; };
-    telemetry::Telemetry::logf("DBG IO spd=%d/%u/%c prof=%d/%u/%c btn=%d%d%d%d pend=%d act=%d sel=%s cur=%s seated=%d\n",
+    telemetry::Telemetry::logf("DBG IO spd=%d/%u/%c prof=%d/%u/%c btn=%d%d%d%d pend=%d act=%d sel=%s cur=%s seated=%d "
+                               "glE=%lu/%lu/%lu glL=%lu/%lu/%lu/%lu\n",
                                speedKnob.position() + 1, static_cast<unsigned>(speedKnob.lastRaw()), knob(speedKnob),
                                profileKnob.position() + 1, static_cast<unsigned>(profileKnob.lastRaw()), knob(profileKnob),
                                held(leanModeButton), held(remoteModeButton), held(disarmModeButton), held(calibrateButton),
                                pendingProfile + 1, activeProfile + 1, modeName(modeState.selected()),
-                               modeName(modeState.current()), leanMode.isSeated() ? 1 : 0);
+                               modeName(modeState.current()), leanMode.isSeated() ? 1 : 0,
+                               static_cast<unsigned long>(glitchEdges[0]), static_cast<unsigned long>(glitchEdges[1]),
+                               static_cast<unsigned long>(glitchEdges[2]), static_cast<unsigned long>(glitchLows[0]),
+                               static_cast<unsigned long>(glitchLows[1]), static_cast<unsigned long>(glitchLows[2]),
+                               static_cast<unsigned long>(glitchLows[3]));
 }
 
 // Once-a-second lines go out on their own 20 Hz tick (slot = tick % 20) so no

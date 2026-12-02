@@ -59,19 +59,29 @@ namespace lean
     //   true (0, +2.25) → (+0.40, +2.37)    true (+2.125, 0) → (+2.38, +0.31)
     // debugViewer/plate-view.js keeps a copy for drawing; a dashboard test
     // checks the two match.
+    //
+    // Channel → corner re-mapped 2026-12-01: the team had rewired the sensors,
+    // and a press test (one corner at a time, front-left, front-right,
+    // back-left, back-right) lit F, R, B, L in that order, with the spill-over
+    // on each press landing on an adjacent corner. The corner coordinates are
+    // unchanged; only which channel sits at each one moved. (Until then:
+    // F back-left, B back-right, L front-left, R front-right.)
     constexpr std::array<Point, Channels> CornerPositions = {{
-        {-5.75f, -4.1875f}, // F channel: back-left corner
-        {5.3125f, -4.25f},  // B channel: back-right corner
-        {-5.75f, 3.0f},     // L channel: front-left corner
+        {-5.75f, 3.0f},     // F channel: front-left corner
+        {-5.75f, -4.1875f}, // B channel: back-left corner
+        {5.3125f, -4.25f},  // L channel: back-right corner
         {5.375f, 2.9375f},  // R channel: front-right corner
     }};
 
     // Empty-plate readings on the chair 2026-11-22 (seat and plate on, nobody
-    // sitting), raw counts F/B/L/R. The amplifiers alone read ≈372; the rest is
-    // the plate's preload on each sensor.
-    constexpr int DefaultEmptyPlateF = 391;
-    constexpr int DefaultEmptyPlateB = 406;
-    constexpr int DefaultEmptyPlateL = 427;
+    // sitting). The amplifiers alone read ≈372; the rest is the plate's preload
+    // on each sensor. Measured per corner (front-left 427, back-left 391,
+    // back-right 406, front-right 400) and assigned to channels by the
+    // 2026-12-01 map above. Fallbacks only: the firmware re-zeroes on the empty
+    // seat by itself.
+    constexpr int DefaultEmptyPlateF = 427;
+    constexpr int DefaultEmptyPlateB = 391;
+    constexpr int DefaultEmptyPlateL = 406;
     constexpr int DefaultEmptyPlateR = 400;
 
     // Full lean in each direction, inches of centre-of-pressure travel from the
@@ -135,7 +145,7 @@ namespace lean
     // (2–15 ms apart), in inches. Healthy E9 riding peaked at 0.54" per 50 ms
     // (11.7 in/s); getting out of the seat at 1.17" per 50 ms (24 in/s), i.e.
     // ≤0.36" per tick even at a 15 ms period. A channel that drops out moves the
-    // CoP at once: in E9's sweep F by ≥1.96", B by ≥1.07", R by ≥0.53" (1.06" in
+    // CoP at once: in E9's sweep (11/22 channel map: F back-left, B back-right, R front-right, L front-left) F by ≥1.96", B by ≥1.07", R by ≥0.53" (1.06" in
     // 95% of postures) and L by ≥0.22" (1.13" median). A lightly loaded channel
     // dying is hard to see and, for that moment, does little harm.
     // Raised 0.75 -> 2.5 on 2026-11-22 after it misfired during normal riding on the
@@ -183,7 +193,7 @@ namespace lean
     constexpr uint32_t ForgetReachEmptyMs = 3000;
 
     // Corner each channel sits at, for messages and the dashboard.
-    constexpr const char *CornerNames[Channels] = {"back-left", "back-right", "front-left", "front-right"};
+    constexpr const char *CornerNames[Channels] = {"front-left", "back-left", "back-right", "front-right"};
     constexpr const char ChannelLetters[Channels + 1] = "FBLR";
 
     struct Reach

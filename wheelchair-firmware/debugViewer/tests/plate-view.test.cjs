@@ -28,10 +28,16 @@ test('corner positions match the firmware (lean::CornerPositions)', () => {
 
 test('corner tiles sit at the corner they measure; plus tiles keep the plus', () => {
   const c = PlateView.layouts.CORNER.channels, p = PlateView.layouts.PLUS.channels;
-  assert.deepEqual([c.L.area, c.R.area, c.F.area, c.B.area], ['1 / 1', '1 / 3', '3 / 1', '3 / 3']);
+  // Since 2026-12-01 (E13): F front-left, R front-right, B back-left, L back-right.
+  assert.deepEqual([c.F.area, c.R.area, c.B.area, c.L.area], ['1 / 1', '1 / 3', '3 / 1', '3 / 3']);
   assert.deepEqual([p.F.area, p.B.area, p.L.area, p.R.area], ['1 / 2', '3 / 2', '2 / 1', '2 / 3']);
   assert.deepEqual([p.F.label, p.B.label, p.L.label, p.R.label], ['Front', 'Back', 'Left', 'Right']);
-  for (const [key, ch] of Object.entries(c)) assert.equal(Math.sign(ch.y) > 0, ['L', 'R'].includes(key));
+  for (const [key, ch] of Object.entries(c)) {
+    assert.equal(Math.sign(ch.y) > 0, ['F', 'R'].includes(key), `${key} front row`);
+    assert.equal(Math.sign(ch.x) > 0, ['L', 'R'].includes(key), `${key} right column`);
+    assert.equal(ch.area.endsWith('3'), ch.x > 0, `${key} tile column matches its side`);
+    assert.equal(ch.area.startsWith('1'), ch.y > 0, `${key} tile row matches its end`);
+  }
 });
 
 test('parses the layout from DBG SENSORS; older firmware reports none', () => {
@@ -168,8 +174,8 @@ test('dashboard tiles relabel and move with the reported layout; the plate shows
   assert.equal(elements['#plate-block'].hidden, true);
   assert.match(elements['#layout-name'].textContent, /layout not reported/);
   vm.runInContext(`plateLine('DBG SENSORS raw=1/2/3/4 floors=0/0/0/0 W=1 seatLoad=0 seated=0 calibrated=0 calActive=0 railed=0 layout=CORNER')`, page);
-  assert.deepEqual(tiles.map(t => t.label.textContent), ['Back-left (F)', 'Back-right (B)', 'Front-left (L)', 'Front-right (R)']);
-  assert.deepEqual(tiles.map(t => t.style.gridArea), ['3 / 1', '3 / 3', '1 / 1', '1 / 3']);
+  assert.deepEqual(tiles.map(t => t.label.textContent), ['Front-left (F)', 'Back-left (B)', 'Back-right (L)', 'Front-right (R)']);
+  assert.deepEqual(tiles.map(t => t.style.gridArea), ['1 / 1', '3 / 1', '3 / 3', '1 / 3']);
   assert.equal(elements['#plate-block'].hidden, false);
   assert.match(elements['#layout-name'].textContent, /Corner layout/);
   vm.runInContext(`plateLine('DBG COP 10 0.19 0.43 0.49 2.06 2507')`, page);

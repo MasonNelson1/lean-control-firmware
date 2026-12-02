@@ -25,9 +25,9 @@ const PlateView = (() => {
     CORNER: Object.freeze({
       name: 'Corner layout',
       channels: {
-        F: {label: 'Back-left (F)', x: -5.75, y: -4.1875, area: '3 / 1'},
-        B: {label: 'Back-right (B)', x: 5.3125, y: -4.25, area: '3 / 3'},
-        L: {label: 'Front-left (L)', x: -5.75, y: 3.0, area: '1 / 1'},
+        F: {label: 'Front-left (F)', x: -5.75, y: 3.0, area: '1 / 1'},
+        B: {label: 'Back-left (B)', x: -5.75, y: -4.1875, area: '3 / 1'},
+        L: {label: 'Back-right (L)', x: 5.3125, y: -4.25, area: '3 / 3'},
         R: {label: 'Front-right (R)', x: 5.375, y: 2.9375, area: '1 / 3'},
       },
     }),

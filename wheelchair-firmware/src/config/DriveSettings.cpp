@@ -109,16 +109,16 @@ namespace settings
                                      {corner, "Relaxed posture margin", "After a second calibrate press captures the relaxed posture, speed stays zero from the upright to the relaxed posture plus this margin at each end. Replaces the deadzone on the forward/back axis.", "in"},
                                      lean::DefaultPassiveMargin, 0.0f, lean::MaxDeadzone);
 
-    // Channel names are the ADC pins'. On today's chair F = back-left, B = back-right,
-    // L = front-left, R = front-right (lean::CornerPositions).
+    // Channel names are the ADC pins'. Since 2026-12-01 F = front-left, B = back-left,
+    // L = back-right, R = front-right (lean::CornerPositions).
     ConfigField<uint16_t> emptyPlateF(registry(), 100,
-                                      {cornerSensors, "Empty plate F (back-left)", "Raw reading of channel F with the plate on and nobody seated. Force is counted above this.", "ADC counts"},
+                                      {cornerSensors, "Empty plate F (front-left)", "Raw reading of channel F with the plate on and nobody seated. Force is counted above this.", "ADC counts"},
                                       lean::DefaultEmptyPlateF, 0, 4095);
     ConfigField<uint16_t> emptyPlateB(registry(), 101,
-                                      {cornerSensors, "Empty plate B (back-right)", "Raw reading of channel B with the plate on and nobody seated. Force is counted above this.", "ADC counts"},
+                                      {cornerSensors, "Empty plate B (back-left)", "Raw reading of channel B with the plate on and nobody seated. Force is counted above this.", "ADC counts"},
                                       lean::DefaultEmptyPlateB, 0, 4095);
     ConfigField<uint16_t> emptyPlateL(registry(), 102,
-                                      {cornerSensors, "Empty plate L (front-left)", "Raw reading of channel L with the plate on and nobody seated. Force is counted above this.", "ADC counts"},
+                                      {cornerSensors, "Empty plate L (back-right)", "Raw reading of channel L with the plate on and nobody seated. Force is counted above this.", "ADC counts"},
                                       lean::DefaultEmptyPlateL, 0, 4095);
     ConfigField<uint16_t> emptyPlateR(registry(), 103,
                                       {cornerSensors, "Empty plate R (front-right)", "Raw reading of channel R with the plate on and nobody seated. Force is counted above this.", "ADC counts"},
@@ -127,11 +127,11 @@ namespace settings
     // but the plate-on known-weight check (E11) located 28.2 lb within 0.4" with all
     // gains at 1, so the system needs no correction today.
     ConfigField<float> cornerGainF(registry(), 104,
-                                   {cornerSensors, "Gain F (back-left)", "Multiplier on channel F's force above the empty plate, to even out sensor sensitivity.", "×"}, 1.0f, 0.1f, 10.0f);
+                                   {cornerSensors, "Gain F (front-left)", "Multiplier on channel F's force above the empty plate, to even out sensor sensitivity.", "×"}, 1.0f, 0.1f, 10.0f);
     ConfigField<float> cornerGainB(registry(), 105,
-                                   {cornerSensors, "Gain B (back-right)", "Multiplier on channel B's force above the empty plate, to even out sensor sensitivity.", "×"}, 1.0f, 0.1f, 10.0f);
+                                   {cornerSensors, "Gain B (back-left)", "Multiplier on channel B's force above the empty plate, to even out sensor sensitivity.", "×"}, 1.0f, 0.1f, 10.0f);
     ConfigField<float> cornerGainL(registry(), 106,
-                                   {cornerSensors, "Gain L (front-left)", "Multiplier on channel L's force above the empty plate, to even out sensor sensitivity.", "×"}, 1.0f, 0.1f, 10.0f);
+                                   {cornerSensors, "Gain L (back-right)", "Multiplier on channel L's force above the empty plate, to even out sensor sensitivity.", "×"}, 1.0f, 0.1f, 10.0f);
     ConfigField<float> cornerGainR(registry(), 107,
                                    {cornerSensors, "Gain R (front-right)", "Multiplier on channel R's force above the empty plate, to even out sensor sensitivity.", "×"}, 1.0f, 0.1f, 10.0f);
 

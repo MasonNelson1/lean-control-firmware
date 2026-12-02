@@ -4,6 +4,8 @@ Run with WINDOWS Python from WSL (WSL can't see Bluetooth or USB serial):
     python.exe tools/chair_tap.py            # auto-picks the paired HC-06's outgoing COM port
     python.exe tools/chair_tap.py --port COM7
     python.exe tools/chair_tap.py --list     # show serial ports
+    python.exe tools/chair_tap.py --bt       # straight RFCOMM to the HC-06, no COM port
+                                             # (also the fallback when no BT COM port exists)
 
 Reconnects by itself after an e-stop or power cycle.
 Writes every telemetry line, prefixed with the laptop's time, to
@@ -35,6 +37,42 @@ HEADER = ("host_time,time_ms,F,B,L,R,total,userWeight,speed,turn,leftTargetRPM,r
           "leftSmoothedRPM,rightSmoothedRPM,stopped,leftActualRPM,rightActualRPM,"
           "leftBoostCurrent,rightBoostCurrent,mode")
 LOG_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "logs", "live")
+
+
+CHAIR_MAC = "98:DA:60:0A:41:3C"  # the HC-06 "LEANReciever"
+
+
+class RfcommLink:
+    """The HC-06 over a raw Bluetooth RFCOMM socket, with the few pyserial
+    methods the tap uses. Needs no COM port, so it works when Windows only has
+    the module's BLE pairing (which gets no COM port)."""
+
+    def __init__(self, mac):
+        self.sock = socket.socket(socket.AF_BLUETOOTH, socket.SOCK_STREAM, socket.BTPROTO_RFCOMM)
+        self.sock.settimeout(15)
+        try:
+            self.sock.connect((mac, 1))
+        except OSError as e:
+            self.sock.close()
+            raise serial.SerialException(f"RFCOMM connect to {mac}: {e}")
+        self.sock.settimeout(1)
+
+    in_waiting = 0
+
+    def read(self, n):
+        try:
+            data = self.sock.recv(4096)
+        except socket.timeout:
+            return b""
+        if not data:
+            raise serial.SerialException("link closed")
+        return data
+
+    def write(self, data):
+        self.sock.sendall(data)
+
+    def close(self):
+        self.sock.close()
 
 
 def bluetooth_outgoing_ports():
@@ -157,6 +195,8 @@ def main():
     ap.add_argument("--list", action="store_true")
     ap.add_argument("--bridge-port", type=int, default=8766)
     ap.add_argument("--no-bridge", action="store_true")
+    ap.add_argument("--bt", nargs="?", const=CHAIR_MAC, metavar="MAC",
+                    help=f"connect straight over Bluetooth RFCOMM, no COM port (default {CHAIR_MAC})")
     args = ap.parse_args()
 
     if args.list:
@@ -165,14 +205,19 @@ def main():
         return
 
     port = args.port
-    if not port:
+    if not port and not args.bt:
         candidates = bluetooth_outgoing_ports()
-        if len(candidates) != 1:
-            print("Couldn't pick one Bluetooth port; pass --port. Ports:", file=sys.stderr)
+        if len(candidates) == 1:
+            port = candidates[0].device
+        elif not candidates:
+            args.bt = CHAIR_MAC  # no classic pairing: go straight to the module
+        else:
+            print("Several Bluetooth ports; pass --port or --bt. Ports:", file=sys.stderr)
             for p in list_ports.comports():
                 print(f"  {p.device:8} {p.description}  [{p.hwid}]", file=sys.stderr)
             sys.exit(2)
-        port = candidates[0].device
+    if args.bt:
+        port = f"bt:{args.bt}"
 
     os.makedirs(LOG_DIR, exist_ok=True)
     path = os.path.join(LOG_DIR, dt.datetime.now().strftime("%Y-%m-%d-%H%M%S") + ".csv")
@@ -198,8 +243,8 @@ def main():
         last_report = time.monotonic()
         while True:  # reconnect forever: the chair gets e-stopped and power-cycled
             try:
-                ser = serial.Serial(port, args.baud, timeout=1)
-            except serial.SerialException as e:
+                ser = RfcommLink(args.bt) if args.bt else serial.Serial(port, args.baud, timeout=1)
+            except (serial.SerialException, OSError):
                 time.sleep(3)
                 continue
             note(f"link up on {port}")

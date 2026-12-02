@@ -86,10 +86,15 @@ namespace settings
 
     // Sensor layout and the corner layout's settings (IDs 90-107). The math is in
     // driveModes/lean_layout.h, which also holds the defaults and the sensor
-    // positions. These 19 fields take 117 bytes of each saved profile. A profile
-    // the dashboard uploads (every field, RAM-only ones included) is 413 of 415
-    // bytes, so the next new field needs room made first, as ID 41 did for ID 97
-    // (the "fits one saved profile" and "dashboard profile upload" tests guard this).
+    // positions. These 20 fields take 125 bytes of each saved profile. Two
+    // budgets, each guarded by a test in drive_settings_test.cpp:
+    //  - stored: a saved profile holds the persistent fields only, 408 of 415
+    //    bytes on the Teensy (Persistence::ProfileCapacity; "fits one saved
+    //    profile"). 7 bytes are left, so the next float (8 bytes) does not fit:
+    //    it needs a storage-format change or a retired field.
+    //  - upload: the dashboard sends every field, the RAM-only ones (bench
+    //    trigger, regen limit: 13 bytes) included, 421 of 480 bytes
+    //    (config::ProfileUploadCapacity; "dashboard profile upload").
     EnumField<lean::SensorLayout, 2> sensorLayout(registry(), 90,
                                                   {lean, "Sensor layout", "PLUS: one sensor in front of, behind, left and right of centre, steering from front-minus-back and right-minus-left. CORNER: one sensor at each corner, steering from the rider's centre of pressure. Takes effect at the next calibration."},
                                                   lean::SensorLayout::Corner, Layouts);
@@ -115,6 +120,10 @@ namespace settings
     ConfigField<float> brakeLeanComp(registry(), 97,
                                      {corner, "Braking lean compensation", "Slowing down throws the rider's upper body forward, which reads as a forward lean and eases off the brake. This moves the centre of pressure back by this much per m/s² of measured deceleration while rolling forward. 0 = off. Raise in small steps.", "in per m/s²"},
                                      0.0f, 0.0f, brakecomp::MaxGain);
+    // Braking turn fade (brake_lean_comp.h, 2026-12-01). 0 = off: the turn is untouched.
+    ConfigField<float> brakeTurnFade(registry(), 98,
+                                     {corner, "Braking turn fade", "Fraction of the turn taken away while braking hard, so a sideways wobble in a hard stop doesn't swing the chair. Fades in from 0.5 to 2 m/s² of deceleration and returns over about a second. 0 = off; 0.9 leaves 10% of the turn."},
+                                     0.0f, 0.0f, brakecomp::MaxTurnFade);
 
     // Channel names are the ADC pins'. Since 2026-12-01 F = front-left, B = back-left,
     // L = back-right, R = front-right (lean::CornerPositions).
@@ -175,7 +184,8 @@ namespace settings
     // Field ID 41 ("Button debounce", ms) is retired (2026-12-01). It was unused
     // since buttons qualify on fixed times (button_guard.h) and its 8 bytes per
     // saved profile were needed for ID 97: a dashboard profile upload was at 413
-    // of 415 bytes. Saved settings and profiles that still carry a record for 41
+    // of 415 bytes (the upload now has its own, larger limit; see the corner
+    // settings above). Saved settings and profiles that still carry a record for 41
     // load as before; unknown IDs are skipped (Persistence.cpp applyTlvs).
     ConfigField<uint32_t> controlPeriod(registry(), 42,
                                         {timing, "Control period", "Interval between wheel command / PID updates. ", "ms"}, 5, 2, 15);

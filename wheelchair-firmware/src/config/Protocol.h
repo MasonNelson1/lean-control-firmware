@@ -12,6 +12,16 @@ constexpr uint8_t ProtocolVersion = 1;
 // (3 + 8 x 11 = 91 body bytes). Other requests stay within the original 48.
 constexpr size_t MaxRequestSize = 104;
 constexpr size_t MaxResponseSize = 400;
+// The most a dashboard profile upload (Profile Begin/Chunk) may carry. It is
+// larger than what a slot stores (Persistence::ProfileCapacity, 415) because the
+// dashboard sends every field it discovered, RAM-only ones included, and those
+// records are dropped before anything is written; what is left must still fit
+// the slot. Until 2026-12-01 the upload buffer was ProfileCapacity too, which
+// refused an upload 2 bytes over although its stored part fitted with room to
+// spare. RAM only: the EEPROM layout and stored profiles are untouched.
+// debugViewer/configuration.js holds the same number (ProfileUploadCapacity).
+constexpr size_t ProfileUploadCapacity = 480;
+static_assert(ProfileUploadCapacity >= Persistence::ProfileCapacity, "An upload must be able to fill a slot");
 
 // Preserve numeric values because config-protocol.js uses the same identifiers.
 enum class Command : uint8_t { Hello = 1, Group, Describe, Read, Set, Save, Revert, Defaults, Preview, ProfileList, ProfileRead, ProfileBegin, ProfileChunk, ProfileCommit, ProfileMove };
@@ -77,7 +87,7 @@ private:
     void changed();
     Status profiles(Command command, const uint8_t *body, size_t size, Writer &out);
 
-    uint8_t upload_[Persistence::ProfileCapacity];
+    uint8_t upload_[ProfileUploadCapacity];
     uint8_t uploadName_[Persistence::ProfileNameSize];
     uint16_t uploadLength_ = 0, uploadReceived_ = 0;
     uint8_t uploadSlot_ = 0;

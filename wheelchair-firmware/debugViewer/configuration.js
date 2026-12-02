@@ -15,6 +15,9 @@
   const encoder = new TextEncoder();
   const decoder = new TextDecoder();
   const pidPlots = new Map();
+  // Largest profile upload the firmware accepts (config::ProfileUploadCapacity
+  // in src/config/Protocol.h; a dashboard test checks the two match).
+  const ProfileUploadCapacity = 480;
   let page = 'telemetry', loaded = false, busy = false;
 
   const byId = id => document.getElementById(id);
@@ -303,7 +306,11 @@
         const record = ConfigWire.setBody(field, value);
         bytes.push(record[0], record[1], field.type, record.length - 2, ...record.subarray(2));
       }
-      if (!bytes.length || bytes.length > 415) throw new Error('Configuration exceeds the profile slot capacity.');
+      // Firmware config::ProfileUploadCapacity. More than a slot stores (415,
+      // checked in loadProfile): this upload carries every field, and the
+      // wheelchair drops the never-saved ones before checking the slot size.
+      const slotFull = 'Configuration exceeds the profile slot capacity.';
+      if (!bytes.length || bytes.length > ProfileUploadCapacity) throw new Error(slotFull);
       const begin = new Uint8Array(27);
       begin.set([slot, bytes.length & 255, bytes.length >> 8]);
       begin.set(nameBytes, 3);
@@ -312,7 +319,12 @@
         (await link.request(commands.profileChunk, Uint8Array.of(
           offset & 255, offset >> 8, ...bytes.slice(offset, offset + 40)))).done();
       }
-      (await link.request(commands.profileCommit)).done();
+      try {
+        (await link.request(commands.profileCommit)).done();
+      } catch (error) {
+        // Status 7: the fields the wheelchair stores don't fit one slot.
+        throw error.status === 7 ? new Error(slotFull) : error;
+      }
       await listProfiles();
       status('Profile saved on the wheelchair.');
     });

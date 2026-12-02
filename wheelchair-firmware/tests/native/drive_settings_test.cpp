@@ -1,5 +1,6 @@
 // g++ -std=c++17 -Wall -Wextra -Werror -I tests/native/config_stubs -I src tests/native/drive_settings_test.cpp src/config/DriveSettings.cpp src/config/Registry.cpp src/config/Persistence.cpp src/config/Protocol.cpp -o .pio/drive_settings_test.exe
 #include "config/DriveSettings.h"
+#include <algorithm>
 #include <cmath>
 #include <cstring>
 #include <functional>
@@ -68,7 +69,7 @@ int main() {
             &settings::transitionPid.kd, &settings::transitionPid.filter, &settings::transitionPid.maxJerk,
             &settings::sensorLayout, &settings::cornerDeadzone,
             &settings::reachForward, &settings::reachBack, &settings::reachLeft, &settings::reachRight, &settings::passiveMargin,
-            &settings::brakeLeanComp,
+            &settings::brakeLeanComp, &settings::brakeTurnFade,
             &settings::emptyPlateF, &settings::emptyPlateB, &settings::emptyPlateL, &settings::emptyPlateR,
             &settings::cornerGainF, &settings::cornerGainB, &settings::cornerGainL, &settings::cornerGainR,
             &settings::benchTest, &settings::regenLimit
@@ -194,16 +195,99 @@ int main() {
     });
     test("a dashboard profile upload (every field, RAM-only ones included) fits on the Teensy", [] {
         // The dashboard uploads every discovered field; the firmware drops the
-        // RAM-only records (bench trigger, regen limit). The host's unsigned long
-        // is 8 bytes, the Teensy's 4.
+        // RAM-only records (bench trigger, regen limit) and stores the rest. So
+        // the upload has its own limit (ProfileUploadCapacity) and the stored
+        // part must fit a slot (ProfileCapacity). The host's unsigned long is 8
+        // bytes on Linux; the Teensy's (and Windows') is 4.
         uint8_t data[Persistence::PayloadCapacity];
-        size_t teensy = snapshot(settings::registry(), data, sizeof(data));
+        size_t stored = snapshot(settings::registry(), data, sizeof(data)), upload = stored;
         for (auto *f = settings::registry().fields(); f; f = f->next()) {
-            if (!f->info.persistent) teensy += 4 + f->width();
-            if (f->type == scalarType<unsigned long>() && sizeof(unsigned long) == 8) teensy -= 4;
+            if (!f->info.persistent) upload += 4 + f->width();
+            if (f->type == scalarType<unsigned long>() && sizeof(unsigned long) == 8) { upload -= 4; stored -= 4; }
         }
-        std::cout << "  dashboard upload " << teensy << " of " << Persistence::ProfileCapacity << " bytes\n";
-        CHECK(teensy <= Persistence::ProfileCapacity);
+        std::cout << "  on the Teensy: dashboard upload " << upload << " of " << ProfileUploadCapacity
+                  << " bytes, stored profile " << stored << " of " << Persistence::ProfileCapacity << " bytes\n";
+        CHECK(upload <= ProfileUploadCapacity);
+        CHECK(stored <= Persistence::ProfileCapacity);
+    });
+    test("the real settings go through a dashboard profile upload, RAM-only records dropped, and select back", [] {
+        // Exactly what debugViewer/configuration.js saveProfile sends: one record
+        // per discovered field in registry order, 40 bytes a chunk. With ID 98
+        // this is over the 415 a slot stores (refused before 2026-12-01).
+        const auto send = [](Command command, const std::vector<uint8_t> &body) {
+            uint8_t data[MaxRequestSize], response[MaxResponseSize];
+            Writer out(data, sizeof(data));
+            out.put(RequestTag); out.put(ProtocolVersion); out.put(uint8_t{1}); out.put(static_cast<uint8_t>(command));
+            if (!body.empty()) out.bytes(body.data(), body.size());
+            out.put(crc16(data, out.size()));
+            CHECK(out.good() && settings::protocol.queue(data, out.size()));
+            CHECK(settings::protocol.reply(response, true) >= 8);
+            return static_cast<Status>(response[4]);
+        };
+        settings::persistence.load();
+        const float fade = 0.6f, gain = 0.4f;
+        CHECK(settings::brakeTurnFade.update(reinterpret_cast<const uint8_t *>(&fade), 4));
+        CHECK(settings::brakeLeanComp.update(reinterpret_cast<const uint8_t *>(&gain), 4));
+        std::vector<uint8_t> bytes;
+        for (auto *f = settings::registry().fields(); f; f = f->next()) {
+            uint8_t raw[MaxValueSize]; Writer value(raw, sizeof(raw)); f->value(value);
+            bytes.insert(bytes.end(), {uint8_t(f->id & 255), uint8_t(f->id >> 8), static_cast<uint8_t>(f->type), static_cast<uint8_t>(value.size())});
+            bytes.insert(bytes.end(), raw, raw + value.size());
+        }
+        CHECK(bytes.size() > Persistence::ProfileCapacity && bytes.size() <= ProfileUploadCapacity);
+        std::vector<uint8_t> begin(27);
+        begin[0] = 3; begin[1] = uint8_t(bytes.size() & 255); begin[2] = uint8_t(bytes.size() >> 8);
+        memcpy(begin.data() + 3, "Turn fade", 9);
+        CHECK(send(Command::ProfileBegin, begin) == Status::Ok);
+        for (size_t offset = 0; offset < bytes.size(); offset += 40) {
+            std::vector<uint8_t> chunk{uint8_t(offset & 255), uint8_t(offset >> 8)};
+            chunk.insert(chunk.end(), bytes.begin() + offset, bytes.begin() + std::min(offset + 40, bytes.size()));
+            CHECK(send(Command::ProfileChunk, chunk) == Status::Ok);
+        }
+        CHECK(send(Command::ProfileCommit, {}) == Status::Ok);
+        // Stored: exactly the persistent fields, as a snapshot would write them.
+        uint8_t name[Persistence::ProfileNameSize], stored[Persistence::ProfileCapacity], expected[Persistence::PayloadCapacity];
+        const size_t length = settings::persistence.readProfile(3, name, stored);
+        CHECK(length != 0 && length == snapshot(settings::registry(), expected, sizeof(expected)));
+        CHECK(!memcmp(stored, expected, length) && std::string(reinterpret_cast<char *>(name)) == "Turn fade");
+        settings::registry().defaults();
+        CHECK(settings::brakeTurnFade.get() == 0.0f);
+        CHECK(settings::protocol.selectProfile(3));
+        CHECK(settings::brakeTurnFade.get() == fade && settings::brakeLeanComp.get() == gain);
+        CHECK(settings::benchTest.get() == bench::Request::Off && settings::regenLimit.get() == 3.0f);
+        settings::registry().defaults();
+        settings::persistence.load();
+    });
+    test("braking turn fade: id 98, 0 to 0.9, off by default, and off for saved settings and profiles from before it", [] {
+        const auto &field = settings::brakeTurnFade;
+        CHECK(field.id == 98 && std::string(field.info.name) == "Braking turn fade" && field.info.persistent);
+        CHECK(std::string(field.info.group.name) == "Corner layout reach" && std::string(field.info.units).empty());
+        CHECK(field.get() == 0.0f && brakecomp::MaxTurnFade == 0.9f);
+        const auto set = [](float v) { return request(Command::Set, settings::brakeTurnFade.id, reinterpret_cast<const uint8_t *>(&v), 4); };
+        const float nan = std::nanf("");
+        CHECK(set(0.9f) == Status::Ok && settings::brakeTurnFade.get() == 0.9f);
+        CHECK(set(0.91f) == Status::Invalid && set(-0.01f) == Status::Invalid && set(nan) == Status::Invalid);
+        CHECK(settings::brakeTurnFade.get() == 0.9f);
+        // Settings and a profile saved by the firmware before this field: every
+        // record except 98's. Both load, and the fade is 0.
+        uint8_t all[Persistence::PayloadCapacity], older[Persistence::PayloadCapacity];
+        const size_t length = snapshot(settings::registry(), all, sizeof(all));
+        size_t olderLength = 0;
+        for (size_t offset = 0; offset < length; offset += 4 + all[offset + 3]) {
+            if (read<uint16_t>(all + offset) == 98) continue;
+            memcpy(older + olderLength, all + offset, 4 + all[offset + 3]);
+            olderLength += 4 + all[offset + 3];
+        }
+        CHECK(olderLength == length - 8);
+        uint8_t name[Persistence::ProfileNameSize] = "Before turn fade";
+        CHECK(settings::persistence.writeProfile(2, name, older, olderLength));
+        CHECK(settings::protocol.selectProfile(2) && settings::brakeTurnFade.get() == 0.0f);
+        CHECK(set(0.5f) == Status::Ok);
+        settings::registry().defaults();
+        applyTlvs(settings::registry(), older, olderLength); // what Persistence::load() does with the active bank
+        CHECK(settings::brakeTurnFade.get() == 0.0f);
+        settings::registry().defaults();
+        settings::persistence.load();
     });
     test("regen limit is RAM only: 3 A at boot even after Save, never in a profile", [] {
         CHECK(!settings::regenLimit.info.persistent);

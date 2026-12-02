@@ -26,6 +26,9 @@
 //
 // Signs: wheel RPM is forward-positive on both sides (stop_band_guard.h).
 //
+// The same deceleration estimate also drives the braking turn fade (further
+// down): left/right lean counts for less while braking hard.
+//
 // Pure logic, no Arduino. Tests: tests/native/brake_lean_comp_test.cpp.
 
 #include <cmath>
@@ -63,6 +66,46 @@ constexpr float MaxSampleAccel = 10.0f;
 // 4 m/s^2 leaves room for a higher motor limit and still cuts off a lock-up.
 constexpr float MaxBelievedDecel = 4.0f;
 
+// ---- Braking turn fade (Charles/Mason on the court, 2026-12-01) -------------
+//
+// In a hard stop the rider throws their upper body back. Any small left/right
+// imbalance while doing that is a turn command; the chair turns, that flings the
+// body the other way, which commands the opposite turn, and it oscillates and is
+// hard to hold. So left/right lean counts for less while braking hard: the turn
+// is multiplied by (1 - fade x level), where fade is the "Braking turn fade"
+// setting (0 = off, the turn is then untouched) and level is 0..1, "how hard are
+// we braking", from the same filtered deceleration as the shift above.
+//
+// No turn fade at or below this much deceleration, m/s^2. Easing off the lean or
+// coasting down slows the chair at a few tenths of a m/s^2, and steering through
+// that must feel as it always has.
+constexpr float TurnFadeStartDecel = 0.5f;
+// Full turn fade from this much deceleration, m/s^2. The stops that oscillated
+// were the hard ones; braced stops that evening held 2.3-2.5 m/s^2 and unbraced
+// ones 1.5-2 (see the top of this file), so 2.0 has every hard stop at full fade.
+// Between the two the level follows a smoothstep: no kink at either end.
+constexpr float TurnFadeFullDecel = 2.0f;
+// The level rises as fast as the deceleration estimate does (FilterTauS, 90 ms:
+// the fade has to be there before the rider's body arrives) but falls with this
+// time constant, seconds. At the end of a stop the deceleration is gone within
+// 0.1-0.2 s while the rider is still settling back upright; steering comes back
+// over about a second (63% after 0.4 s, 95% after 1.2 s) instead of snapping
+// back under a body that is still moving.
+constexpr float TurnFadeReleaseTauS = 0.4f;
+// A falling level this close to where it is heading lands on it, so it reaches
+// exactly 0 after a stop instead of decaying for ever (0.1% of the turn).
+constexpr float TurnFadeSnap = 0.001f;
+// Upper limit of the setting: at most 90% of the turn is taken away, so the
+// rider can always still steer a little in the hardest stop.
+constexpr float MaxTurnFade = 0.9f;
+
+// Distance between the two drive wheels' contact patches, metres. AN ESTIMATE,
+// NOT MEASURED: 0.60 m is the guess recorded in notes/2026-11-21-summary.md
+// ("Measure track width"). Used only for the lateral acceleration logged in
+// DBG BLC, never for control; that number scales as 1/this, so correct it here
+// once someone puts a tape measure on the chair.
+constexpr float TrackWidthEstimateM = 0.60f;
+
 // One wheel as the VESC last reported it: wheel RPM (forward positive), the
 // count of STATUS_1 frames so far (it changes when a new one arrives) and when
 // the latest arrived (VescStatus erpm / rpmFrames / lastRpmMs).
@@ -81,6 +124,42 @@ inline float shiftFor(float gain, float accel, float speed)
         return 0.0f;
     const float fade = std::fmin((speed - FadeStartMS) / (FadeFullMS - FadeStartMS), 1.0f);
     return std::fmin(gain * std::fmin(-accel, MaxBelievedDecel) * fade, MaxShiftIn);
+}
+
+// Where the brake level is heading (0..1) for an acceleration (m/s^2, negative =
+// slowing) and speed (m/s, forward positive): a smoothstep from TurnFadeStartDecel
+// to TurnFadeFullDecel, times the same speed fade as the shift so nothing steps
+// at the end of a stop. 0 when speeding up, rolling backwards or near standstill.
+inline float brakeLevelFor(float accel, float speed)
+{
+    if (!(accel < -TurnFadeStartDecel) || !(speed > FadeStartMS))
+        return 0.0f;
+    const float speedFade = std::fmin((speed - FadeStartMS) / (FadeFullMS - FadeStartMS), 1.0f);
+    const float t = std::fmin((-accel - TurnFadeStartDecel) / (TurnFadeFullDecel - TurnFadeStartDecel), 1.0f);
+    return t * t * (3.0f - 2.0f * t) * speedFade;
+}
+
+// What the turn is multiplied by for a "Braking turn fade" setting and a brake
+// level. Exactly 1 with the setting at 0 (or negative, or nan) or the level at 0.
+inline float turnScaleFor(float fade, float level)
+{
+    if (!(fade > 0.0f) || !(level > 0.0f))
+        return 1.0f;
+    return 1.0f - std::fmin(fade, MaxTurnFade) * std::fmin(level, 1.0f);
+}
+
+// The chair's lateral (centripetal) acceleration, m/s^2, from the two wheel
+// speeds (m/s, forward positive): forward speed x yaw rate, yaw rate = (right -
+// left) / track width.
+// Sign: POSITIVE = the chair is accelerating toward the rider's LEFT (rolling
+// forward and turning left, right wheel faster). The rider's upper body is then
+// thrown to the RIGHT, which moves the CoP toward +x (x is positive to the
+// right, like DBG COP). Negative = accelerating right, body thrown left, CoP x
+// down. In reverse the same wheel difference gives the opposite sign, as it
+// should: the chair still yaws the same way but curves toward the other side.
+inline float lateralAccelFor(float leftMS, float rightMS, float trackM)
+{
+    return 0.5f * (leftMS + rightMS) * (rightMS - leftMS) / trackM;
 }
 
 class Compensator
@@ -107,6 +186,22 @@ public:
         speed_ = 0.5f * (left.rpm + right.rpm) * metresPerSecondPerRpm;
         accel_ = 0.5f * (wheel_[0].accel + wheel_[1].accel);
         shift_ = shiftFor(gain, accel_, speed_);
+        lateral_ = lateralAccelFor(left.rpm * metresPerSecondPerRpm, right.rpm * metresPerSecondPerRpm,
+                                   TrackWidthEstimateM);
+        // Brake level: up at once (the target is already the filtered estimate),
+        // down with TurnFadeReleaseTauS. It runs whatever the settings are, so
+        // DBG BLC shows it before the turn fade is switched on.
+        const float target = brakeLevelFor(accel_, speed_);
+        if (target >= level_)
+            level_ = target;
+        else
+        {
+            const float dt = (nowMs - levelAtMs_) / 1000.0f;
+            level_ += dt / (TurnFadeReleaseTauS + dt) * (target - level_);
+            if (level_ - target < TurnFadeSnap)
+                level_ = target;
+        }
+        levelAtMs_ = nowMs;
         return shift_;
     }
 
@@ -114,13 +209,19 @@ public:
     {
         wheel_[0] = wheel_[1] = {};
         valid_ = false;
-        speed_ = accel_ = shift_ = 0.0f;
+        speed_ = accel_ = shift_ = level_ = lateral_ = 0.0f;
     }
 
     bool valid() const { return valid_; }  // the last update() had fresh speeds in LEAN
     float accel() const { return accel_; } // filtered, m/s^2, negative = slowing
     float speed() const { return speed_; } // mean of the two wheels, m/s, forward positive
     float shift() const { return shift_; } // what the last update() returned
+    // How hard the chair is braking, 0..1, for the braking turn fade: fast up,
+    // slow down. 0 after a reset (outside LEAN, stale wheel status).
+    float level() const { return level_; }
+    // Lateral acceleration, m/s^2, positive = toward the rider's left
+    // (lateralAccelFor). From the latest wheel speeds, unfiltered. Logging only.
+    float lateralAccel() const { return lateral_; }
     // The DBG BLC line goes out only while rolling, either way.
     bool moving() const { return valid_ && std::fabs(speed_) > FadeStartMS; }
 
@@ -167,5 +268,7 @@ private:
     Wheel wheel_[2];
     bool valid_ = false;
     float speed_ = 0.0f, accel_ = 0.0f, shift_ = 0.0f;
+    float level_ = 0.0f, lateral_ = 0.0f;
+    uint32_t levelAtMs_ = 0; // when level_ was last updated (only read while it is falling)
 };
 } // namespace brakecomp

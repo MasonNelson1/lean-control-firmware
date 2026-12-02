@@ -96,6 +96,23 @@ class ChairToolsTest(unittest.TestCase):
         # The 20 Hz motor line stays out of msg; the rest are kept as text too.
         self.assertEqual(db.execute("SELECT COUNT(*) FROM msg WHERE kind = 'DBG' AND text LIKE 'DBG M %'").fetchone(), (0,))
 
+    def test_blc_table_reads_both_line_lengths(self):
+        # DBG BLC <ms> a shift y yc [alat x level]: the last three came with the
+        # braking turn fade (2026-12-01); lines from before it give NULL there.
+        # Formats as LeanDriveMode::publishBrakeLeanComp prints them
+        # (tests/native/brake_lean_comp_test.cpp checks the same strings).
+        lines = [HEADER,
+                 "12:00:00.000,DBG BLC 6000 -2.01 1.05 1.23 0.18",
+                 "12:00:00.050,DBG BLC 6050 -2.01 1.05 1.23 0.18 -0.37 -0.42 1.00",
+                 "12:00:00.100,DBG BLC 6100 -1.00 0.00 nan nan 0.25 nan 0.00",
+                 # Clipped on the radio part-way through the new fields: not a row.
+                 "12:00:00.150,DBG BLC 6150 -1.00 0.00 1.20 1.20 0.25"]
+        db = chair_sql.load_lines(lines)
+        self.assertEqual(db.execute("SELECT time_ms, a, shift, y, yc, alat, x, level FROM blc ORDER BY s").fetchall(),
+                         [(6000, -2.01, 1.05, 1.23, 0.18, None, None, None),
+                          (6050, -2.01, 1.05, 1.23, 0.18, -0.37, -0.42, 1.0),
+                          (6100, -1.0, 0.0, None, None, 0.25, None, 0.0)])
+
     def test_summary_shows_vesc_health(self):
         chair_summary.PATH = self.path
         out = io.StringIO()

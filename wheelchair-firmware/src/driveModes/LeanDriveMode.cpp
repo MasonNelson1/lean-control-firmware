@@ -268,6 +268,15 @@ MotorTargets LeanDriveMode::getTargetsFromSample()
         // scale the turn by (reference speed / knob speed). Per-wheel clamping to
         // +-1 still applies, which only bites on the lowest knob at speed.
         mixedTurn = constrain(turn, -1.0f, 1.0f) * authority * turnKnobScale;
+        // Braking turn fade (brake_lean_comp.h, court 2026-12-01): in a hard stop
+        // the rider throws their body back, a small sideways imbalance turns the
+        // chair, the turn flings them the other way, and it oscillates. So the
+        // turn counts for less the harder the chair is braking. The scale is
+        // exactly 1 with the setting at 0 (the default) or when not braking, and
+        // then the turn is left alone, bit for bit.
+        const float brakeTurnScale = brakecomp::turnScaleFor(settings::brakeTurnFade.get(), brakeLevel);
+        if (brakeTurnScale < 1.0f)
+            mixedTurn *= brakeTurnScale;
     }
     return {constrain(speed + mixedTurn, -1.0f, 1.0f),
             constrain(speed - mixedTurn, -1.0f, 1.0f)};
@@ -614,15 +623,21 @@ void LeanDriveMode::publishCentreOfPressure(uint32_t now) const
                                cop.total);
 }
 
-void LeanDriveMode::publishBrakeLeanComp(uint32_t now, float accel) const
+void LeanDriveMode::publishBrakeLeanComp(uint32_t now, float accel, float lateral) const
 {
     if (layout() != lean::SensorLayout::Corner)
         return;
     // ms, filtered acceleration from the wheel speeds (m/s², negative = slowing),
     // inches taken off the CoP's y, y as measured and y as the lean command saw
-    // it (nan when the load is too small to locate). Bare numbers like DBG COP:
-    // 20 Hz on a link that already clips lines.
+    // it (nan when the load is too small to locate). Then, added 2026-12-01 for
+    // the braking turn fade: the chair's lateral acceleration (m/s², positive =
+    // toward the rider's left, which throws the body right, toward +x), the CoP
+    // x as measured (inches, positive right; nan when not located) and the brake
+    // level (0..1). New fields go on the end: chair_sql.py reads the first four
+    // by position. Bare numbers like DBG COP: 20 Hz on a link that already clips lines.
     const bool located = cop.valid;
-    telemetry::Telemetry::logf("DBG BLC %lu %.2f %.2f %.2f %.2f\n", static_cast<unsigned long>(now), accel,
-                               brakeLeanShift, located ? cop.at.y : NAN, located ? cop.at.y - brakeLeanShift : NAN);
+    telemetry::Telemetry::logf("DBG BLC %lu %.2f %.2f %.2f %.2f %.2f %.2f %.2f\n", static_cast<unsigned long>(now),
+                               accel, brakeLeanShift, located ? cop.at.y : NAN,
+                               located ? cop.at.y - brakeLeanShift : NAN, lateral, located ? cop.at.x : NAN,
+                               brakeLevel);
 }

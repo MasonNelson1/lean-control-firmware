@@ -7,6 +7,7 @@
 #include "config/DriveSettings.h"
 #include "telemetry/Telemetry.h"
 #include <Arduino.h>
+#include <algorithm>
 #include <cassert>
 #include <cmath>
 #include <cstdarg>
@@ -397,14 +398,17 @@ namespace
         assert(near(mode.getTelemetry().speed, wantedSpeed, 0.03f));
         assert(mode.getTelemetry().speed < thrownSpeed - 0.2f);
 
-        // DBG BLC: ms, acceleration, shift, y as measured, y as the command saw it.
+        // DBG BLC: ms, acceleration, shift, y as measured, y as the command saw
+        // it, then lateral acceleration, x as measured and the brake level.
         messages.clear();
-        mode.publishBrakeLeanComp(6000, chair.comp.accel());
-        char expected[80];
-        snprintf(expected, sizeof(expected), "DBG BLC 6000 %.2f %.2f %.2f %.2f\n", chair.comp.accel(),
-                 mode.getBrakeLeanShift(), thrownCop.at.y, thrownCop.at.y - mode.getBrakeLeanShift());
+        mode.setBrakeLevel(chair.comp.level());
+        mode.publishBrakeLeanComp(6000, chair.comp.accel(), -0.37f);
+        char expected[100];
+        snprintf(expected, sizeof(expected), "DBG BLC 6000 %.2f %.2f %.2f %.2f -0.37 %.2f 1.00\n", chair.comp.accel(),
+                 mode.getBrakeLeanShift(), thrownCop.at.y, thrownCop.at.y - mode.getBrakeLeanShift(), thrownCop.at.x);
         assert(messages == expected);
-        assert(messages.rfind("DBG BLC 6000 -", 0) == 0 && messages.size() < 45); // slowing reads negative; a short line
+        assert(messages.rfind("DBG BLC 6000 -", 0) == 0 && messages.size() < 60); // slowing reads negative; a short line
+        mode.setBrakeLevel(0.0f);
 
         // With the setting back at 0 the same stop changes nothing at all.
         settings::brakeLeanComp.reset();
@@ -416,17 +420,404 @@ namespace
             assert(mode.getBrakeLeanShift() == 0.0f && mode.getTelemetry().speed == thrownSpeed);
         }
         messages.clear();
-        mode.publishBrakeLeanComp(7000, off.comp.accel());
-        snprintf(expected, sizeof(expected), "DBG BLC 7000 %.2f 0.00 %.2f %.2f\n", off.comp.accel(), thrownCop.at.y,
-                 thrownCop.at.y);
+        mode.publishBrakeLeanComp(7000, off.comp.accel(), 0.0f);
+        snprintf(expected, sizeof(expected), "DBG BLC 7000 %.2f 0.00 %.2f %.2f 0.00 %.2f 0.00\n", off.comp.accel(),
+                 thrownCop.at.y, thrownCop.at.y, thrownCop.at.x);
         assert(messages == expected); // logged with the feature off: shift 0, y == yc
 
         // No load to locate: nan, like DBG COP.
         sensors({{427, 391, 406, 400}});
         mode.sampleSensors();
         messages.clear();
-        mode.publishBrakeLeanComp(8000, -1.0f);
-        assert(messages == "DBG BLC 8000 -1.00 0.00 nan nan\n");
+        mode.publishBrakeLeanComp(8000, -1.0f, 0.25f);
+        assert(messages == "DBG BLC 8000 -1.00 0.00 nan nan 0.25 nan 0.00\n");
+    }
+
+    // ---- Braking turn fade -------------------------------------------------
+
+    using brakecomp::brakeLevelFor;
+    using brakecomp::turnScaleFor;
+
+    void levelCurve()
+    {
+        const float start = brakecomp::TurnFadeStartDecel, full = brakecomp::TurnFadeFullDecel;
+        assert(start == 0.5f && full == 2.0f);
+        // Nothing at or below the start, everything at or above full.
+        assert(brakeLevelFor(-start, 2.0f) == 0.0f);
+        assert(brakeLevelFor(-0.3f, 2.0f) == 0.0f);
+        assert(brakeLevelFor(-full, 2.0f) == 1.0f);
+        assert(brakeLevelFor(-3.0f, 2.0f) == 1.0f && brakeLevelFor(-50.0f, 2.0f) == 1.0f);
+        // Halfway is half; a quarter of the way is well under a quarter (it eases in).
+        assert(near(brakeLevelFor(-0.5f * (start + full), 2.0f), 0.5f, 1e-5f));
+        assert(near(brakeLevelFor(-(start + 0.25f * (full - start)), 2.0f), 0.15625f, 1e-5f));
+        // Smooth: rising all the way, no kink at either end (the slope there is
+        // near zero) and no step anywhere.
+        float previous = 0, biggestStep = 0;
+        for (float decel = 0.0f; decel <= 3.0f; decel += 0.01f)
+        {
+            const float level = brakeLevelFor(-decel, 2.0f);
+            assert(level >= previous && level >= 0.0f && level <= 1.0f);
+            biggestStep = std::fmax(biggestStep, level - previous);
+            previous = level;
+        }
+        assert(biggestStep < 0.011f); // steepest in the middle: 1.5 / 1.5 per m/s² x 0.01
+        assert(brakeLevelFor(-(start + 0.01f), 2.0f) < 0.0002f);
+        assert(brakeLevelFor(-(full - 0.01f), 2.0f) > 0.9998f);
+        // Not braking: speeding up, steady, rolling backwards (either way), standstill.
+        assert(brakeLevelFor(2.0f, 2.0f) == 0.0f && brakeLevelFor(0.0f, 2.0f) == 0.0f);
+        assert(brakeLevelFor(-2.0f, -2.0f) == 0.0f && brakeLevelFor(2.0f, -2.0f) == 0.0f);
+        assert(brakeLevelFor(-2.0f, 0.0f) == 0.0f && brakeLevelFor(-2.0f, brakecomp::FadeStartMS) == 0.0f);
+        assert(brakeLevelFor(std::nanf(""), 2.0f) == 0.0f && brakeLevelFor(-2.0f, std::nanf("")) == 0.0f);
+        // The same speed fade as the shift: a straight ramp from FadeStartMS to FadeFullMS.
+        const float mid = 0.5f * (brakecomp::FadeStartMS + brakecomp::FadeFullMS);
+        assert(near(brakeLevelFor(-2.0f, mid), 0.5f, 1e-5f));
+        assert(brakeLevelFor(-2.0f, brakecomp::FadeStartMS + 0.001f) < 0.01f);
+        assert(near(brakeLevelFor(-2.0f, brakecomp::FadeFullMS), 1.0f, 1e-5f));
+
+        // The turn's multiplier: exactly 1 with the setting or the level at 0.
+        assert(turnScaleFor(0.0f, 1.0f) == 1.0f && turnScaleFor(0.9f, 0.0f) == 1.0f);
+        assert(turnScaleFor(-0.5f, 1.0f) == 1.0f && turnScaleFor(std::nanf(""), 1.0f) == 1.0f);
+        assert(turnScaleFor(0.5f, std::nanf("")) == 1.0f && turnScaleFor(0.5f, -1.0f) == 1.0f);
+        assert(near(turnScaleFor(0.6f, 1.0f), 0.4f, 1e-6f) && near(turnScaleFor(0.6f, 0.5f), 0.7f, 1e-6f));
+        // Never below 10% of the turn, whatever comes in.
+        assert(near(turnScaleFor(0.9f, 1.0f), 0.1f, 1e-6f));
+        assert(near(turnScaleFor(5.0f, 7.0f), 1.0f - brakecomp::MaxTurnFade, 1e-6f));
+    }
+
+    void levelRisesFastAndFallsSlowly()
+    {
+        // Cruising, then a hard stop at 2.5 m/s²: the level comes up with the
+        // deceleration estimate (90 ms low-pass), smoothly, and reaches 1.
+        Chair chair(3.0f);
+        chair.run(60, 0.0f, 0.0f);
+        assert(chair.comp.level() == 0.0f);
+        float previous = 0, biggestRise = 0;
+        int ticksToHalf = -1, ticksToFull = -1;
+        for (int i = 0; i < 100; ++i) // 0.5 s; the chair is still at 1.75 m/s
+        {
+            chair.tick(-2.5f, 0.0f);
+            const float level = chair.comp.level();
+            assert(level >= previous && level <= 1.0f); // never dips on the way up
+            // Rising, it is exactly the curve of the current estimate: no extra lag.
+            assert(level == brakeLevelFor(chair.comp.accel(), chair.comp.speed()));
+            biggestRise = std::fmax(biggestRise, level - previous);
+            if (ticksToHalf < 0 && level >= 0.5f)
+                ticksToHalf = i + 1;
+            if (ticksToFull < 0 && level == 1.0f)
+                ticksToFull = i + 1;
+            previous = level;
+        }
+        assert(previous == 1.0f);
+        assert(ticksToHalf * TickMs >= 40 && ticksToHalf * TickMs <= 120); // about as fast as the estimate
+        assert(ticksToFull * TickMs <= 250);
+        assert(biggestRise < 0.2f); // one 20 ms status frame's worth, not a switch
+
+        // The rider lets go of the brake and rolls on at 1.75 m/s: the estimate is
+        // back near zero within 0.2 s, but the level falls with TurnFadeReleaseTauS.
+        const int tauTicks = static_cast<int>(brakecomp::TurnFadeReleaseTauS * 1000 / TickMs);
+        int ticksBelowStart = -1;
+        float biggestFall = 0;
+        for (int i = 0; i < tauTicks; ++i)
+        {
+            chair.tick(0.0f, 0.0f);
+            const float level = chair.comp.level();
+            assert(level <= previous);
+            biggestFall = std::fmax(biggestFall, previous - level);
+            if (ticksBelowStart < 0 && chair.comp.accel() > -brakecomp::TurnFadeStartDecel)
+                ticksBelowStart = i + 1;
+            previous = level;
+        }
+        assert(ticksBelowStart > 0 && ticksBelowStart * TickMs < 250);
+        assert(std::fabs(chair.comp.accel()) < 0.1f); // the deceleration itself is long gone
+        // One time constant after the release it has fallen about 63% of the way
+        // (a little less: it only starts falling as the estimate drops).
+        assert(chair.comp.level() > 0.33f && chair.comp.level() < 0.60f);
+        assert(biggestFall < 0.02f); // 5 ms of a 0.4 s decay: gradual
+        // Three more time constants: nearly gone. Then exactly zero, not a tail.
+        chair.run(3 * tauTicks, 0.0f, 0.0f);
+        assert(chair.comp.level() > 0.0f && chair.comp.level() < 0.05f);
+        chair.run(5 * tauTicks, 0.0f, 0.0f);
+        assert(chair.comp.level() == 0.0f);
+
+        // Braking again part-way through the fall takes it straight back up.
+        Chair again(3.0f);
+        again.run(80, -2.5f, 0.0f);
+        again.run(60, 0.0f, 0.0f);
+        const float partWay = again.comp.level();
+        assert(partWay > 0.3f && partWay < 0.9f);
+        again.run(40, -2.5f, 0.0f);
+        assert(again.comp.level() == 1.0f);
+
+        // A gentle slow-down (0.4 m/s²) never raises it at all.
+        Chair gentle(3.0f);
+        for (int i = 0; i < 200; ++i)
+        {
+            gentle.tick(-0.4f, 0.0f);
+            assert(gentle.comp.level() == 0.0f);
+        }
+        // A medium one (1.25 m/s², halfway) settles at half.
+        Chair medium(3.0f);
+        medium.run(200, -1.25f, 0.0f);
+        assert(near(medium.comp.level(), 0.5f, 0.03f));
+    }
+
+    void levelThroughAWholeStop()
+    {
+        // 2.5 m/s² from 2.5 m/s down to standstill, then sitting still: full
+        // level during the stop, and afterwards it comes down gradually (no step
+        // when the speed fade and the stop itself take the target away).
+        Chair chair(2.5f);
+        float previous = 0, peak = 0, biggestFall = 0, levelWhenStopped = -1;
+        int ticksAfterStop = 0;
+        for (int i = 0; i < 1000; ++i) // a 1 s stop, then 4 s at rest (10 time constants)
+        {
+            const float accel = chair.speed > 0.0f ? -2.5f : 0.0f;
+            chair.tick(accel, 0.0f);
+            const float level = chair.comp.level();
+            peak = std::fmax(peak, level);
+            biggestFall = std::fmax(biggestFall, previous - level);
+            if (chair.speed <= 0.0f)
+            {
+                if (levelWhenStopped < 0)
+                    levelWhenStopped = level;
+                ++ticksAfterStop;
+                // 0.4 s after the wheels stopped the steering is only partly back.
+                if (ticksAfterStop * TickMs == 400)
+                    assert(level > 0.2f && level < 0.6f);
+            }
+            previous = level;
+        }
+        assert(peak == 1.0f);
+        assert(levelWhenStopped > 0.6f); // still mostly faded as the wheels stop
+        assert(biggestFall < 0.02f);     // nothing snaps back
+        assert(previous == 0.0f);        // and it does get back to nothing
+    }
+
+    void levelZeroWhenNotBraking()
+    {
+        // Speeding up hard, forward.
+        Chair faster(0.5f);
+        for (int i = 0; i < 200; ++i)
+        {
+            faster.tick(2.5f, 0.0f);
+            assert(faster.comp.level() == 0.0f);
+        }
+        // Rolling backwards and speeding up (the acceleration reads negative).
+        Chair reversing(-0.5f);
+        for (int i = 0; i < 200; ++i)
+        {
+            reversing.tick(-2.5f, 0.0f);
+            assert(reversing.comp.level() == 0.0f);
+        }
+        assert(reversing.comp.accel() < -2.0f);
+        // Stopping from reverse.
+        Chair reverseStop(-3.0f);
+        for (int i = 0; i < 200; ++i)
+        {
+            reverseStop.tick(2.5f, 0.0f);
+            assert(reverseStop.comp.level() == 0.0f);
+        }
+        // Creeping under the speed threshold, and standing still.
+        Chair creeping(0.19f);
+        for (int i = 0; i < 20; ++i)
+        {
+            creeping.tick(-0.5f, 0.0f);
+            assert(creeping.comp.level() == 0.0f);
+        }
+        Chair still(0.0f);
+        for (int i = 0; i < 100; ++i)
+        {
+            still.tick(0.0f, 0.0f);
+            assert(still.comp.level() == 0.0f);
+        }
+        // It does not depend on the lean-compensation gain either way.
+        Chair withGain(3.0f), without(3.0f);
+        for (int i = 0; i < 120; ++i)
+        {
+            withGain.tick(-2.5f, 1.0f);
+            without.tick(-2.5f, 0.0f);
+            assert(withGain.comp.level() == without.comp.level());
+        }
+        assert(without.comp.level() == 1.0f);
+    }
+
+    void levelResets()
+    {
+        // The VESCs go silent mid-stop: the level holds while the last status is
+        // under StaleMs old, then is 0 at once, like the shift.
+        Chair chair(3.0f);
+        chair.run(120, -2.5f, 0.5f);
+        assert(chair.comp.level() == 1.0f);
+        const uint32_t lastStatus = std::min(chair.left.atMs, chair.right.atMs);
+        while (chair.now + TickMs - lastStatus <= brakecomp::StaleMs)
+        {
+            chair.tick(-2.5f, 0.5f, true, false);
+            assert(chair.comp.level() == 1.0f);
+        }
+        chair.tick(-2.5f, 0.5f, true, false);
+        assert(chair.comp.level() == 0.0f && !chair.comp.valid() && chair.comp.lateralAccel() == 0.0f);
+        // Reporting again: it builds up from nothing, it does not jump back.
+        chair.tick(-2.5f, 0.5f);
+        chair.tick(-2.5f, 0.5f);
+        assert(chair.comp.level() < 0.2f);
+
+        // Leaving LEAN: 0, and nothing carried into the next LEAN entry.
+        Chair remote(3.0f);
+        remote.run(120, -2.5f, 0.0f);
+        assert(remote.comp.level() == 1.0f);
+        remote.tick(-2.5f, 0.0f, /*lean=*/false);
+        assert(remote.comp.level() == 0.0f);
+        remote.tick(-2.5f, 0.0f);
+        assert(remote.comp.level() == 0.0f); // first tick back: no estimate yet
+        // reset() by hand too.
+        Chair manual(3.0f);
+        manual.run(120, -2.5f, 0.0f);
+        manual.comp.reset();
+        assert(manual.comp.level() == 0.0f);
+    }
+
+    void lateralAcceleration()
+    {
+        using brakecomp::lateralAccelFor;
+        // Straight: none. 2 m/s with the right wheel 0.3 m/s faster (turning left):
+        // yaw rate 0.3 / 0.6 = 0.5 rad/s, so 1 m/s² toward the left = positive.
+        assert(lateralAccelFor(2.0f, 2.0f, 0.6f) == 0.0f);
+        assert(near(lateralAccelFor(1.85f, 2.15f, 0.6f), 1.0f, 1e-5f));
+        // Turning right: negative.
+        assert(near(lateralAccelFor(2.15f, 1.85f, 0.6f), -1.0f, 1e-5f));
+        // Reversing with the same wheel difference: the other side.
+        assert(near(lateralAccelFor(-2.15f, -1.85f, 0.6f), -1.0f, 1e-5f));
+        // Spinning on the spot: the centre goes nowhere.
+        assert(lateralAccelFor(-1.0f, 1.0f, 0.6f) == 0.0f);
+        // A narrower track turns faster for the same wheel difference.
+        assert(near(lateralAccelFor(1.85f, 2.15f, 0.5f), 1.2f, 1e-5f));
+
+        // Through the compensator, from wheel RPM, with the estimated track width.
+        assert(brakecomp::TrackWidthEstimateM == 0.60f);
+        Compensator comp;
+        const float rpmPerMS = 60.0f / Circumference;
+        comp.update({1.85f * rpmPerMS, 1, 1000}, {2.15f * rpmPerMS, 1, 1000}, Circumference, 1000, true, 0.0f);
+        assert(comp.valid() && near(comp.lateralAccel(), 1.0f, 1e-4f));
+        comp.update({2.15f * rpmPerMS, 2, 1020}, {1.85f * rpmPerMS, 2, 1020}, Circumference, 1020, true, 0.0f);
+        assert(near(comp.lateralAccel(), -1.0f, 1e-4f));
+        comp.update({2.15f * rpmPerMS, 3, 1040}, {1.85f * rpmPerMS, 3, 1040}, Circumference, 1040, false, 0.0f);
+        assert(comp.lateralAccel() == 0.0f);
+    }
+
+    void theTurnFadeSetting()
+    {
+        const auto &field = settings::brakeTurnFade;
+        assert(field.id == 98 && std::string(field.info.name) == "Braking turn fade");
+        assert(std::string(field.info.group.name) == "Corner layout reach" && field.info.persistent);
+        assert(field.get() == 0.0f); // off unless someone turns it on
+        const auto set = [](float v) {
+            return settings::brakeTurnFade.update(reinterpret_cast<const uint8_t *>(&v), sizeof(v));
+        };
+        assert(set(0.9f) && settings::brakeTurnFade.get() == 0.9f && brakecomp::MaxTurnFade == 0.9f);
+        assert(!set(0.91f) && !set(1.0f) && !set(-0.01f) && settings::brakeTurnFade.get() == 0.9f);
+        assert(set(0.0f));
+        settings::brakeTurnFade.reset();
+    }
+
+    void turnFadeThroughLeanDriveMode()
+    {
+        assert(settings::sensorLayout.get() == lean::SensorLayout::Corner);
+        const auto setFade = [](float v) {
+            assert(settings::brakeTurnFade.update(reinterpret_cast<const uint8_t *>(&v), sizeof(v)));
+        };
+        auto mode = calibratedMode();
+        mode.setTurnKnobScale(1.0f);
+        // Leaning back to brake with the weight a little to the right: more load
+        // on the right-hand corners (L = back-right, R = front-right), less on
+        // the left. A turn command comes with the brake.
+        lean::Counts wobble = blend(ActiveNeutral, BackTouch, 0.8f);
+        wobble[lean::L] += 120;
+        wobble[lean::R] += 120;
+        wobble[lean::F] -= 120;
+        wobble[lean::B] -= 120;
+        const MotorTargets plain = drive(mode, ActiveNeutral, wobble);
+        const float speed = mode.getTelemetry().speed, turn = mode.getTelemetry().turn;
+        const float plainTurn = 0.5f * (plain.left - plain.right);
+        assert(speed < -0.2f && std::fabs(turn) > 0.1f && std::fabs(plainTurn) > 0.02f);
+        assert(std::fabs(plain.left) < 1.0f && std::fabs(plain.right) < 1.0f); // neither wheel clamped
+        assert(near(0.5f * (plain.left + plain.right), speed, 1e-6f));
+
+        // Setting at 0 (the default): the hardest stop changes nothing, bit for bit.
+        assert(settings::brakeTurnFade.get() == 0.0f);
+        Chair off(3.0f);
+        for (int i = 0; i < 120; ++i)
+        {
+            off.tick(-2.5f, 0.0f);
+            mode.setBrakeLevel(off.comp.level());
+            const MotorTargets targets = mode.getTargets();
+            assert(targets.left == plain.left && targets.right == plain.right);
+        }
+        assert(off.comp.level() == 1.0f && mode.getBrakeLevel() == 1.0f);
+
+        // Setting at 0.6: the same hard stop takes the turn down smoothly to 40%
+        // of what it was. The speed command is not touched.
+        setFade(0.6f);
+        mode.setBrakeLevel(0.0f);
+        MotorTargets targets = mode.getTargets();
+        assert(targets.left == plain.left && targets.right == plain.right); // on, but not braking
+        Chair chair(3.0f);
+        chair.run(60, 0.0f, 0.0f);
+        float previousTurn = plainTurn, biggestStep = 0;
+        for (int i = 0; i < 120; ++i)
+        {
+            chair.tick(-2.5f, 0.0f);
+            mode.setBrakeLevel(chair.comp.level());
+            targets = mode.getTargets();
+            const float nowTurn = 0.5f * (targets.left - targets.right);
+            assert(std::fabs(nowTurn) <= std::fabs(previousTurn) + 1e-6f && nowTurn * plainTurn > 0.0f);
+            assert(near(0.5f * (targets.left + targets.right), speed, 1e-6f));
+            assert(mode.getTelemetry().speed == speed && mode.getTelemetry().turn == turn);
+            biggestStep = std::fmax(biggestStep, std::fabs(nowTurn - previousTurn));
+            previousTurn = nowTurn;
+        }
+        assert(near(previousTurn, 0.4f * plainTurn, 1e-5f));
+        assert(biggestStep < 0.2f * std::fabs(plainTurn)); // faded in, not switched
+        // Half level: 70% of the turn. The limit of the setting: 10% is left.
+        mode.setBrakeLevel(0.5f);
+        targets = mode.getTargets();
+        assert(near(0.5f * (targets.left - targets.right), 0.7f * plainTurn, 1e-5f));
+        setFade(0.9f);
+        mode.setBrakeLevel(1.0f);
+        targets = mode.getTargets();
+        assert(near(0.5f * (targets.left - targets.right), 0.1f * plainTurn, 1e-5f));
+        // After the stop the turn comes back gradually, and all the way.
+        setFade(0.6f);
+        for (int i = 0; i < 80; ++i) // 0.4 s after letting go
+        {
+            chair.tick(0.0f, 0.0f);
+            mode.setBrakeLevel(chair.comp.level());
+            targets = mode.getTargets();
+        }
+        const float returning = 0.5f * (targets.left - targets.right);
+        assert(std::fabs(returning) > 0.5f * std::fabs(plainTurn) && std::fabs(returning) < 0.9f * std::fabs(plainTurn));
+        chair.run(800, 0.0f, 0.0f);
+        mode.setBrakeLevel(chair.comp.level());
+        targets = mode.getTargets();
+        assert(targets.left == plain.left && targets.right == plain.right);
+
+        // The plus layout has no turn fade.
+        settings::brakeTurnFade.reset();
+        const auto setLayout = [](lean::SensorLayout layout) {
+            const auto value = static_cast<uint8_t>(layout);
+            assert(settings::sensorLayout.update(&value, 1));
+        };
+        setLayout(lean::SensorLayout::Plus);
+        auto plus = calibratedMode();
+        lean::Counts right = ActiveNeutral;
+        right[lean::R] += 100;
+        const MotorTargets plusPlain = drive(plus, ActiveNeutral, right);
+        assert(plusPlain.left != plusPlain.right);
+        setFade(0.9f);
+        plus.setBrakeLevel(1.0f);
+        const MotorTargets plusFaded = plus.getTargets();
+        assert(plusFaded.left == plusPlain.left && plusFaded.right == plusPlain.right);
+        settings::brakeTurnFade.reset();
+        setLayout(lean::SensorLayout::Corner);
     }
 
     void plusLayoutIgnoresIt()
@@ -445,7 +836,7 @@ namespace
         const MotorTargets shifted = mode.getTargets();
         assert(shifted.left == plain.left && shifted.right == plain.right);
         messages.clear();
-        mode.publishBrakeLeanComp(9000, -2.0f);
+        mode.publishBrakeLeanComp(9000, -2.0f, 0.5f);
         assert(messages.empty()); // no DBG BLC on the plus layout
         setLayout(lean::SensorLayout::Corner);
     }
@@ -463,4 +854,13 @@ int main()
     throughLeanDriveMode();
     plusLayoutIgnoresIt();
     puts("Braking lean compensation: estimate, shift, fade, stale, setting and LeanDriveMode tests passed");
+    levelCurve();
+    levelRisesFastAndFallsSlowly();
+    levelThroughAWholeStop();
+    levelZeroWhenNotBraking();
+    levelResets();
+    lateralAcceleration();
+    theTurnFadeSetting();
+    turnFadeThroughLeanDriveMode();
+    puts("Braking turn fade: level curve, rise and fall, reset, lateral acceleration, setting and LeanDriveMode tests passed");
 }

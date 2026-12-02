@@ -31,6 +31,11 @@ public:
     // the measured CoP.
     void setBrakeLeanShift(float inches) { brakeLeanShift = inches; }
     float getBrakeLeanShift() const { return brakeLeanShift; }
+    // main.cpp sets this each LEAN tick too: how hard the chair is braking, 0..1
+    // (brakecomp::Compensator::level). The corner layout's turn is multiplied by
+    // 1 - "Braking turn fade" x this; with that setting at 0 it changes nothing.
+    void setBrakeLevel(float level) { brakeLevel = level; }
+    float getBrakeLevel() const { return brakeLevel; }
     // True once after a hold calibration wrote new reach settings (main.cpp saves them to the active profile).
     bool takeReachSave() { const bool p = reachSavePending; reachSavePending = false; return p; }
     // Raw 12-bit counts outside [SensorRailLow, SensorRailHigh] mean a shorted,
@@ -129,8 +134,10 @@ public:
     // 20 Hz DBG COP line on the corner layout; nothing on the plus layout.
     void publishCentreOfPressure(uint32_t now) const;
     // 20 Hz DBG BLC line (braking lean compensation) on the corner layout; main.cpp
-    // calls it only in LEAN while rolling. accel = the filtered estimate, m/s².
-    void publishBrakeLeanComp(uint32_t now, float accel) const;
+    // calls it only in LEAN while rolling. accel = the filtered estimate, m/s²;
+    // lateral = the chair's lateral acceleration, m/s², positive toward the
+    // rider's left (brakecomp::lateralAccelFor).
+    void publishBrakeLeanComp(uint32_t now, float accel, float lateral) const;
     // Once-a-second DBG CORNER line (neutral zone, reach boxes, baseline) on the
     // corner layout; nothing on the plus layout.
     void publishCornerStatus() const;
@@ -158,4 +165,5 @@ public:
     bool reverseFlipped = false; // corner reverse-turn flip latch (see getTargetsFromSample)
     float turnKnobScale = 1.0f;
     float brakeLeanShift = 0.0f; // inches off CoP y for the corner command (setBrakeLeanShift)
+    float brakeLevel = 0.0f;     // 0..1, how hard the chair is braking (setBrakeLevel)
 };

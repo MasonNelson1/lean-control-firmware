@@ -857,6 +857,8 @@ static void updateDrive()
         leanMode.setBrakeLeanShift(brakeComp.update(wheel(measuredMotors[0]), wheel(measuredMotors[1]),
                                                     settings::wheelCircumference.get(), now,
                                                     modeState.current() == LEAN, settings::brakeLeanComp.get()));
+        // Braking turn fade: how hard the chair is braking, 0..1 (0 outside LEAN).
+        leanMode.setBrakeLevel(brakeComp.level());
     }
     MotorTargets targets;
     switch (modeState.current())
@@ -1307,10 +1309,10 @@ static void publishTelemetry()
         telemetry::Telemetry::logf("DBG R %lu %d %d %d %d\n", static_cast<unsigned long>(now), raw[0], raw[1], raw[2], raw[3]);
         // 20 Hz centre of pressure in inches (corner layout only).
         leanMode.publishCentreOfPressure(now);
-        // 20 Hz braking lean compensation, only in LEAN while rolling (about 40
+        // 20 Hz braking lean compensation, only in LEAN while rolling (about 55
         // bytes; nothing at rest or in other modes, so the link is no busier there).
         if (modeState.current() == LEAN && brakeComp.moving())
-            leanMode.publishBrakeLeanComp(now, brakeComp.accel());
+            leanMode.publishBrakeLeanComp(now, brakeComp.accel(), brakeComp.lateralAccel());
     }
     publishMotorLine(now);
     telemetry::TelemetryFrame frame;

@@ -229,7 +229,7 @@ Status Protocol::profiles(Command command, const uint8_t *body, size_t size, Wri
     // uploads every field it discovered; RAM-only fields (the bench-test
     // trigger) are dropped here, so a profile can never carry one.
     size_t fields = 0, kept = 0;
-    uint16_t seen[Persistence::ProfileCapacity / 5];
+    uint16_t seen[sizeof(upload_) / 5]; // the shortest record is 5 bytes
     bool valid = true;
     for (size_t offset = 0; offset < length && valid;) {
         const auto id = read<uint16_t>(upload_ + offset);
@@ -259,6 +259,9 @@ Status Protocol::profiles(Command command, const uint8_t *body, size_t size, Wri
     valid = valid && kept && uploadedPersistent == persistentFields && (!validate_ || validate_());
     applyTlvs(registry_, old, oldLength);
     if (!valid) return Status::Invalid;
+    // The upload buffer is larger than a slot (ProfileUploadCapacity); what is
+    // left after dropping the RAM-only records must fit the slot itself.
+    if (kept > Persistence::ProfileCapacity) return Status::TooLarge;
     return persistence_.writeProfile(uploadSlot_, uploadName_, upload_, kept) ? Status::Ok : Status::Storage;
 }
 

@@ -32,6 +32,9 @@ namespace settings
     // Corner layout: CoP inches taken off per m/s² of measured deceleration
     // (brake_lean_comp.h). 0 = off.
     extern config::ConfigField<float> brakeLeanComp;
+    // Corner layout: fraction of the turn taken away at full braking
+    // (brake_lean_comp.h, braking turn fade). 0 = off.
+    extern config::ConfigField<float> brakeTurnFade;
     // Corner layout: per-channel empty-plate baseline (raw counts) and force gain.
     extern config::ConfigField<uint16_t> emptyPlateF, emptyPlateB, emptyPlateL, emptyPlateR;
     extern config::ConfigField<float> cornerGainF, cornerGainB, cornerGainL, cornerGainR;

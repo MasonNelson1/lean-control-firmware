@@ -281,3 +281,14 @@ test('stale telemetry disables writes while configuration read controls stay ena
   assert.equal(h.node('config-reload').disabled, false);
   assert.equal(h.node('config-profile-load').disabled, false);
 });
+
+test('profile upload limit matches the firmware (config::ProfileUploadCapacity), above the 415 a slot stores', () => {
+  const header = fs.readFileSync(path.join(__dirname, '..', '..', 'src', 'config', 'Protocol.h'), 'utf8');
+  const firmware = Number(/constexpr size_t ProfileUploadCapacity = (\d+);/.exec(header)[1]);
+  const source = fs.readFileSync(path.join(__dirname, '..', 'configuration.js'), 'utf8');
+  assert.equal(Number(/const ProfileUploadCapacity = (\d+);/.exec(source)[1]), firmware);
+  assert.ok(source.includes('bytes.length > ProfileUploadCapacity'));
+  // A stored profile read back is still at most one slot's 415 bytes.
+  assert.ok(source.includes('length > 415'));
+  assert.ok(firmware >= 415);
+});

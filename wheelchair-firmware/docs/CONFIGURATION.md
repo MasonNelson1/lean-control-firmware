@@ -124,10 +124,13 @@ relaxed plus the relaxed-posture margin (ID 96), and forward reach is measured
 from the relaxed point. The relaxed posture, a hold-calibrated reach and the
 automatic empty-seat zero of the baselines live in RAM only. Sensor positions
 are compile-time constants in `lean_layout.h`. A layout change takes effect at
-the next calibration; until then LEAN stays stopped. The corner fields use 109
-of each profile's 415 bytes, leaving about 7 bytes free on the host build (15 on
-the Teensy), as the "every setting fits one saved profile" test checks. The
-next batch of settings needs a storage-format change. The former directional saturation fields
+the next calibration; until then LEAN stays stopped. The corner fields (IDs
+90-107, with the braking settings 97 and 98) use 125 of each profile's 415
+bytes; a stored profile is 408 bytes on the Teensy, leaving 7 (3 on a Linux
+host build), as the "every setting fits one saved profile" test checks. The
+next float needs a storage-format change or a retired field. A profile the
+dashboard uploads also carries the RAM-only fields and has its own limit, 480
+bytes (`config::ProfileUploadCapacity`); it is at 421. The former directional saturation fields
 (IDs 20-23) and their group (ID 4) are retired; those IDs must not be reused.
 Older saved records for these fields are ignored when loading configuration.
 
@@ -151,7 +154,9 @@ be changed in the firmware source before rebuilding.
 EEPROM addresses 0–1023 hold the active configuration. Active format version 2
 starts from firmware defaults when upgrading from the previous two-bank format.
 Addresses 1024–4152 hold seven independent 447-byte profile slots. Each slot
-supports a 24-byte UTF-8 name and 415 bytes of settings. Both record types use
+supports a 24-byte UTF-8 name and 415 bytes of settings. A dashboard upload may
+be up to 480 bytes: it carries the RAM-only fields too, which are dropped before
+the slot is written (2026-12-01; the layout itself did not change). Both record types use
 CRC-32 and write their commit marker last. An interrupted active save can revert
 to defaults, and an interrupted profile overwrite can leave that slot empty.
 
@@ -196,9 +201,9 @@ are reserved and sent as zero.
 
 | 10 Profile List | Empty | Slot count u8, then per slot a presence u8 and 24 name bytes when present |
 | 11 Profile Read | Slot u8, offset u16 | Total size u16, up to 384 payload bytes |
-| 12 Profile Begin | Slot u8, total size u16, 24 zero-padded name bytes | Empty |
+| 12 Profile Begin | Slot u8, total size u16 (1-480), 24 zero-padded name bytes | Empty |
 | 13 Profile Chunk | Offset u16, up to 40 payload bytes | Empty |
-| 14 Profile Commit | Empty | Empty |
+| 14 Profile Commit | Empty | Empty (TooLarge, status 7, when the records that are stored exceed a slot's 415 bytes) |
 | 15 Profile Move | Source slot u8, adjacent destination slot u8 | Empty |
 
 Operations 0x40 and up go to an extension handler outside the registry

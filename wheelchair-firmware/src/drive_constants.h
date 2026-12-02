@@ -1,5 +1,7 @@
 #pragma once
 
+#include <cstdint>
+
 namespace common {
 constexpr float WHEEL_CIRCUMFERENCE_M = 74.75f * 0.0254f;
 // Shared derived value, refreshed when the dashboard changes wheel circumference.
@@ -31,6 +33,44 @@ constexpr float STOP_GUARD_RELEASE_RPM = 11.0f;
 constexpr float STOP_GUARD_ENGAGE_RPM = 14.0f;
 static_assert(STOP_GUARD_FLOOR_RPM + 2.0f <= STOP_GUARD_RELEASE_RPM, "the speed loop must be able to pull the wheel under RELEASE");
 static_assert(STOP_GUARD_RELEASE_RPM < STOP_GUARD_ENGAGE_RPM, "hysteresis");
+
+// Regen limit test (regen_limit.h, Charles 2026-12-01): find the battery-current
+// regen level at which the battery's protection board (Bioenno BLF-4830A, LiFePO4
+// 16s, ~53 V) trips on charge overcurrent. The live "Regen limit per side" setting
+// raises each VESC's l_in_current_min without storing it.
+//  - DEFAULT 3 A = what both VESCs hold in flash (l_in_current_min -3 A in the
+//    11/22 dumps), so the setting's boot value matches the VESCs' boot value.
+//  - MAX 10 A per side (20 A into the pack): the top of the planned test, not a
+//    battery rating. Raise it only after the team has looked at the data.
+//  - MAX_RAISE 2.5 A per write: the planned steps are 3 -> 5 -> 7.5, so each trip
+//    attempt lands one small step above the last good one. Lowering is unlimited.
+constexpr float REGEN_LIMIT_DEFAULT_A = 3.0f;
+constexpr float REGEN_LIMIT_MAX_A = 10.0f;
+constexpr float REGEN_LIMIT_MAX_RAISE_A = 2.5f;
+
+// Protection-board trip detection. When the board blocks charging, regen current
+// has nowhere to go: the bus capacitors charge up, the VESCs taper regen from
+// l_battery_regen_cut_start 55 V to zero at l_battery_regen_cut_end 57 V and fault
+// OVER_VOLTAGE at l_max_vin 57 V (both VESCs, 11/22 dumps), and the chair coasts.
+//  - RISE 1.5 V above the bus minimum of the last WINDOW 2 s, during regen: a pack
+//    accepting charge rises only by I*R (estimated 0.5-1 V at 10-20 A; not yet
+//    measured on this pack), a pack refusing it jumps to the VESC cut-off. Check
+//    the rise in DBG BATT (vinMax vs vmin2s) on the first stops at 5 A.
+//  - MAX_VIN 56.5 V: above any voltage a 16s LiFePO4 pack reaches while still
+//    accepting charge at these currents, and 0.5 V under the VESCs' 57 V fault.
+//  - REGEN_A -0.5 A (both VESCs summed): "regen" means clearly charging, not the
+//    sensor noise around 0 A at rest. RECENT 300 ms: the VESC's input current is
+//    computed from the motor side, so it stays negative while the bus spikes, but
+//    STATUS_4 (50 Hz) and the 5 Hz voltage samples don't line up in time.
+//  - VIN_VALID 40 V: ignore 0 / garbage voltages (a VESC not yet reporting).
+//  - REARM 2 s: one trip line and one fall-back per episode, not one per sample.
+constexpr float REGEN_TRIP_RISE_V = 1.5f;
+constexpr uint32_t REGEN_TRIP_WINDOW_MS = 2000;
+constexpr float REGEN_TRIP_MAX_VIN = 56.5f;
+constexpr float REGEN_TRIP_REGEN_A = -0.5f;
+constexpr uint32_t REGEN_TRIP_RECENT_MS = 300;
+constexpr float REGEN_TRIP_VIN_VALID = 40.0f;
+constexpr uint32_t REGEN_TRIP_REARM_MS = 2000;
 
 }
 

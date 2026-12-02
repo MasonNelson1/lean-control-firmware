@@ -56,6 +56,15 @@ public:
     probePending_ = true;
   }
 
+  // A GET that the periodic probe must not overwrite (the regen limit's
+  // read-back, regen_limit.h). Goes out before the probe and the next poll.
+  void queueUrgent(uint8_t vescId, uint8_t comm)
+  {
+    urgentId_ = vescId;
+    urgentComm_ = comm;
+    urgentPending_ = true;
+  }
+
   // True while a reply we asked for may still be arriving.
   bool busy(uint32_t now) const { return outstanding_ && now - askedMs_ < REPLY_WAIT_MS; }
 
@@ -72,6 +81,12 @@ public:
     }
     if (!allowed || outstanding_)
       return;
+    if (urgentPending_)
+    {
+      urgentPending_ = false;
+      send(bus, urgentId_, urgentComm_, now, -1);
+      return;
+    }
     if (probePending_)
     {
       probePending_ = false;
@@ -211,6 +226,8 @@ private:
   uint32_t askedMs_ = 0;
   bool probePending_ = false;
   uint8_t probeId_ = 0, probeComm_ = 0;
+  bool urgentPending_ = false;
+  uint8_t urgentId_ = 0, urgentComm_ = 0;
   char faultLines_[MaxFaultLines][160];
   uint8_t faultHead_ = 0, faultCount_ = 0;
 };

@@ -45,6 +45,9 @@ namespace settings
     // Wheels-off bench test trigger (bench_test.h). RAM only: never saved to EEPROM
     // or a profile, 0 at every boot, and set back to 0 when the routine ends.
     extern config::EnumField<bench::Request, 2> benchTest;
+    // Regen limit test (regen_limit.h): battery regen current per VESC, amps, as a
+    // positive magnitude. RAM only, 3 A at every boot; raises of at most 2.5 A per set.
+    extern config::RaiseLimitedField regenLimit;
 
     // Each profile owns six consecutive stable field IDs beginning at firstId.
     // tuning() builds a controller tuning object while retaining hard acceleration caps.

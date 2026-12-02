@@ -4,6 +4,7 @@
 #include "vesc_probe.h"
 #include "vesc_apply.h"
 #include "vesc_monitor.h"
+#include "regen_limit.h"
 #include "rpm_setpoint_pid.h"
 #include "stop_band_guard.h"
 #include "common.h"
@@ -89,6 +90,7 @@ static VescStatus measuredMotors[2]{};
 static vescprobe::Reply probeReply;
 static vescapply::Applier vescApplier; // one-shot approved VESC settings write (vesc_apply.h)
 static vescmon::Monitor vescMonitor;   // read-only GET_VALUES poll + fault watch (vesc_monitor.h)
+static regen::Controller regenControl; // live battery regen limit test (regen_limit.h)
 
 // Wheels-off bench test (bench_test.h), started by the RAM-only "Bench test"
 // setting. buttonActivity: any button held, pressed or edged since the bench
@@ -802,6 +804,62 @@ static void updateDrive()
         idleStopGuards(now);
 }
 
+// Regen limit test (regen_limit.h), every loop: the setting, and per VESC whether
+// it's talking, its input voltage, battery current and fault code. Sends the
+// limits frames and asks for the read-backs the controller wants.
+// - Voltage: the newer of STATUS_5 (5 Hz) and COMM_GET_VALUES (each VESC every
+//   200 ms); a reading older than REGEN_SAMPLE_MS counts as none.
+// - Battery current: STATUS_4 (50 Hz), dropped after 100 ms (5 frames missed).
+// - "Talking": any status frame within REGEN_FRESH_MS (STATUS_1 alone is 50 Hz),
+//   long enough not to fire on a busy bus, short next to a VESC reboot (> 1 s).
+constexpr uint32_t REGEN_SAMPLE_MS = 500;
+constexpr uint32_t REGEN_FRESH_MS = 500;
+static void updateRegen(uint32_t now)
+{
+    regen::Inputs in;
+    in.nowMs = now;
+    in.requestedA = settings::regenLimit.get();
+    in.disarmed = modeState.current() == DISARM;
+    in.applyDone = !vescapply::VESC_APPLY_ENABLED || vescApplier.finished();
+    in.ids[0] = motors.leftId;
+    in.ids[1] = motors.rightId;
+    for (int i = 0; i < 2; ++i)
+    {
+        const VescStatus &m = measuredMotors[i];
+        const vescmon::Side &v = vescMonitor.side(i);
+        in.fresh[i] = vescFresh(m, REGEN_FRESH_MS);
+        const bool status5 = m.typeFrames[4] && now - m.typeMs[4] <= REGEN_SAMPLE_MS;
+        const bool values = v.have && now - v.lastMs <= REGEN_SAMPLE_MS;
+        if (status5 && (!values || static_cast<int32_t>(m.typeMs[4] - v.lastMs) >= 0))
+            in.vin[i] = m.inputVoltage;
+        else if (values)
+            in.vin[i] = v.values.inputVoltage;
+        if (m.typeFrames[3] && now - m.typeMs[3] <= 100)
+            in.iin[i] = m.inputCurrent;
+        if (values)
+            in.fault[i] = v.values.fault;
+    }
+    const regen::Output out = regenControl.update(in);
+    for (int i = 0; i < 2; ++i)
+    {
+        if (!out.send[i].due)
+            continue;
+        uint8_t payload[8];
+        regen::encodeLimitsIn(out.send[i].minA, out.send[i].maxA, payload);
+        vescSendBytes(can1, in.ids[i], regen::CAN_PACKET_CONF_CURRENT_LIMITS_IN, payload, sizeof(payload));
+    }
+    if (out.read >= 0)
+        vescMonitor.queueUrgent(in.ids[out.read], vescprobe::COMM_GET_MCCONF);
+    if (out.resetField)
+        settings::regenLimit.reset(); // RAM only; the dashboard shows 3 A on its next read
+    // DBG REGEN / regen-trip lines: queued, never dropped by a busy link.
+    while (regenControl.hasLine() && telemetry::Telemetry::hasRoom(strlen(regenControl.line())))
+    {
+        telemetry::Telemetry::logf("%s", regenControl.line());
+        regenControl.popLine();
+    }
+}
+
 static void replyToConfiguration()
 {
     constexpr size_t MaxPacketBytes = config::MaxResponseSize + config::MaxResponseSize / 254 + 3;
@@ -989,6 +1047,18 @@ static void publishTelemetry()
     case 14:
         publishInputsLine();
         break;
+    case 16:
+    {
+        // DBG BATT: regen limit in force, read-backs, per-side peak regen current and
+        // highest voltage this second (regen_limit.h), from every STATUS_4/5 frame.
+        // DBG M samples iinL/iinR at 20 Hz (between frames), DBG VESC's iinpk is the
+        // largest magnitude either way (an acceleration in the same second hides the
+        // stop), and its vin is one 1 Hz sample: none keeps the regen peak.
+        char line[220];
+        regenControl.statusLine(line, sizeof(line), now);
+        telemetry::Telemetry::logf("%s", line);
+        break;
+    }
     default:
         if (slot % 2)
             streamConfDump();
@@ -1069,7 +1139,14 @@ void loop()
             if (vescApplier.active())
                 vescApplier.onReply(probeReply);
             else if (!vescMonitor.onReply(probeReply, millis()))
+            {
+                // Every motor config read (the regen read-backs and the periodic probe)
+                // also tells the regen limit test what each VESC holds.
+                const int side = probeReply.fromId == motors.leftId ? 0 : probeReply.fromId == motors.rightId ? 1 : -1;
+                if (probeReply.crcOk)
+                    regenControl.onMcconf(side, probeReply.data, probeReply.len, millis());
                 logProbeReply();
+            }
             probeReply.done = false;
         }
     }
@@ -1090,6 +1167,7 @@ void loop()
                                disarmed, motors.leftId, motors.rightId);
         vescApplier.update(can1, disarmed);
         vescApplier.repeatSummary();
+        updateRegen(millis()); // before the monitor, so a read-back it asks for goes out this loop
         vescMonitor.update(can1, millis(), motors.leftId, motors.rightId, !vescApplier.active());
     }
     updateDrive();

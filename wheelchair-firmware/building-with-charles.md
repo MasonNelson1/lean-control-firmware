@@ -73,6 +73,16 @@ How Claude connects to the chair, reads its data, and runs experiments with the 
 - Lines: `DBG BENCH <ms> begin|refused|abort|released|done ...` and per step `step=<name> start|sum|end`. `sum` carries per side `i`/`isd` (motor current mean/sd, A), `rpm`/`rsd`, `ok` (reached the setpoint within 10% or 1.5 RPM); steps add `t90` (ms), `ovs` (% overshoot), `setl` (ms to stay within 5%, -1 never); brake adds `stopL/stopR` (ms to < 3 RPM). Raw data: the 20 Hz CSV (actual RPM) and `DBG M` (currents).
 - `bench_report.py` flags current asymmetry > 25% (holds above 0.5 A), RPM ripple > 10% of the setpoint, and missed setpoints. `--list`, `--run N`, `--file`, `--no-html`.
 
+## Regen limit test (`src/regen_limit.h`)
+- Finds where the battery's protection board trips on regen. **DISARM**, then step up by at most 2.5 A per set (lowering is unlimited, 3–10 A):
+  ```powershell
+  python -X utf8 tools\chair_config.py set "regen" 5      # then 7.5; "regen" 3 goes straight back
+  python -X utf8 tools\chair_config.py get "regen"        # 3.0 again means it fell back by itself
+  ```
+- Sends CAN `CONF_CURRENT_LIMITS_IN` (23, not stored) to both VESCs: `l_in_current_min` = −setting, `l_in_current_max` as read from the VESC. RAM only on both ends: a Teensy or VESC power cycle is back at 3 A / −3 A. Raises are refused (`DBG REGEN refused why=`) until the one-shot VESC settings write has finished (`DBG VAPPLY done`, ≈ 30–40 s after boot), outside DISARM, or with a VESC silent.
+- **Falls back to 3 A on its own** (both VESCs and the setting): an `OVER_VOLTAGE` fault, the bus over 56.5 V, or 1.5 V above its 2 s minimum during regen (`DBG EVT <ms> regen-trip vin= iin= limit= why=fault|over|rise`); a VESC silent for 500 ms; a read-back that disagrees (`regen-reset why=`). Thresholds: `drive_constants.h`.
+- Lines: `DBG REGEN send|read|refused ...`, `DBG REGEN set=<A> id=<vesc> readback=<A> ok=<0|1> max=<A>` after every send, and 1 Hz `DBG BATT lim= rbL= rbR= iinMinL= iinMinR= vinMaxL= vinMaxR= vmin2s= trips=` (per-side peak regen current and peak voltage each second; `chair_sql.py` table `batt`).
+
 ## Reading the data
 - **SQL:** `python -X utf8 tools\chair_sql.py "SELECT ..."` (also `--schema`, `--trend N`, `--file <csv>`).
   - Tables: `t` (telemetry rows), `raw` (20 Hz raw), `sens`, `corner`, `cop`, `vesc`, `vval`, `vfault`, `motor`, `sys`, `io`, `evt`, `msg` (text lines; `kind` `TAP`/`CORRUPT`/...). `--schema` lists the columns.

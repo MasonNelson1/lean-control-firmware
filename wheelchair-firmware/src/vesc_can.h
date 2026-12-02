@@ -52,6 +52,18 @@ inline void vescSend(VescBus &bus, uint8_t id, uint8_t type, int32_t value)
     ++vescTxFailures(); // TX queue full: this command was dropped (counted for DBG SYS)
 }
 
+// One command frame with an arbitrary payload (up to 8 bytes, already encoded).
+inline void vescSendBytes(VescBus &bus, uint8_t id, uint8_t type, const uint8_t *payload, uint8_t len)
+{
+  CAN_message_t m;
+  m.id = id | ((uint32_t)type << 8);
+  m.flags.extended = 1;
+  m.len = len;
+  memcpy(m.buf, payload, len);
+  if (!bus.write(m))
+    ++vescTxFailures();
+}
+
 inline void vescSetDuty(VescBus &bus, uint8_t id, float duty)
 {
   vescSend(bus, id, VESC_SET_DUTY, (int32_t)lroundf(duty * 100000.0f));

@@ -1,5 +1,6 @@
 // g++ -std=c++17 -Wall -Wextra -Werror -I tests/native/config_stubs -I src tests/native/drive_settings_test.cpp src/config/DriveSettings.cpp src/config/Registry.cpp src/config/Persistence.cpp src/config/Protocol.cpp -o .pio/drive_settings_test.exe
 #include "config/DriveSettings.h"
+#include <cmath>
 #include <cstring>
 #include <functional>
 #include <iostream>
@@ -69,7 +70,7 @@ int main() {
             &settings::reachForward, &settings::reachBack, &settings::reachLeft, &settings::reachRight, &settings::passiveMargin,
             &settings::emptyPlateF, &settings::emptyPlateB, &settings::emptyPlateL, &settings::emptyPlateR,
             &settings::cornerGainF, &settings::cornerGainB, &settings::cornerGainL, &settings::cornerGainR,
-            &settings::benchTest
+            &settings::benchTest, &settings::regenLimit
         };
         CHECK(exported.size() == settings::registry().fieldCount());
         for (const auto *field : exported) CHECK(settings::registry().find(field->id) == field);
@@ -190,14 +191,76 @@ int main() {
         CHECK(settings::protocol.selectProfile(5));
         CHECK(settings::benchTest.get() == bench::Request::Off);
     });
-    test("a dashboard profile upload (every field, bench trigger included) fits on the Teensy", [] {
+    test("a dashboard profile upload (every field, RAM-only ones included) fits on the Teensy", [] {
         // The dashboard uploads every discovered field; the firmware drops the
-        // bench record. The host's unsigned long is 8 bytes, the Teensy's 4.
+        // RAM-only records (bench trigger, regen limit). The host's unsigned long
+        // is 8 bytes, the Teensy's 4.
         uint8_t data[Persistence::PayloadCapacity];
-        size_t teensy = snapshot(settings::registry(), data, sizeof(data)) + 4 + settings::benchTest.width();
-        for (auto *f = settings::registry().fields(); f; f = f->next())
+        size_t teensy = snapshot(settings::registry(), data, sizeof(data));
+        for (auto *f = settings::registry().fields(); f; f = f->next()) {
+            if (!f->info.persistent) teensy += 4 + f->width();
             if (f->type == scalarType<unsigned long>() && sizeof(unsigned long) == 8) teensy -= 4;
+        }
+        std::cout << "  dashboard upload " << teensy << " of " << Persistence::ProfileCapacity << " bytes\n";
         CHECK(teensy <= Persistence::ProfileCapacity);
+    });
+    test("regen limit is RAM only: 3 A at boot even after Save, never in a profile", [] {
+        CHECK(!settings::regenLimit.info.persistent);
+        CHECK(settings::regenLimit.get() == 3.0f);
+        const float five = 5.0f;
+        CHECK(request(Command::Set, settings::regenLimit.id, reinterpret_cast<const uint8_t *>(&five), 4) == Status::Ok);
+        CHECK(settings::regenLimit.get() == 5.0f);
+        CHECK(!settings::persistence.dirty()); // nothing for the dashboard to save
+        uint8_t payload[Persistence::PayloadCapacity];
+        const size_t length = snapshot(settings::registry(), payload, sizeof(payload));
+        for (size_t offset = 0; offset < length; offset += 4 + payload[offset + 3])
+            CHECK(read<uint16_t>(payload + offset) != settings::regenLimit.id);
+        CHECK(settings::persistence.save());
+        settings::persistence.load(); // = power-on
+        CHECK(settings::regenLimit.get() == 3.0f);
+    });
+    test("regen limit: raises of at most 2.5 A per set, lowering unlimited, 3-10 A", [] {
+        const auto set = [](float a) {
+            return request(Command::Set, settings::regenLimit.id, reinterpret_cast<const uint8_t *>(&a), 4);
+        };
+        settings::regenLimit.reset();
+        CHECK(set(6.0f) == Status::Invalid && settings::regenLimit.get() == 3.0f); // +3 in one go
+        CHECK(set(5.0f) == Status::Ok);
+        CHECK(set(7.5f) == Status::Ok); // exactly +2.5
+        CHECK(set(10.0f) == Status::Ok);
+        CHECK(set(10.5f) == Status::Invalid && settings::regenLimit.get() == 10.0f); // over the max
+        CHECK(set(3.0f) == Status::Ok); // straight back down
+        CHECK(set(2.5f) == Status::Invalid && settings::regenLimit.get() == 3.0f); // under the min
+        CHECK(set(5.1f) == Status::Ok && set(7.6f) == Status::Ok); // float rounding doesn't refuse a 2.5 step
+        const float nan = std::nanf("");
+        CHECK(set(nan) == Status::Invalid);
+        settings::regenLimit.reset();
+    });
+    test("regen limit: Revert, profile selection and Defaults all put it back to 3 A", [] {
+        const float five = 5.0f;
+        CHECK(settings::regenLimit.update(reinterpret_cast<const uint8_t *>(&five), 4));
+        settings::persistence.load(); // what Revert runs
+
+        CHECK(settings::regenLimit.get() == 3.0f);
+        CHECK(settings::regenLimit.update(reinterpret_cast<const uint8_t *>(&five), 4));
+        uint8_t payload[Persistence::ProfileCapacity], name[Persistence::ProfileNameSize] = "Regen";
+        const size_t length = snapshot(settings::registry(), payload, sizeof(payload));
+        CHECK(settings::persistence.writeProfile(4, name, payload, length));
+        CHECK(settings::protocol.selectProfile(4));
+        CHECK(settings::regenLimit.get() == 3.0f);
+    });
+    test("regen limit refused outside DISARM", [] {
+        uint8_t data[MaxRequestSize], response[MaxResponseSize];
+        Writer out(data, sizeof(data));
+        const float five = 5.0f;
+        out.put(RequestTag); out.put(ProtocolVersion); out.put(uint8_t{1}); out.put(static_cast<uint8_t>(Command::Set));
+        out.put(settings::regenLimit.id);
+        out.bytes(&five, 4);
+        out.put(crc16(data, out.size()));
+        CHECK(settings::protocol.queue(data, out.size()));
+        CHECK(settings::protocol.reply(response, /*disarmed=*/false) >= 8);
+        CHECK(static_cast<Status>(response[4]) == Status::NotDisarmed);
+        CHECK(settings::regenLimit.get() == 3.0f);
     });
     test("actual settings fit EEPROM and survive reload", [] {
         CHECK(settings::persistence.save());

@@ -41,6 +41,8 @@ LINES = [
     "DBG IO spd=3/2048/S prof=1/150/S btn=0100 pend=0 act=1 sel=LEAN cur=DISARM seated=0",
     "DBG EVT 61000 mode DISARM sel=LEAN why=seat-empty",
     "DBG EVT 61010 btn lean down",
+    # Newer firmware: battery voltage per side on the end of DBG M.
+    "DBG M 61073 -23.0 1.0 -0.123 0.010 -4.5 0.2 -50.1 3.0 -512 10 -500 9 0.0 0.0 1.42 54.9 52.1",
 ]
 
 
@@ -66,8 +68,9 @@ class ChairToolsTest(unittest.TestCase):
         self.assertEqual(db.execute("SELECT age, asked FROM vval WHERE id = 26").fetchone(), (-1, 0))
         self.assertEqual(db.execute("SELECT id, code, name, time_ms, imot FROM vfault").fetchone(),
                          (2, 4, "ABS_OVER_CURRENT", 2000, -48.7))
-        self.assertEqual(db.execute("SELECT time_ms, curL, pidL, accL, rateR, lim FROM motor").fetchone(),
-                         (61023, -23, -50.1, -512, 9, 1.42))
+        self.assertEqual(db.execute("SELECT time_ms, curL, pidL, accL, rateR, lim, vinL FROM motor ORDER BY s").fetchall(),
+                         [(61023, -23, -50.1, -512, 9, 1.42, None), (61073, -23, -50.1, -512, 9, 1.42, 54.9)])
+        self.assertEqual(db.execute("SELECT vinR FROM motor WHERE vinR IS NOT NULL").fetchone(), (52.1,))
         self.assertEqual(db.execute("SELECT ctrlMax, dropLines, btFree FROM sys ORDER BY s DESC").fetchone(), (7, 1, 12))
         self.assertEqual(db.execute("SELECT spdPos, spdRaw, spdState, btnLean, btnRemote, act, sel, cur FROM io").fetchone(),
                          (3, 2048, "S", 0, 1, 1, "LEAN", "DISARM"))

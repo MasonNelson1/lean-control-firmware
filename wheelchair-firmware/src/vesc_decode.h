@@ -32,9 +32,11 @@ struct VescStatus
   float motorTempC;   // reads ≈ -270 or garbage with no motor thermistor fitted
   float inputCurrent; // battery-side current (filtered), A
   float pidPos;       // position PID, degrees (unused by this chair)
-  // STATUS_5 (5 Hz once can_status_msgs_r2 enables it)
+  // STATUS_5: 5 Hz with can_status_msgs_r2 = 16 (2026-11-22); 50 Hz once
+  // can_status_msgs_r1 = 31 adds it to the STATUS_1 group (tools/vesc_set.py)
   int32_t tachometer; // electrical steps; 6 per electrical revolution
   float inputVoltage;
+  float inputVoltageMax; // highest since the caller last reset it (DBG M does, 20 Hz)
   // Peaks since the last clearPeaks(): the signed value with the largest
   // magnitude, so a 1 Hz log still shows a 20 ms spike.
   float currentPeak, inputCurrentPeak;
@@ -122,6 +124,8 @@ inline bool vescDecodeStatus(uint8_t type, const uint8_t *b, uint8_t len, VescSt
       return false;
     v.tachometer = vescBe32(&b[0]);
     v.inputVoltage = vescBe16(&b[4]) / 10.0f;
+    if (v.inputVoltage > v.inputVoltageMax)
+      v.inputVoltageMax = v.inputVoltage;
     break;
   }
   v.typeFrames[index]++;

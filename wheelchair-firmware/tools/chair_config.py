@@ -94,9 +94,11 @@ def cobs_decode(data):
     return bytes(out)
 
 
-def request_frame(seq, command, body=b""):
+def request_frame(seq, command, body=b"", limit=MAX_REQUEST):
+    """limit: the firmware takes up to 104 bytes, but only VESC patches
+    (tools/vesc_set.py) need more than the dashboard's 48."""
     data = bytes([REQUEST_TAG, VERSION, seq & 0xFF, command]) + bytes(body)
-    if len(data) + 2 > MAX_REQUEST:
+    if len(data) + 2 > limit:
         raise ValueError("configuration request exceeds the protocol limit")
     return cobs_encode(data + struct.pack("<H", crc16(data)))
 
@@ -445,17 +447,18 @@ class Link:
                 raise BridgeError("bridge closed the connection")
             self._feed(data)
 
-    def request(self, command, body=b""):
+    def request(self, command, body=b"", read_only=None, limit=MAX_REQUEST):
         """Sends one request and returns the reply body Reader. Reads retry up to
-        3 times; writes never retry (a lost ACK doesn't mean it wasn't applied)."""
-        read_only = command in READ_ONLY
+        3 times; writes never retry (a lost ACK doesn't mean it wasn't applied).
+        read_only overrides the READ_ONLY table (for commands it doesn't list)."""
+        read_only = command in READ_ONLY if read_only is None else read_only
         attempts = 3 if read_only else 1
         timeout = 8.0 if command == CMD["save"] else 2.5
         for attempt in range(attempts):
             seq = self.seq
             self.seq = (self.seq + 1) & 0xFF
             self.replies.clear()
-            self.sock.sendall(ws_frame(request_frame(seq, command, body)))
+            self.sock.sendall(ws_frame(request_frame(seq, command, body, limit)))
             deadline = time.monotonic() + timeout
             while time.monotonic() < deadline:
                 self._pump(deadline)

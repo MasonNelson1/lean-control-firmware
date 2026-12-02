@@ -446,6 +446,20 @@ public:
   }
 
   float target() const { return target_; }
+
+  // True when nothing is raised: the target is the stored 3 A and every VESC is
+  // known to hold it. A Bluetooth VESC write (vesc_patch.h) reads the whole live
+  // mcconf and stores it to flash, so it must not run while a VESC holds a raised
+  // limit in RAM, or that raised limit would be stored permanently.
+  bool atDefault() const
+  {
+    if (target_ > DefaultA + MatchA)
+      return false;
+    for (const Side &s : s_)
+      if (!s.sentKnown || s.sentA > DefaultA + MatchA)
+        return false;
+    return true;
+  }
   uint32_t trips() const { return trips_; }
 
   // Queued log lines (main.cpp writes them when Bluetooth has room).

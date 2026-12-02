@@ -193,8 +193,8 @@ def main():
             events.append((r[0], msg))
         if msg.startswith("DBG M "):
             parts = msg.split()
-            if len(parts) == 18:
-                motor.append([num(v) for v in parts[2:]])
+            if len(parts) in (18, 20):  # 20: newer firmware adds vinL vinR
+                motor.append([num(v) for v in parts[2:18]])
         if msg.startswith("DBG COP "):
             parts = msg.split()
             if len(parts) == 8:

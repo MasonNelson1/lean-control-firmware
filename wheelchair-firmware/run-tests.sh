@@ -65,6 +65,7 @@ run_native() {
     # vesc_stubs supplies Arduino.h (millis, Serial1) and FlexCAN_T4.h (records frames).
     native vesc_monitor        -I tests/native/vesc_stubs -I tests/native -I src tests/native/vesc_monitor_test.cpp \
                                src/telemetry/Telemetry.cpp src/telemetry/TelemetryFrame.cpp
+    native vesc_patch          -I tests/native/vesc_stubs -I tests/native -I src tests/native/vesc_patch_test.cpp                                src/telemetry/Telemetry.cpp src/telemetry/TelemetryFrame.cpp
 }
 
 run_viewer() {

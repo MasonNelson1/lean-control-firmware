@@ -100,6 +100,17 @@ How Claude connects to the chair, reads its data, and runs experiments with the 
 - **Falls back to 3 A on its own** (both VESCs and the setting): an `OVER_VOLTAGE` fault, the bus over 56.5 V, or 1.5 V above its 2 s minimum during regen (`DBG EVT <ms> regen-trip vin= iin= limit= why=fault|over|rise`); a VESC silent for 500 ms; a read-back that disagrees (`regen-reset why=`). Thresholds: `drive_constants.h`.
 - Lines: `DBG REGEN send|read|refused ...`, `DBG REGEN set=<A> id=<vesc> readback=<A> ok=<0|1> max=<A>` after every send, and 1 Hz `DBG BATT lim= rbL= rbR= iinMinL= iinMinR= vinMaxL= vinMaxR= vmin2s= trips=` (per-side peak regen current and peak voltage each second; `chair_sql.py` table `batt`).
 
+## Braking and low-speed test reports
+Numbers within seconds of a run, from the tap log (live `current.csv` by default; `--file` takes `.csv` or `.csv.gz`). All three build on `chair_sql.load()` through `tools/drive_log.py`, and take `--since HH:MM[:SS]` or `--last N` (minutes; faster on long logs) and `--html` (charts on one time axis in `../experiments/`).
+```powershell
+python -X utf8 tools\brake_report.py --last 5 --html     # one row per stop + summary per regen limit
+python -X utf8 tools\lowspeed_report.py --since 18:50    # starts, low-speed stops, creep/spin segments
+python -X utf8 tools\drag_asym.py                         # left/right drag at matched steady speed
+```
+- **`brake_report.py`**: per stop: start speed, time to 5% and to standstill (spec B: 5% within 0.5 s), distance, peak/mean deceleration, L/R swerve, peak motor current, peak battery (regen) current per side and total with `pin` when it reached the regen limit in force, bus voltage min/max and rise over rest, stop-guard, faults, disarms, and `TRIP` (bus ≥ 56 V or +3 V over rest, an OVER_VOLTAGE fault, or the firmware's `regen-trip`) / `trip?` (both wheels let go, or the log going silent). It warns when bus voltage is too slow to see a spike (today ~1.5 Hz per side) and uses `DBG BAT` / `DBG BATT` lines when the firmware sends them. Stops under 1 m/s and re-leaned slowdowns are hidden unless something happened (`--all`). Docstring lists every column.
+- **`lowspeed_report.py`**: dead band = 300 ERPM = 5.2 wheel RPM. Starts (delay until the command leaves the dead band, first motion, past 5.2 RPM, overshoot, jerk), stops from under 25 RPM (time to still, roll-back), and segments with a target under 15 RPM (error vs target and vs command, lag, ripple, jerk p95, time stuck in the dead band, L/R in spins).
+- **`drag_asym.py`** (also at the end of both reports, or alone with `--asym`): motor current L vs R at matched, steady speed (no turning, starts or stops), binned 5-12/12-24/24-45/45-75/75+ RPM, with a 95% block-bootstrap interval, split into bench runs and driving. VESC motor current is signed by power, so forward and reverse compare directly.
+
 ## Reading the data
 - **SQL:** `python -X utf8 tools\chair_sql.py "SELECT ..."` (also `--schema`, `--trend N`, `--file <csv>`).
   - Tables: `t` (telemetry rows), `raw` (20 Hz raw), `sens`, `corner`, `cop`, `vesc`, `vval`, `vfault`, `motor`, `sys`, `io`, `evt`, `msg` (text lines; `kind` `TAP`/`CORRUPT`/...). `--schema` lists the columns.

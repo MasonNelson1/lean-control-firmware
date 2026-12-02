@@ -52,8 +52,9 @@ Tables (SQLite, in memory, rebuilt on every call):
          cal-end, profile, settings, regen-trip, regen-reset), detail
   batt   1 Hz 'DBG BATT' (regen limit test): lim (regen limit per side in force, A), rbL/rbR
          (l_in_current_min read back, A, -1 none), iinMinL/R (most negative battery current this
-         second = peak regen, A), vinMaxL/R (highest input voltage this second), vmin2s (bus
-         minimum over the last 2 s), trips (suspected protection trips since boot)
+         second = peak regen, A), vinMaxL/R (highest input voltage this second), vmin2s (trip
+         reference: bus minimum over the last 2 s at rest or in regen, discharge sag excluded),
+         trips (suspected protection trips since boot)
 Output is capped at 80 rows; aggregate with GROUP BY CAST(s/N AS INT) for trends.
 """
 

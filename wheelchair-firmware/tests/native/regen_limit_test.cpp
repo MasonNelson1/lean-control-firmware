@@ -135,6 +135,62 @@ static void trips()
         for (uint32_t t = 1000; t < 1500; t += 10) CHECK(d.update(t, 0.0f, -6.0f, false) == Trip::None);
         CHECK(d.update(1500, 53.0f, -6.0f, false) == Trip::None); // first real sample isn't a 53 V "rise"
     });
+    test("2026-12-01 19:46:42: recovery from a discharge sag at -0.8 A is not a trip", [] {
+        TripDetector d;
+        uint32_t t = 1000;
+        for (; t < 3000; t += 10) CHECK(d.update(t, 52.0f, 0.1f, false) == Trip::None);   // parked
+        for (; t < 4000; t += 10)                                                          // hard maneuver
+        {
+            CHECK(d.update(t, 49.1f, 40.0f, false) == Trip::None);
+            CHECK(d.floor() == 52.0f); // the sag never becomes the reference
+        }
+        for (; t < 6000; t += 10)                                                          // barely regenerating
+        {
+            CHECK(d.update(t, 51.8f, -0.8f, false) == Trip::None);
+            CHECK(d.floor() >= 51.8f);
+        }
+    });
+    test("the same recovery with no rest sample before the sag (maneuver from boot): no trip", [] {
+        TripDetector d;
+        uint32_t t = 1000;
+        for (; t < 4000; t += 10) CHECK(d.update(t, 49.1f, 40.0f, false) == Trip::None);
+        CHECK(d.floor() == 0.0f);
+        for (; t < 6000; t += 10) CHECK(d.update(t, 51.8f, -0.8f, false) == Trip::None);
+    });
+    test("sag, then hard braking while the voltage sample still shows the sag: no trip", [] {
+        TripDetector d;
+        uint32_t t = 1000;
+        for (; t < 3000; t += 10) d.update(t, 52.0f, 0.0f, false);
+        for (; t < 4000; t += 10) CHECK(d.update(t, 49.1f, 40.0f, false) == Trip::None);
+        const uint32_t brake = t;
+        for (; t < brake + 200; t += 10) CHECK(d.update(t, 49.1f, -6.0f, false) == Trip::None); // stale 5 Hz sample
+        for (; t < brake + 2000; t += 10) CHECK(d.update(t, 52.6f, -6.0f, false) == Trip::None); // recovered + I*R
+    });
+    test("a rise needs meaningful regen: 2 V up at -1.5 A doesn't trip, at -2.5 A it does", [] {
+        TripDetector weak, hard;
+        uint32_t t = 1000;
+        for (; t < 3000; t += 10)
+        {
+            weak.update(t, 53.0f, -1.5f, false);
+            hard.update(t, 53.0f, -2.5f, false);
+        }
+        CHECK(weak.update(t, 55.0f, -1.5f, false) == Trip::None);
+        CHECK(hard.update(t, 55.0f, -2.5f, false) == Trip::Rise);
+    });
+    test("a real trip right after a discharge sag still trips, against the rest voltage", [] {
+        TripDetector d;
+        uint32_t t = 1000;
+        for (; t < 3000; t += 10) d.update(t, 53.0f, 0.0f, false);
+        for (; t < 3500; t += 10) CHECK(d.update(t, 50.0f, 30.0f, false) == Trip::None);
+        for (; t < 4500; t += 10) CHECK(d.update(t, 53.6f, -10.0f, false) == Trip::None); // pack taking charge: I*R
+        CHECK(d.floor() == 53.0f);
+        CHECK(d.update(t, 55.5f, -10.0f, false) == Trip::Rise); // pack stopped taking it
+    });
+    test("over-voltage and 56.5 V trip without any regen or reference", [] {
+        TripDetector f, o;
+        CHECK(f.update(1000, 49.0f, 30.0f, true) == Trip::Fault);
+        CHECK(o.update(1000, 56.8f, 20.0f, false) == Trip::Over);
+    });
     test("one trip per episode; re-arms after 2 s quiet", [] {
         TripDetector d;
         CHECK(d.update(1000, 53.0f, 0, true) == Trip::Fault);

@@ -51,8 +51,13 @@ def decode(kind, data):
     return vals, ind
 
 def dumps(path):
+    with open(path, errors='replace') as f:
+        return dumps_lines(f)
+
+def dumps_lines(lines):
+    """dumps() for lines already in memory (any iterable of tap-log lines)."""
     bufs = {}
-    for line in open(path, errors='replace'):
+    for line in lines:
         m = re.search(r'DBG VCONF id=(\d+) cmd=(\d+) len=(\d+) off=(\d+) ([0-9a-f]+)', line)
         if not m: continue
         vid, cmd, n, off, hx = int(m[1]), int(m[2]), int(m[3]), int(m[4]), m[5]

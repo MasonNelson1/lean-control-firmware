@@ -115,11 +115,22 @@ python -X utf8 tools\drag_asym.py                         # left/right drag at m
 - **`lowspeed_report.py`**: dead band = 300 ERPM = 5.2 wheel RPM. Starts (delay until the command leaves the dead band, first motion, past 5.2 RPM, overshoot, jerk), stops from under 25 RPM (time to still, roll-back), and segments with a target under 15 RPM (error vs target and vs command, lag, ripple, jerk p95, time stuck in the dead band, L/R in spins).
 - **`drag_asym.py`** (also at the end of both reports, or alone with `--asym`): motor current L vs R at matched, steady speed (no turning, starts or stops), binned 5-12/12-24/24-45/45-75/75+ RPM, with a 95% block-bootstrap interval, split into bench runs and driving. VESC motor current is signed by power, so forward and reverse compare directly.
 
+## Watching a live test (`chair_status.py`, `chair_watch.py`)
+Read these instead of grepping `current.csv`. Both repair lines the radio ran together or clipped, and share their event logic (`tools/chair_lines.py`).
+```powershell
+python -X utf8 tools\chair_status.py                      # one screen: the last 30 s (--last N, --since HH:MM:SS [--until], --json)
+python -X utf8 tools\chair_watch.py --quiet-bench         # run in background: one line per event
+python -X utf8 tools\chair_watch.py --replay --since 19:28 --until 19:30   # the same lines for a past stretch
+```
+- **`chair_status.py`**: ALERTS first (faults, regen trips, safety brake, sensor disarms, link drops, battery off, a VESC not reporting, new firmware, failed VESC writes, bench aborts, button glitches per line with bench step and speed band, CAN TX failures, Teensy drops, hot FETs, bus outside 48–57 V, clipped lines > 6%), then one line each for link, firmware, mode, VESC L/R, VESC settings (latest `DBG VCONF` dump, L≠R flagged), regen, buttons, sensors, drive and activity (bench run with `bench_report.py`'s verdict, VESC writes). Under 1 s on a 5-hour log: it seeks to the window (plus 5 min of context) instead of reading the file.
+- **`chair_watch.py`**: follows `current.csv` through tap restarts. Prints immediately: VESC faults, regen trip/reset/refusal, link down/up (flapping folded into one line), boots and restarts with the firmware stamp and battery state, battery on/off, a VESC that stops reporting, mode changes (with the brake and sensor-fault disarms of the same second), VESC writes, bench start/end. Button glitches: at most one line per 10 s per button line (count, bench step, RPM, motor current); `--quiet-bench` holds them to the end of a bench run. Clipped lines and stale data: at most one line a minute, only when worse than normal.
+- Things it knows about this chair: the HC-06 clips 2–4% of lines all the time; with the battery off the right VESC sits at ≈4.8 V on standby (and logs a DRV fault), the left goes silent; switching the battery on restarts the Teensy, so a "restart while the link was down" is found from the uptime.
+
 ## Reading the data
 - **SQL:** `python -X utf8 tools\chair_sql.py "SELECT ..."` (also `--schema`, `--trend N`, `--file <csv>`).
   - Tables: `t` (telemetry rows), `raw` (20 Hz raw), `sens`, `corner`, `cop`, `vesc`, `vval`, `vfault`, `motor`, `sys`, `io`, `btn`, `evt`, `msg` (text lines; `kind` `TAP`/`CORRUPT`/...). `--schema` lists the columns.
   - VESC settings: `python -X utf8 tools\vesc_conf.py [log] [--all] [field ...]`.
-- **Quick look:** `python -X utf8 tools\chair_summary.py [secs]`.
+- **Quick look:** `python -X utf8 tools\chair_status.py` (see above), or `tools\chair_summary.py [secs]`.
 - **Experiment tools** in `../experiments/tools/`:
   - `auto_sweeps.py`: finds lean sweeps automatically and gives range and curve.
   - `cop_inches.py`: centre of pressure in plate inches.

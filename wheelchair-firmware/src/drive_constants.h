@@ -44,6 +44,13 @@ static_assert(STOP_GUARD_RELEASE_RPM < STOP_GUARD_ENGAGE_RPM, "hysteresis");
 //    battery rating. Raise it only after the team has looked at the data.
 //  - MAX_RAISE 2.5 A per write: the planned steps are 3 -> 5 -> 7.5, so each trip
 //    attempt lands one small step above the last good one. Lowering is unlimited.
+// Charles 2026-12-01 (live testing): sensor-fault checks (sensor at ADC rail,
+// centre-of-pressure jump with a dead channel) only LOG while testing; they don't
+// disarm. The team rides with a hand on the e-stop. Each would-be disarm logs
+// "DBG EVT <ms> would-disarm why=<rail|cop-jump> raw=..." (at most 1 per second
+// per reason). Set false to make them disarm again.
+constexpr bool SENSOR_FAULTS_LOG_ONLY = true;
+
 constexpr float REGEN_LIMIT_DEFAULT_A = 3.0f;
 constexpr float REGEN_LIMIT_MAX_A = 10.0f;
 constexpr float REGEN_LIMIT_MAX_RAISE_A = 2.5f;

@@ -166,72 +166,77 @@ def num(x):
 
 
 def load(path):
-    db = sqlite3.connect(":memory:")
     with open(path, newline="", encoding="utf-8", errors="replace") as f:
-        reader = csv.reader(f)
-        header = next(reader)
-        cols = ["s"] + header
-        db.execute(f"CREATE TABLE t ({', '.join(cols)})")
-        db.execute("CREATE TABLE msg (s, host_time, kind, text)")
-        db.execute("CREATE TABLE sens (s, host_time, rawF, rawB, rawL, rawR, floorF, floorB, floorL, floorR, "
-                   "W, seatLoad, seated, calibrated, calActive, railed, layout)")
-        db.execute("CREATE TABLE corner (s, host_time, neutralX, neutralY, passiveX, passiveY, deadL, deadR, deadB, deadF, "
-                   "fullL, fullR, fullB, fullF, reachCal, emptyF, emptyB, emptyL, emptyR, autoZero)")
-        db.execute("CREATE TABLE raw (s, host_time, time_ms, F, B, L, R)")
-        db.execute("CREATE TABLE cop (s, host_time, time_ms, x, y, dx, dy, total)")
-        db.execute("CREATE TABLE motor (s, host_time, time_ms, curL, curR, dutyL, dutyR, iinL, iinR, pidL, pidR, "
-                   "accL, accR, rateL, rateR, intL, intR, lim, vinL, vinR)")
-        db.execute("CREATE TABLE evt (s, host_time, time_ms, kind, detail)")
-        for prefix, (table, _, spec) in KV.items():
-            names = (["time_ms"] if prefix in TIMED else []) + [c for item in spec for c in item[1]]
-            db.execute(f"CREATE TABLE {table} (s, host_time, {', '.join(names)})")
-        t0 = None
-        for r in reader:
-            if not r:
-                continue
-            s = secs(r[0])
-            t0 = s if t0 is None else t0
-            s = round(s - t0 if s >= t0 else s + 86400 - t0, 3)
-            if len(r) == len(header):
-                db.execute(f"INSERT INTO t VALUES ({','.join('?' * len(cols))})",
-                           [s, r[0]] + [num(x) for x in r[1:]])
-                continue
-            text = ",".join(r[1:]).strip()
-            m = RAWR.match(text)
-            if m:
-                db.execute("INSERT INTO raw VALUES (?,?,?,?,?,?,?)", [s, r[0]] + [int(g) for g in m.groups()])
-                continue
-            m = COP.match(text)
-            if m:
-                db.execute("INSERT INTO cop VALUES (?,?,?,?,?,?,?,?)", [s, r[0]] + [num(g) for g in m.groups()])
-                continue
-            m = CORNER.match(text)
-            if m:
-                db.execute(f"INSERT INTO corner VALUES ({','.join('?' * 20)})", [s, r[0]] + [num(g) for g in m.groups()])
-                continue
-            m = MOTOR.match(text)
-            if m:
-                db.execute(f"INSERT INTO motor VALUES ({','.join('?' * 20)})",
-                           [s, r[0]] + [None if g is None else num(g) for g in m.groups()])
-                continue
-            db.execute("INSERT INTO msg VALUES (?,?,?,?)", (s, r[0], "CORRUPT" if text[:1].isdigit() else text.split(" ")[0], text))
-            m = SENS.search(text)
-            if m:
-                g = m.groups()
-                ints = [None if v is None else int(v) for v in g[:14]]
-                db.execute(f"INSERT INTO sens VALUES ({','.join('?' * 17)})", [s, r[0]] + ints + [g[14]])
-            m = EVT.match(text)
-            if m:
-                db.execute("INSERT INTO evt VALUES (?,?,?,?,?)", [s, r[0], int(m[1]), m[2], m[3]])
-            for prefix, (table, need, spec) in KV.items():
-                if text.startswith(prefix):
-                    row = kv_row(text, need, spec)
-                    if row is not None and prefix in TIMED:
-                        first = text.split()[2] if len(text.split()) > 2 else ""
-                        row = [int(first)] + row if first.isdigit() else None
-                    if row is not None:
-                        db.execute(f"INSERT INTO {table} VALUES ({','.join('?' * (len(row) + 2))})", [s, r[0]] + row)
-                    break
+        return load_lines(f)
+
+
+def load_lines(lines):
+    """load() for tap-log lines already in memory (header first), e.g. a tail cut by chair_status.py."""
+    db = sqlite3.connect(":memory:")
+    reader = csv.reader(lines)
+    header = next(reader)
+    cols = ["s"] + header
+    db.execute(f"CREATE TABLE t ({', '.join(cols)})")
+    db.execute("CREATE TABLE msg (s, host_time, kind, text)")
+    db.execute("CREATE TABLE sens (s, host_time, rawF, rawB, rawL, rawR, floorF, floorB, floorL, floorR, "
+               "W, seatLoad, seated, calibrated, calActive, railed, layout)")
+    db.execute("CREATE TABLE corner (s, host_time, neutralX, neutralY, passiveX, passiveY, deadL, deadR, deadB, deadF, "
+               "fullL, fullR, fullB, fullF, reachCal, emptyF, emptyB, emptyL, emptyR, autoZero)")
+    db.execute("CREATE TABLE raw (s, host_time, time_ms, F, B, L, R)")
+    db.execute("CREATE TABLE cop (s, host_time, time_ms, x, y, dx, dy, total)")
+    db.execute("CREATE TABLE motor (s, host_time, time_ms, curL, curR, dutyL, dutyR, iinL, iinR, pidL, pidR, "
+               "accL, accR, rateL, rateR, intL, intR, lim, vinL, vinR)")
+    db.execute("CREATE TABLE evt (s, host_time, time_ms, kind, detail)")
+    for prefix, (table, _, spec) in KV.items():
+        names = (["time_ms"] if prefix in TIMED else []) + [c for item in spec for c in item[1]]
+        db.execute(f"CREATE TABLE {table} (s, host_time, {', '.join(names)})")
+    t0 = None
+    for r in reader:
+        if not r:
+            continue
+        s = secs(r[0])
+        t0 = s if t0 is None else t0
+        s = round(s - t0 if s >= t0 else s + 86400 - t0, 3)
+        if len(r) == len(header):
+            db.execute(f"INSERT INTO t VALUES ({','.join('?' * len(cols))})",
+                       [s, r[0]] + [num(x) for x in r[1:]])
+            continue
+        text = ",".join(r[1:]).strip()
+        m = RAWR.match(text)
+        if m:
+            db.execute("INSERT INTO raw VALUES (?,?,?,?,?,?,?)", [s, r[0]] + [int(g) for g in m.groups()])
+            continue
+        m = COP.match(text)
+        if m:
+            db.execute("INSERT INTO cop VALUES (?,?,?,?,?,?,?,?)", [s, r[0]] + [num(g) for g in m.groups()])
+            continue
+        m = CORNER.match(text)
+        if m:
+            db.execute(f"INSERT INTO corner VALUES ({','.join('?' * 20)})", [s, r[0]] + [num(g) for g in m.groups()])
+            continue
+        m = MOTOR.match(text)
+        if m:
+            db.execute(f"INSERT INTO motor VALUES ({','.join('?' * 20)})",
+                       [s, r[0]] + [None if g is None else num(g) for g in m.groups()])
+            continue
+        db.execute("INSERT INTO msg VALUES (?,?,?,?)", (s, r[0], "CORRUPT" if text[:1].isdigit() else text.split(" ")[0], text))
+        m = SENS.search(text)
+        if m:
+            g = m.groups()
+            ints = [None if v is None else int(v) for v in g[:14]]
+            db.execute(f"INSERT INTO sens VALUES ({','.join('?' * 17)})", [s, r[0]] + ints + [g[14]])
+        m = EVT.match(text)
+        if m:
+            db.execute("INSERT INTO evt VALUES (?,?,?,?,?)", [s, r[0], int(m[1]), m[2], m[3]])
+        for prefix, (table, need, spec) in KV.items():
+            if text.startswith(prefix):
+                row = kv_row(text, need, spec)
+                if row is not None and prefix in TIMED:
+                    first = text.split()[2] if len(text.split()) > 2 else ""
+                    row = [int(first)] + row if first.isdigit() else None
+                if row is not None:
+                    db.execute(f"INSERT INTO {table} VALUES ({','.join('?' * (len(row) + 2))})", [s, r[0]] + row)
+                break
     return db
 
 

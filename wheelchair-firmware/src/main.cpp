@@ -768,7 +768,19 @@ static void updateDrive()
     // On (Charles, 2026-11-21): normal readings peak far below the rails (max ~1300 of 4095).
     // Rail hits are also reported in the DBG SENSORS line as railed=1 (issue #18).
     constexpr bool SENSOR_RAIL_DISARM = true;
-    if (SENSOR_RAIL_DISARM && modeState.current() == LEAN && leanMode.sensorAtRail())
+    static uint32_t lastWouldRail = 0;
+    if (SENSOR_RAIL_DISARM && common::SENSOR_FAULTS_LOG_ONLY && modeState.current() == LEAN &&
+        leanMode.sensorAtRail())
+    {
+        if (now - lastWouldRail >= 1000)
+        {
+            lastWouldRail = now;
+            const auto &raw = leanMode.getRawReadings();
+            telemetry::Telemetry::logf("DBG EVT %lu would-disarm why=rail raw=%d/%d/%d/%d\n",
+                                       static_cast<unsigned long>(now), raw[0], raw[1], raw[2], raw[3]);
+        }
+    }
+    else if (SENSOR_RAIL_DISARM && modeState.current() == LEAN && leanMode.sensorAtRail())
     {
         telemetry::Telemetry::logf("Sensor reading at ADC rail; disarming.\n");
         const auto &raw = leanMode.getRawReadings();
@@ -836,7 +848,17 @@ static void updateDrive()
             bool deadChannel = false;
             for (const int r : raw)
                 deadChannel |= r <= lean::DeadChannelRawMax;
-            if (deadChannel)
+            static uint32_t lastWouldJump = 0;
+            if (deadChannel && common::SENSOR_FAULTS_LOG_ONLY)
+            {
+                if (now - lastWouldJump >= 1000)
+                {
+                    lastWouldJump = now;
+                    telemetry::Telemetry::logf("DBG EVT %lu would-disarm why=cop-jump raw=%d/%d/%d/%d\n",
+                                               static_cast<unsigned long>(now), raw[0], raw[1], raw[2], raw[3]);
+                }
+            }
+            else if (deadChannel)
             {
                 telemetry::Telemetry::logf("Centre of pressure jumped with a dead channel; sensor fault; disarming.\n");
                 telemetry::Telemetry::logf("DBG EVT %lu cop-jump raw=%d/%d/%d/%d\n", static_cast<unsigned long>(now),

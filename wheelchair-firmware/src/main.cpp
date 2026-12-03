@@ -164,19 +164,47 @@ static void idleStopGuards(uint32_t now)
 // speeds -> inches taken off the CoP's forward coordinate in LEAN.
 static brakecomp::Compensator brakeComp;
 
-void setMotorPower(double left, double right, float dt)
+// knobCapsOnly (LEAN; Charles/Mason 2026-12-02): left/right are fractions of
+// MAX_SPEED and the speed knob only caps the top speed. Before this they were
+// fractions of the knob's speed, so the knob rescaled the whole lean-to-speed
+// response (4x between positions 1 and 4) and the smoother's low/high-speed
+// blend with it, and the chair felt different on every position. Now every
+// position drives exactly like position 4 until the cap is reached.
+// false (REMOTE): as before, fractions of the knob's speed.
+void setMotorPower(double left, double right, float dt, bool knobCapsOnly = false)
 {
     // Turning the speed knob up takes effect at once (the PID still limits
     // acceleration). Turning it down lowers the cap no faster than the design
     // braking rate, so the smoother never sees a step drop in its speed limit.
     speedLimitMS = knobs::slewDown(speedLimitMS, userMaxSpeedMS, MAX_ACCEL, dt);
 
-    const float leftTargetRPM = constrain(left, -1.0f, 1.0f) * speedLimitMS * LINEAR_TO_RPM;
-    const float rightTargetRPM = constrain(right, -1.0f, 1.0f) * speedLimitMS * LINEAR_TO_RPM;
+    float leftTargetRPM, rightTargetRPM;
+    if (knobCapsOnly)
+    {
+        const float fullRPM = MAX_SPEED * LINEAR_TO_RPM;
+        const float capRPM = speedLimitMS * LINEAR_TO_RPM;
+        const float l = constrain(left, -1.0f, 1.0f) * fullRPM, r = constrain(right, -1.0f, 1.0f) * fullRPM;
+        // At the cap the turn keeps its place and the forward part gives way:
+        // capping each wheel on its own would pin both at the cap and erase
+        // the steering whenever the rider leans past it.
+        const float halfTurn = constrain(0.5f * (l - r), -capRPM, capRPM);
+        const float room = capRPM - fabsf(halfTurn);
+        const float forward = constrain(0.5f * (l + r), -room, room);
+        leftTargetRPM = forward + halfTurn;
+        rightTargetRPM = forward - halfTurn;
+    }
+    else
+    {
+        leftTargetRPM = constrain(left, -1.0f, 1.0f) * speedLimitMS * LINEAR_TO_RPM;
+        rightTargetRPM = constrain(right, -1.0f, 1.0f) * speedLimitMS * LINEAR_TO_RPM;
+    }
     const float leftMeasuredRPM = measuredMotors[0].erpm / VESC_ERPM_PER_WHEEL_RPM;
     const float rightMeasuredRPM = measuredMotors[1].erpm / VESC_ERPM_PER_WHEEL_RPM;
-    const float leftSmoothed = leftRPMSetpointPID.smoothRPM(leftTargetRPM, dt, speedLimitMS, MAX_ACCEL);
-    const float rightSmoothed = rightRPMSetpointPID.smoothRPM(rightTargetRPM, dt, speedLimitMS, MAX_ACCEL);
+    // The smoother blends its low- and high-speed tuning by speed / this limit,
+    // so in LEAN it gets MAX_SPEED: the same response on every knob position.
+    const float smootherLimitMS = knobCapsOnly ? MAX_SPEED : speedLimitMS;
+    const float leftSmoothed = leftRPMSetpointPID.smoothRPM(leftTargetRPM, dt, smootherLimitMS, MAX_ACCEL);
+    const float rightSmoothed = rightRPMSetpointPID.smoothRPM(rightTargetRPM, dt, smootherLimitMS, MAX_ACCEL);
     // Steering while braking (court 2026-11-22): clamping each wheel to its own
     // measured RPM +- MAX_RPM_COMMAND_DIFF pinned both wheels at "measured - 50"
     // while slowing down and erased the turn. Clamp only the forward (mean) part
@@ -864,7 +892,9 @@ static void updateDrive()
     switch (modeState.current())
     {
     case LEAN:
-        leanMode.setTurnKnobScale(lean::TurnReferenceKnobFraction * MAX_SPEED / max(userMaxSpeedMS, 0.1f));
+        // LEAN targets are fractions of MAX_SPEED (setMotorPower knobCapsOnly), so
+        // the turn's reference speed is a constant, not divided by the knob's speed.
+        leanMode.setTurnKnobScale(lean::TurnReferenceKnobFraction);
         targets = leanMode.getTargetsFromSample();
         // Corner layout: a CoP step no body can make in one tick is a sensor
         // dropping out (lean::MaxCopStep). getTargetsFromSample already returned
@@ -946,7 +976,7 @@ static void updateDrive()
     }
     else if (modeState.current() == LEAN || modeState.current() == REMOTE)
     {
-        setMotorPower(targets.left, targets.right, dt);
+        setMotorPower(targets.left, targets.right, dt, modeState.current() == LEAN);
         rpmDrive = true;
     }
     else if (modeState.current() == DISARM && safetyBrake)

@@ -264,9 +264,10 @@ MotorTargets LeanDriveMode::getTargetsFromSample()
         const float fade = std::min(speedMagnitude / lean::TurnAuthorityFadeSpeed, 1.0f);
         const float authority = lean::TurnAuthorityStopped + fade * (lean::TurnAuthorityFast - lean::TurnAuthorityStopped);
         // Turning must feel the same on every speed-knob position (Charles, court
-        // 2026-11-22): the wheel targets are fractions of the knob's speed cap, so
-        // scale the turn by (reference speed / knob speed). Per-wheel clamping to
-        // +-1 still applies, which only bites on the lowest knob at speed.
+        // 2026-11-22). Since 2026-12-02 the wheel targets are fractions of
+        // MAX_SPEED on every position (the knob only caps the top speed, in
+        // main.cpp setMotorPower), so turnKnobScale is the constant reference
+        // fraction (lean::TurnReferenceKnobFraction).
         mixedTurn = constrain(turn, -1.0f, 1.0f) * authority * turnKnobScale;
         // Braking turn fade (brake_lean_comp.h, court 2026-12-01): in a hard stop
         // the rider throws their body back, a small sideways imbalance turns the

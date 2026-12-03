@@ -52,6 +52,7 @@ paralyzed from the waist down.
 | E13 | 2026-12-01 | Sensor channel identification after a rewire | `data/2026-12-01-E13-*.csv` |
 | E14 | 2026-12-01 | Left/right swinging after the rewire: electrical noise, not code or the plate | `wheelchair-firmware/logs/sessions/2026-12-01-182337.csv.gz` |
 | E15 | 2026-12-01 | Braking on the court: regen and motor limits, speed-loop kp, the rider's forward lurch, braking lean compensation | `wheelchair-firmware/logs/sessions/2026-12-01-*.csv.gz` |
+| E16 | 2026-12-02 | Low-speed feel on the court: brakes at low speed, turning, the rider–chair rocking, inertia cancelling; eight builds | `wheelchair-firmware/logs/sessions/2026-12-02-185044.csv.gz` |
 
 Charts: `E2-E3-compare.html` (E2 vs E3 by lean type, same axes) and `E2-E3-leans.html` (time series).
 
@@ -474,3 +475,84 @@ Times to standstill are read from 0.2–0.25 s buckets of the log (±0.25 s). Di
 5. **The low-speed tuning this session started with was not done.** Baseline at 21:39–21:47 (kp 0.004): targets under 15 RPM tracked with about 6 RPM of error and 550 ms of lag, 1.2 s from a start to passing 5.2 RPM. kp 0.006 should change that; the 60 s routine (three creep starts, a slow spin each way, a slow curve, knob 2) has not been run on it.
 6. Bluetooth died twice (22:01:20, 22:08:56) about a second after `vesc_set.py` read the VESC configs, mid `DBG VCONF` dump, and the tap did not reconnect until it was restarted and the chair power-cycled. Four other writes went through with the same timing. Unknown whether the Teensy hung or the radio link did; nobody checked the LEDs.
 7. Known and unchanged: CAL line glitches by the thousand while the motors drive (all rejected by the button guard), and a 42 ms control-loop stall on every DISARM → LEAN.
+
+---
+## E16: low-speed feel on the court: brakes at low speed, turning, the rider–chair rocking, inertia cancelling (2026-12-02, 19:29–22:51)
+**Setup:** gym court, rider Mason, corner layout, LEAN, speed knob 1 and 3 until 22:31, then 4. Pack 53.1–53.6 V at rest. Start: firmware `455a1c12`; VESCs at `l_current_min` −24 A, `s_pid_kp` 0.006, `s_pid_ki` 0.004, `s_pid_min_erpm` 300. Claude led the tuning: ride, say how it felt, change one thing over Bluetooth or flash, ride again. Eight firmware builds in three and a half hours.
+**Goal (Charles, 19:46):** a basketball chair. Very fast across the court, and fine control at low speed under the hoop, without giving up either. "The chair should feel like an extension of the body, one to one with the lean."
+**Data:** full tap log `wheelchair-firmware/logs/sessions/2026-12-02-185044.csv.gz` (18:50–23:19, 1.34 M lines). VESC snapshots before each write: `wheelchair-firmware/logs/vesc-snapshots/2026-12-02-*.json`. Rider feedback below is quoted from the session chat at the time shown.
+**Policy for this session (Charles):** safety checks only log; nothing shuts the chair off until a check has shown no false positives. Every "would have shut off" is listed under Flags.
+
+**Builds.** Stamp = `DBG BOOT stamp=` in the log. All on `charles/dev-setup`.
+
+| First boot | Stamp | Commit | What changed |
+|---|---|---|---|
+| (start) | `455a1c12` | `0c4c63f` | E15's build |
+| 19:16 | `9296a8d2` | `bc381e7` | Regen limit goes to 8.5 A per side by itself after every power-on |
+| 19:39 | `61c32e1a` | `67295ce` | Speed knob only caps the top speed (before, it scaled everything, so each position felt like a different chair) |
+| 19:54 | `77700062` | `6080ff9` | A wheel held by the stop-band guard is braked by current in proportion to how far it is from the rider's ask, instead of the VESC shorting it; reverse steering switch (off); wheel RPM sent as a fraction, not a whole number |
+| 20:27 | `8f30b146` | `76cc35b` | Turn authority fades with measured speed, not asked speed, and stays flat up to 1 m/s |
+| 20:45 | `13fe70c0` | `08a0867` | Turn has its own fast smoother (0.04 s, rate-limited); inside wheel may not reverse while rolling; over the knob cap, forward and turn shrink together |
+| 20:54 | `b5747a72` | `2b83baf` | Live settings 120–123: turn response time, turn max rate, lean filter time, launch lean compensation |
+| 21:40 | `636027ff` | `aa1ac12` | A side lean while rolling carries the turn on the chair's own speed (forward part held at up to 0.8 of measured speed). Defaults: turn rate 120, lean filter off, launch compensation 0.2 |
+| 22:01 | `4f2416b7` | `40a67c0` | Setting 124, hold-brake gain (default 1.0 A/RPM); reverse steering default ON; launch compensation default 0.3 |
+
+**Rides, in order.** Reach = inches of lean for full command (left/right, forward, back) read from `DBG CORNER`; see interpretation 1. "Comp" = launch / braking lean compensation in inches per m/s².
+
+| Wall time | Build, knob | Settings that differ from the row above | Reach side / fwd / back | What the rider said, what the data showed |
+|---|---|---|---|---|
+| 19:29:52–19:34:02 | `9296a8d2`, 1→3 | kp 0.006, ki 0.004, min ERPM 300, forward curve 0.21,0.09, forward smoothing 0.03 s, braking comp 0 | 2.01 / 2.11 / 1.76 | Baseline. "Is the speed knob broken?" Position 2 reads as an open circuit (raw about 4093) and is treated as 1. |
+| 19:40:00–19:53:23 | `61c32e1a`, 1 then 3 | min ERPM 150 (19:34) | 2.55 / 2.79 / 1.14 | "Hard time going from turning to going straight, like a delay." "Still, X of left lean turns fast; rolling, the same X turns slow." "No brakes at low speed on 1 or 2." Data: a wheel was being held by the stop-band guard for 35% of the ride. |
+| 19:58:35–20:03:24 | `77700062`, 1 | kp 0.012, ki 0.012, forward curve 0.5,0.25 (19:57) | 1.77 / 2.31 / 1.44 | "It feels jerky." "Forward with S-turns feels very off." Wheel holds down to 5–8% of the ride. |
+| 20:16:06–20:18:40 | `77700062`, 1→3 | ki 0.006, forward smoothing 0.15 s (20:11) | 1.77 / 2.31 / 1.44 | No separate verdict. |
+| 20:29:13–20:45:11 | `8f30b146`, 1→3 | none | 1.60 / 1.74 / 1.11 | "The same but a little smoother." "Feels very different on different speed positions, better on 3 than 1." "Leaning forward, it sometimes gives up on forward and just turns." |
+| 20:47:58–20:52:09 | `13fe70c0`, 3 then 1 | none | 1.60 / 1.75 / 1.20 | "It is NOT smooth, but I see the vision." |
+| 20:57:04–21:00:55 | `b5747a72`, 3 | lean filter 0.06 s, turn rate 400 | same | "More jerky now than before." Rocking in the lean grew from 0.34 to 0.80 in. |
+| 21:07:40–21:08:32 | same | lean filter off (0.001; `set 122 0` got no reply), turn rate 200 | same | "Worse, more jerky." |
+| 21:11:57–21:12:59 | same | turn rate 120 | same | "Still very jerky but getting better. The S-turns felt great." |
+| 21:13:53–21:16:30 | same | forward smoothing 0.3 s | same | "Took forever to go forward, then turn. Less responsive and still jerky." |
+| 21:22:07–21:24:45 | same | forward smoothing 0.15 s, turn curve 0.5,0.25 (square) | 1.60 → 1.90 / 1.88 / 1.59 (reach calibrated 21:23) | "The chair feels awful now." |
+| 21:25:08–21:28:30 | same | turn curve back to 0.35,0.2 during the ride | 1.90 / 1.88 / 1.59 | "Going faster and turning tight: the first time that felt good." |
+| 21:32:17–21:34:25 | same | comp 0.2 / 0.2 | same | "Responsive and not responsive at the same time. He can't get it to go side to side." Data: the no-reversal rule cut turns to the tiny forward ask (13 RPM of difference where 27 was asked). |
+| 21:42:23–21:56:43 | `636027ff`, 3 | comp 0.2 / 0.2 | same | **"We are excited about this build, it is feeling good."** "The more he rides it the more he likes it." Later named the baseline. Mason, asked: yes, speed feels behind the turning. Turn-in 0.35 s on 32 of 32 turns, turn lag about 150 ms, forward lag 350–450 ms. |
+| 21:58:33–22:00:40 | same, 1→3 | forward smoothing 0.07 s, comp 0.3 / 0.3, reverse steering ON (four changes at once) | same | No verdict; flashed straight after. |
+| 22:03:25–22:04:55 | `4f2416b7`, 3 | hold-brake gain 1.0 | **1.57 / 1.27 / 1.29** (reach calibrated 22:02) | "A few times it turns too much, throwing him a little too far." |
+| 22:08:26–22:11:36 | same | side reach set to 1.9 | 1.90 / 1.27 / 1.29 | "Objectively worse. He feels like he is losing control." "The forward-back on this build feels much better though." |
+| 22:17:09–22:21:07 | same | side reach 1.57, hold-brake gain 0.5, reverse steering off, comp 0.3 / 0.3 | 1.57 / 1.27 / 1.29 | "Leaning one side then the other with a bit of speed, it doesn't respond to the second lean." Data: braking compensation fed itself and braked the chair to a stop on side-to-side swings, 47 times, shifting the lean by up to 1.2 in. |
+| 22:27:57–22:31:45 | same, 3→4 | comp 0.3 / **0.1** (22:27) | 2.13 / 2.23 / 1.13–1.20 (reach calibrated 22:28) | **Drivetrain fault, fixed twice (reported 22:31 and 22:33). Charles: ignore the data from 22:21 to 22:34.** |
+| 22:34:36–22:51 | same, 4 (and 1) | after an e-stop: reverse steering **ON** (firmware default; the Bluetooth write to turn it off was refused because the chair had left DISARM), hold-brake gain 0.5 | 2.13 / 2.23 / 1.20, then 2.08 / 1.70 / 1.65 (calibrated 22:39) | No verdict recorded. Fastest riding of the night: 4.54 m/s. Ended for the drivetrain. |
+
+About 85 minutes in LEAN and 3.0 km in total; 13 minutes and 390 m of it on the baseline build.
+
+**Interpretation.**
+1. **The lean reach changed nine times and nobody was tracking it.** Every reach calibration (19:29, 19:40, 19:58, 20:29, 21:22, 21:23, 22:02, 22:28, 22:39) rewrote how many inches of lean mean full command: side reach ran from 1.57 to 2.55 in, forward from 1.27 to 2.79 in. That is a 60% change in turn sensitivity and more than double in forward sensitivity, between rides that were being compared for feel. Two conclusions from the night fall with it:
+   - The baseline ride (21:42) had side reach **1.90** and forward reach **1.88**. The next build was ridden after a calibration that gave 1.57 and 1.27. "Turning too much, throwing him" matches a 21% more sensitive turn, and "forward-back feels much better" matches a forward lean that asked for half again as much speed. Both were put down to the firmware at the time.
+   - The "revert to baseline" at 22:16 set the side reach to 1.57. The baseline was 1.90. The chair never went back to the baseline feel.
+   Reach has to be fixed, or at least read back and recorded, before any ride that is compared with another.
+2. **Low-speed brakes and the turn-to-straight delay were the stop-band guard.** Below about 11 RPM the VESC's speed loop was told to stop and it shorted the motor; a wheel was in that state for 35% of the 19:40 ride. Braking it by current in proportion to the gap (0.5 A per RPM, 24 A at most) and lowering the VESC's own floor to 150 ERPM took that to 5–8%.
+3. **The knob now only caps speed**, and turning is computed from measured speed, so the same lean gives about the same rotation (105–157°/s) at every speed and knob position. Mason's "better on 3 than 1" (20:31) predates the last of these changes and was not asked again.
+4. **The jerkiness is the rider and the chair rocking each other, about twice a second.** The chair speeds up, the upper body is left behind, the seat reads "slow down", the chair slows, the body swings forward, the seat reads "go". Logged at 20:48: the lean rocked 0.27 in forward-back and 0.34 in sideways every 0.6 s, the asked speed swung by 21 RPM while the wheels moved 2.6.
+5. **Smoothing makes it worse.** Anything that adds delay (lean filter 0.06 s, forward smoothing 0.3 s) made the rocking bigger and the chair slower to answer. The "responsive or smooth, pick one" trade is not the real one: the way to both is to take the chair's own acceleration out of the lean reading (inertia cancelling) and leave the delay out.
+6. **Inertia cancelling works on the speeding-up side** (0.2–0.3 in per m/s², no surge seen) **and feeds itself on the braking side** at 0.3: any slowing reads as a back lean, which slows the chair more. It needs a clamp so it can remove a false "go" but never create a "reverse". 0.1 was set at 22:27 and has no clean ride.
+7. **A sharper turn curve is wrong** (square, 0.5,0.25: "awful"). **Turn rate 120 RPM/s is right** (S-turns "felt great"; 200 and 400 were jerky).
+8. **Hold-brake gain 1.0 and side reach 1.9 were tried together** on a chair whose reach had also just changed. "Objectively worse" belongs to the combination; neither is condemned on its own.
+
+**Flags (would-have-shut-off, faults).**
+- `would-disarm why=seat-empty` twice. 21:24:42: seat load fell from 953 to 371 with the chair still rolling at about 0.5 m/s, DISARM was pressed 3 s later and the seat read empty 1 s after that; it looks like the rider starting to get off before the chair had stopped. 21:54:02: chair standing in LEAN with zero command, seat load 34 for a second, then seated again. Both are the seat really unloading, not sensor noise. Nobody was asked what happened either time.
+- Right VESC (id 26) reported a `DRV` fault with the bus at 4.8–5.0 V on six of the eight power-downs for flashing (19:39, 19:54, 20:45, 20:54, 21:40, 22:01). The left never did. Looks like a brown-out as the pack is switched off; not investigated.
+- No battery trip. Most regen: 15.6 A into the pack, bus 54.3 V (22:50:16).
+- The drivetrain fault does not show in the log: left and right wheel-speed error look alike through 22:17–22:51. The VESC measures the motor, so a slip between motor and wheel would be invisible to it. Still unknown: what it was, which side, and when it started. If it was already there at 22:17–22:21, the braking-compensation diagnosis in the table is suspect.
+
+**Not tested.** Reverse steering was on for two stretches (21:58–22:00 and 22:34–22:51) and nobody was asked how reversing felt. Launch compensation above 0.3. Braking compensation 0.1. Hold-brake gain 1.0 on its own. Hard stops from full speed on any of tonight's builds (E15's braking numbers are for `455a1c12`). Any other rider. Knob position 2. Turning above 3 m/s. Slopes.
+
+**Chair state at the end.** Firmware `4f2416b7` (`charles/dev-setup` at `40a67c0`). VESC flash, both sides: `s_pid_kp` 0.012, `s_pid_ki` 0.006, `s_pid_min_erpm` 150, `l_current_min` −24 A; the Teensy raises regen to 8.5 A per side at every boot. Saved on the Teensy: forward curve 0.5,0.25, turn curve 0.35,0.2, forward smoothing 0.07 s, braking compensation 0.1, reach as last calibrated (side 2.08, forward 1.70, back 1.65). At power-on, from firmware defaults: turn rate 120, lean filter off, launch compensation 0.3, hold brake 24 A, **hold-brake gain 1.0 and reverse steering ON** (both differ from what was ridden for most of the night; 0.5 and off must be re-sent, or the defaults changed).
+
+**Open, in the order I would take them.**
+1. Find and fix the drivetrain fault, and answer the three questions above.
+2. Stop the reach moving: skip reach calibration during tuning, or set 92–95 to the baseline values (side 1.90, forward 1.88, back 1.59) before every compared ride, and print the reach in `chair_status`.
+3. Rebuild the baseline exactly (build `636027ff` values: reach above, comp 0.2 / 0.2, forward smoothing 0.15 s, hold-brake gain 0.5, reverse steering off) and confirm it still feels good. Then one change per ride: forward smoothing 0.07, then launch compensation 0.3, then the braking clamp.
+4. Firmware: defaults to match the baseline (hold-brake gain 0.5, reverse steering off); the braking-compensation clamp; lock the buttons and flash the LEDs while the Teensy programs the VESCs (riders set off early at 21:15 because nothing showed it was busy).
+5. Reverse steering in its own run, with the rider told it is on.
+6. Not merged, not flashed: `t3/hard-braking-lean-gate` (`85b2b1b`, compensation only above a deceleration threshold) and `t3/regen-baseline-vesc-imu-telemetry` (`fea0f51`, regen limit that follows pack voltage, VESC IMU logging, flip detector that only logs). Both branch from before most of tonight's commits and will conflict.
+7. Hardware, for later: knob position 2 dead; sensor electrical noise (E14); the right VESC's `DRV` fault at power-down.
+8. Tools: `chair_config.py set <id> 0` gets no reply for setting 122; settings writes are dropped often enough to need a retry loop; a write sent while the chair is in LEAN is refused and easy to miss.

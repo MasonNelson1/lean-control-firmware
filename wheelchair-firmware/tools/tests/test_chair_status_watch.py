@@ -34,6 +34,17 @@ def stamp(t):
     return f"{int(t // 3600):02d}:{int(t % 3600 // 60):02d}:{t % 60:06.3f}"
 
 
+def batt(ms, lim=8.5, rb=(8.5, 8.5), setting=8.5, curve=10.0, vrest=53.31, ok=1, why="base", wait="-",
+         fnd=(8.5, 8.5), iin=(0.0, 0.0), vmax=(53.3, 53.4), trips=0, base=8.5):
+    """A DBG BATT line as firmware from 2026-12-02 sends it (src/regen_limit.h statusLine)."""
+    return (f"DBG BATT {ms} lim={lim:.1f} rbL={rb[0]:.1f} rbR={rb[1]:.1f} iinMinL={iin[0]:.1f} iinMinR={iin[1]:.1f} "
+            f"vinMaxL={vmax[0]:.1f} vinMaxR={vmax[1]:.1f} vmin2s=53.3 trips={trips} base={base:.1f} set={setting:.1f} "
+            f"curve={curve:.1f} vrest={vrest:.2f} ok={ok} why={why} wait={wait} fndL={fnd[0]:.1f} fndR={fnd[1]:.1f}")
+
+
+OLD_BATT = "DBG BATT 9000 lim=3.0 rbL=3.0 rbR=3.0 iinMinL=0.0 iinMinR=0.0 vinMaxL=53.3 vinMaxR=53.4 vmin2s=53.3 trips=0"
+
+
 class Log:
     """A synthetic tap log: lines at laptop times (seconds of the day)."""
 
@@ -133,6 +144,14 @@ class SplitTest(unittest.TestCase):
                                     "seated=0 glE=0/0/1 glL=0/0/354/1015"))
         self.assertFalse(cl.complete("DBG IO spd=4/2794/S prof=1/716/S btn=0000 pend=0 act=1 sel=DISARM cur=DISARM "
                                      "seated=0 glE=0/0/0 glL=0/0/"))
+
+    def test_batt_line_old_and_new_format(self):
+        self.assertTrue(cl.complete(OLD_BATT))
+        new = batt(9000, lim=3.0, why="trip")
+        self.assertTrue(cl.complete(new))
+        self.assertLess(len(new), 200)
+        self.assertFalse(cl.complete(new[:new.index(" ok=")]))      # the radio clipped the tail
+        self.assertFalse(cl.complete(new[:-3]))
 
     def test_glitch_line_that_lost_its_head_still_counts(self):
         tr = cl.Tracker()
@@ -286,6 +305,65 @@ class TrackerTest(unittest.TestCase):
         self.assertEqual(self.kinds(evs), ["regen-set", "regen-mismatch", "regen-refused", "regen-trip", "regen-reset"])
         self.assertEqual(evs[3].data["why"], "over")
 
+    def test_regen_limit_change_lines(self):
+        log = Log()
+        log.at(0.0, "DBG EVT 9000 regen-limit lim=3.0 was=8.5 base=8.5 why=trip set=3.0 vrest=53.30")
+        log.at(0.1, "DBG EVT 9100 regen-correct id=26 found=3.0 to=8.5")
+        log.at(0.2, "DBG REGEN setting=5.0 was=8.5")
+        log.at(0.3, "DBG REGEN unknown id=26 why=vesc-silent held=8.5")   # logged, not an event
+        tr, evs = self.run_log(log)
+        self.assertEqual(self.kinds(evs), ["regen-limit", "regen-correct", "regen-setting"])
+        self.assertEqual((evs[0].data["lim"], evs[0].data["was"], evs[0].data["why"]), ("3.0", "8.5", "trip"))
+        self.assertEqual((evs[1].data["id"], evs[1].data["found"], evs[1].data["to"]), ("26", "3.0", "8.5"))
+
+    def test_regen_state_from_the_1hz_line_survives_a_lost_event(self):
+        log = Log()
+        for i in range(5):
+            log.at(i, batt(5000 + 1000 * i))                                    # at the baseline: nothing
+        for i in range(5, 130):
+            log.at(i, batt(5000 + 1000 * i, lim=3.0, rb=(3.0, 3.0), setting=3.0, why="trip"))
+        for i in range(130, 135):                                                # the reason changes: said again
+            log.at(i, batt(5000 + 1000 * i, lim=3.0, rb=(3.0, 3.0), why="vesc-low", wait="braking"))
+        for i in range(135, 140):
+            log.at(i, batt(5000 + 1000 * i))
+        tr, evs = self.run_log(log)
+        st = [e for e in evs if e.kind == "regen-state"]
+        self.assertEqual([(e.data["below"], e.data["still"], e.data["why"]) for e in st],
+                         [(True, False, "trip"), (True, True, "trip"), (True, True, "trip"),
+                          (True, False, "vesc-low"), (False, False, "base")])
+        self.assertEqual([round(e.t - 12 * 3600) for e in st], [5, 65, 125, 130, 135])
+        self.assertEqual(round(st[-1].data["secs"]), 130)
+        self.assertEqual(st[-1].data["was"], 3.0)
+
+    def test_regen_state_needs_the_new_line_and_ignores_clipped_ones(self):
+        log = Log()
+        for i in range(5):
+            log.at(i, OLD_BATT)                                                  # firmware before 2026-12-02
+        log.at(6, batt(11000, lim=3.0, why="trip")[:-30])                        # clipped
+        tr, evs = self.run_log(log)
+        self.assertEqual(evs, [])
+
+    def test_regen_unconfirmed_after_three_lines(self):
+        log = Log()
+        log.at(0, batt(5000, ok=0, why="no-voltage", wait="no-voltage", rb=(-1.0, -1.0)))   # power-on: not counted
+        for i in range(1, 8):
+            log.at(i, batt(5000 + 1000 * i, ok=0, rb=(8.5, 3.0), wait="vesc-gave-up"))
+        log.at(8, batt(13000))
+        tr, evs = self.run_log(log)
+        un = [e for e in evs if e.kind == "regen-unconfirmed"]
+        self.assertEqual(len(un), 1)
+        self.assertEqual((round(un[0].t - 12 * 3600), un[0].data["rbR"], un[0].data["wait"]), (3, 3.0, "vesc-gave-up"))
+
+    def test_boot_starts_the_regen_state_over(self):
+        log = Log()
+        for i in range(3):
+            log.at(i, batt(5000 + 1000 * i, lim=3.0, why="trip"))
+        log.at(3.5, "Setup successful, ready to drive.")
+        log.at(5, batt(1000, lim=3.0, why="voltage", vrest=55.9, curve=3.0))
+        tr, evs = self.run_log(log)
+        self.assertEqual([(e.data["why"], e.data["still"]) for e in evs if e.kind == "regen-state"],
+                         [("trip", False), ("voltage", False)])
+
     def test_dbg_btn_glitch_press_and_context(self):
         log = Log()
         log.at(0.0, "DBG BTN 5511 src=cal us=40 q=0 k=g mode=DISARM imL=3.1 imR=2.0 iinL=0.1 iinR=0.1 rpmL=7.5 "
@@ -437,6 +515,85 @@ class StatusTest(TmpDir):
         self.assertIsNone(S["buttons"]["io_kind"])
         chair_status.render(S)
 
+    def regen_log(self, lines):
+        """40 s of normal traffic plus one DBG BATT line a second from lines(i)."""
+        log = Log()
+        for i in range(40):
+            log.second(i, 200 + i, mode="DISARM")
+            log.at(i + 0.8, lines(i))
+        return log
+
+    def test_regen_at_the_baseline_is_quiet(self):
+        self.regen_log(lambda i: batt(5000 + 1000 * i)).write(self.path())
+        S = self.status(("last", 20))
+        self.assertFalse([a for a in S["alerts"] if a["kind"].startswith("regen")])
+        r = S["regen"]
+        self.assertEqual((r["limit"], r["base"], r["setting"], r["why"], r["confirmed"], r["below_now"]),
+                         (8.5, 8.5, 8.5, "base", True, False))
+        line = [l for l in chair_status.render(S).splitlines() if l.startswith("Regen")][0]
+        self.assertIn("limit 8.5 A = baseline (why=base)", line)
+        self.assertIn("pack 53.31 V at rest allows 10.0 A", line)
+        self.assertIn("VESCs confirmed (read-back L/R 8.5/8.5, first read 8.5/8.5)", line)
+
+    def test_regen_below_baseline_after_a_trip_is_the_top_alert(self):
+        log = self.regen_log(lambda i: batt(5000 + 1000 * i) if i < 25 else
+                             batt(5000 + 1000 * i, lim=3.0, rb=(3.0, 3.0), setting=3.0, why="trip", trips=1))
+        log.at(24.9, "DBG EVT 29900 regen-trip vin=56.9 iin=-14.8 limit=8.5 why=fault vmin2s=53.3 faultL=1 faultR=0")
+        log.at(24.91, "DBG EVT 29900 regen-limit lim=3.0 was=8.5 base=8.5 why=trip set=3.0 vrest=53.30")
+        log.write(self.path())
+        S = self.status(("last", 20))
+        kinds = [a["kind"] for a in S["alerts"]]
+        for k in ("regen-below", "regen-trip", "regen-limit"):
+            self.assertIn(k, kinds)
+        a = [a for a in S["alerts"] if a["kind"] == "regen-below"][0]
+        self.assertEqual((a["severity"], a["lim"], a["base"], a["why"], a["since"]), (0, 3.0, 8.5, "trip", "12:00:25"))
+        self.assertIn("REGEN LIMIT 3.0 A is BELOW the 8.5 A baseline since 12:00:25 (why=trip", a["text"])
+        self.assertIn('chair_config.py set "regen" 5.5, then 8, then 8.5', a["text"])
+        text = chair_status.render(S)
+        self.assertIn("limit 3.0 A BELOW the 8.5 A baseline (why=trip)", text)
+        self.assertLess(text.index("REGEN LIMIT"), text.index("Link "))            # in ALERTS, before the sections
+        # A window that starts after the trip still says so: it comes from every 1 Hz line.
+        S = self.status(("last", 5))
+        a = [a for a in S["alerts"] if a["kind"] == "regen-below"][0]
+        self.assertEqual((a["severity"], a["since"]), (0, "before 12:00:34"))
+        self.assertNotIn("regen-trip", [x["kind"] for x in S["alerts"]])
+
+    def test_regen_on_a_full_pack_and_a_baseline_that_is_not_stored(self):
+        self.regen_log(lambda i: batt(5000 + 1000 * i, lim=4.0, rb=(4.0, 4.0), curve=4.0, vrest=54.2, why="voltage",
+                                      fnd=(3.0, 8.5))).write(self.path())
+        S = self.status(("last", 20))
+        a = {x["kind"]: x for x in S["alerts"]}
+        self.assertEqual(a["regen-below"]["severity"], 1)                        # expected on a full pack, still said
+        self.assertIn("why=voltage, pack 54.20 V at rest: pack near full", a["regen-below"]["text"])
+        self.assertEqual(a["regen-not-stored"]["sides"], ["L"])
+        self.assertIn("VESC L held 3.0 A when first read, not the 8.5 A baseline", a["regen-not-stored"]["text"])
+        self.assertIn("tools\\vesc_set.py set l_in_current_min=-8.5 --yes", a["regen-not-stored"]["text"])
+
+    def test_regen_was_below_above_and_unconfirmed(self):
+        self.regen_log(lambda i: batt(5000 + 1000 * i, lim=3.0, why="vesc-low", wait="braking") if 22 <= i < 26 else
+                       batt(5000 + 1000 * i)).write(self.path())
+        a = {x["kind"]: x for x in self.status(("last", 20))["alerts"]}
+        self.assertNotIn("regen-below", a)
+        self.assertEqual((a["regen-was-below"]["secs"], a["regen-was-below"]["severity"]), (4, 2))
+        self.regen_log(lambda i: batt(5000 + 1000 * i, lim=10.0, rb=(10.0, 10.0), setting=10.0, why="setting")
+                       ).write(self.path())
+        a = {x["kind"]: x for x in self.status(("last", 20))["alerts"]}
+        self.assertIn("regen limit 10.0 A is above the 8.5 A baseline", a["regen-above"]["text"])
+        self.regen_log(lambda i: batt(5000 + 1000 * i, ok=0 if i >= 30 else 1, rb=(8.5, 3.0), wait="vesc-gave-up")
+                       ).write(self.path())
+        S = self.status(("last", 20))
+        a = {x["kind"]: x for x in S["alerts"]}
+        self.assertEqual(a["regen-unconfirmed"]["secs"], 10)
+        self.assertIn("want 8.5 A, read-back L/R 8.5/3.0; waiting for: vesc-gave-up", a["regen-unconfirmed"]["text"])
+        self.assertIn("VESCs NOT CONFIRMED", chair_status.render(S))
+
+    def test_regen_line_from_firmware_before_the_baseline(self):
+        self.regen_log(lambda i: OLD_BATT).write(self.path())
+        S = self.status(("last", 20))
+        self.assertEqual((S["regen"]["limit"], S["regen"]["base"]), (3.0, None))
+        self.assertFalse([a for a in S["alerts"] if a["kind"].startswith("regen")])
+        self.assertIn("Regen     limit 3.0 A (read-back L/R 3.0/3.0)", chair_status.render(S))
+
     def test_cop_jump_live_is_noted_not_an_alert(self):
         log = Log()
         for i in range(10):
@@ -566,6 +723,42 @@ class WatchTest(unittest.TestCase):
         self.assertIn("safety brake ON (seat-empty)", out[0])
         self.assertIn("SENSOR FAULT rail-disarm", out[0])
         self.assertIn("VESC L FAULT ABS_OVER_CURRENT", out[1])
+
+    def test_regen_limit_change_printed_once_then_reminded_each_minute(self):
+        log = Log()
+        for i in range(200):
+            log.second(i, 200 + i, mode="LEAN")
+            below = 20 <= i < 150
+            log.at(i + 0.8, batt(5000 + 1000 * i, lim=3.0, rb=(3.0, 3.0), setting=3.0, why="trip") if below else
+                   batt(5000 + 1000 * i))
+        log.at(19.9, "DBG EVT 24900 regen-trip vin=56.9 iin=-14.8 limit=8.5 why=fault vmin2s=53.3 faultL=1 faultR=0")
+        log.at(19.91, "DBG EVT 24910 regen-limit lim=3.0 was=8.5 base=8.5 why=trip set=3.0 vrest=53.30")
+        log.at(149.5, "DBG EVT 154500 regen-limit lim=8.5 was=3.0 base=8.5 why=base set=8.5 vrest=53.30")
+        out = self.run_watch(log)
+        self.check_lines(out)
+        regen = [l for l in out if "regen" in l.lower()]
+        self.assertEqual(len(regen), 5, regen)
+        self.assertIn("12:00:19 REGEN-TRIP why=fault vin=56.9 iin=-14.8 limit=8.5", regen[0])
+        self.assertEqual(regen[1], "12:00:19 REGEN LIMIT 3.0 A BELOW the 8.5 A baseline (was 8.5) why=trip")
+        self.assertEqual(regen[2], "12:01:20 REGEN LIMIT still 3.0 A, below the 8.5 A baseline for 1 min (why=trip)")
+        self.assertEqual(regen[3], "12:02:20 REGEN LIMIT still 3.0 A, below the 8.5 A baseline for 2 min (why=trip)")
+        self.assertEqual(regen[4], "12:02:29 regen limit 8.5 A (was 3.0) why=base")
+
+    def test_regen_below_baseline_is_said_even_when_the_event_line_was_lost(self):
+        log = Log()
+        for i in range(40):
+            log.second(i, 200 + i, mode="LEAN")
+            log.at(i + 0.8, batt(5000 + 1000 * i, lim=4.0, rb=(4.0, 4.0), curve=4.0, vrest=54.2, why="voltage")
+                   if 10 <= i < 30 else batt(5000 + 1000 * i))
+        log.at(31.2, "DBG EVT 36200 regen-correct id=26 found=3.0 to=8.5")
+        out = self.run_watch(log)
+        self.check_lines(out)
+        regen = [l for l in out if "regen" in l.lower()]
+        self.assertEqual(regen, [
+            "12:00:10 REGEN LIMIT 4.0 A is BELOW the 8.5 A baseline (why=voltage: pack near full; comes back by itself "
+            "as it is used)",
+            "12:00:30 regen limit back at 8.5 A (baseline 8.5) after 20 s below",
+            "12:00:31 VESC id=26 was found holding 3.0 A of regen; set to 8.5 A"])
 
     def test_cop_jump_live_is_its_own_line(self):
         log = Log()

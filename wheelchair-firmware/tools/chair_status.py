@@ -22,7 +22,8 @@ Lines:
   Mode      mode/selected, seat, calibration, knobs, profile, recent mode changes
   VESC L/R  status age, bus V, motor/battery current (now, peak), duty, wheel RPM, FET C, fault
   VESC cfg  key settings from the latest DBG VCONF dump, L/R, with differences flagged
-  Regen     limit in force, read-backs, peak regen per side, trips (DBG BATT, DBG REGEN)
+  Regen     limit in force against the 8.5 A baseline and why, the setting, what the pack's resting
+            voltage allows, read-backs, what the VESCs held at power-on, peak regen, trips (DBG BATT)
   Buttons   presses vs glitches per line, IO counters, longest glitch (DBG BTN firmware)
   Sensors   seat empty/zeroed, load, raw counts, centre of pressure when seated
   Drive     commanded vs actual RPM per side, tracking error, stop-guard
@@ -106,12 +107,14 @@ def build_alerts(evs, ctx):
         A.append((3 if boot else 0, f"VESC {side} fault {name} ×{len(es)} {span_txt(es[0].t, es[-1].t)}{note}",
                   {"kind": "fault", "side": side, "name": name, "n": len(es), "first": cl.clock(es[0].t),
                    "last": cl.clock(es[-1].t), "boot": boot}))
-    for k in ("regen-trip", "regen-reset", "regen-refused", "regen-mismatch", "regen-giveup"):
+    for k in ("regen-trip", "regen-reset", "regen-refused", "regen-mismatch", "regen-giveup", "regen-limit",
+              "regen-correct"):
         es = by.get(k, [])
         if es:
             d = es[-1].data
-            det = " ".join(f"{a}={d[a]}" for a in ("why", "vin", "iin", "limit", "set", "id", "readback") if a in d)
-            A.append((0 if k in ("regen-trip", "regen-giveup") else 1,
+            det = " ".join(f"{a}={d[a]}" for a in ("lim", "was", "why", "vin", "iin", "limit", "set", "id", "found", "to",
+                                                    "readback") if a in d)
+            A.append((0 if k in ("regen-trip", "regen-giveup") else 2 if k == "regen-correct" else 1,
                       f"{k} ×{len(es)} {span_txt(es[0].t, es[-1].t)} {det}".rstrip(),
                       {"kind": k, "n": len(es), "last": cl.clock(es[-1].t), **{a: str(v) for a, v in d.items()}}))
     es = [e for e in by.get("brake", []) if e.data["on"]]
@@ -266,6 +269,43 @@ def build_alerts(evs, ctx):
         A.append((0 if ctx["age"] < 3600 else 3, f"no data for {fmt_age(ctx['age'])} (tap running? chair on?)",
                   {"kind": "silent", "age_s": round(ctx["age"], 1)}))
     A.sort(key=lambda a: a[0])
+    return A
+
+
+def regen_alerts(r):
+    """Alerts from the 1 Hz DBG BATT rows themselves (an event line can be lost; these come every
+    second): the limit in force below or above the baseline, VESCs not holding it, and a VESC
+    that powered up without the baseline."""
+    A = []
+    base, lim = r.get("base"), r.get("limit")
+    if base is None or lim is None:
+        return A                              # firmware before 2026-12-02
+    why, wait = r.get("why") or "?", r.get("wait")
+    waiting = f"; waiting for: {wait}" if wait not in (None, "-") else ""
+    if r["below_now"]:
+        rest = f", pack {r['vrest']:.2f} V at rest" if why == "voltage" and r.get("vrest") else ""
+        if why == "trip":
+            waiting += '. To raise it (DISARM): chair_config.py set "regen" 5.5, then 8, then 8.5'
+        A.append((1 if why in ("voltage", "setting") else 0,
+                  f"REGEN LIMIT {lim:.1f} A is BELOW the {base:.1f} A baseline since {r['below_since']} "
+                  f"(why={why}{rest}: {cl.REGEN_WHY.get(why, '?')}{waiting})",
+                  {"kind": "regen-below", "lim": lim, "base": base, "why": why, "since": r["below_since"]}))
+    elif r["below_rows"]:
+        A.append((2, f"regen limit was below the {base:.1f} A baseline for {r['below_rows']} s of this window "
+                     f"(now {lim:.1f} A)", {"kind": "regen-was-below", "secs": r["below_rows"]}))
+    if lim > base + 0.05:
+        A.append((2, f"regen limit {lim:.1f} A is above the {base:.1f} A baseline (the setting is {f1(r.get('setting'))} A)",
+                  {"kind": "regen-above", "lim": lim, "base": base}))
+    if r["unconfirmed_rows"] >= cl.REGEN_UNCONFIRMED_LINES:
+        A.append((1, f"regen limit NOT CONFIRMED on the VESCs for {r['unconfirmed_rows']} s: want {lim:.1f} A, "
+                     f"read-back L/R {lr(*r['readback'])}{waiting}",
+                  {"kind": "regen-unconfirmed", "secs": r["unconfirmed_rows"]}))
+    odd = [(side, v) for side, v in zip("LR", r.get("found") or []) if v is not None and v >= 0 and abs(v - base) > 0.05]
+    if odd:
+        A.append((2, "VESC " + ", ".join(f"{side} held {v:.1f} A" for side, v in odd) + f" when first read, not the "
+                     f"{base:.1f} A baseline. If it had just powered up, the baseline is not in its flash; store it "
+                     f"(DISARM): python -X utf8 tools\\vesc_set.py set l_in_current_min=-{base:g} --yes",
+                  {"kind": "regen-not-stored", "sides": [s for s, _ in odd]}))
     return A
 
 
@@ -497,7 +537,32 @@ def build(args):
     b = q1(db, "SELECT lim, rbL, rbR, trips, s FROM batt ORDER BY s DESC LIMIT 1")
     bp = q1(db, "SELECT MIN(iinMinL), MIN(iinMinR), MAX(vinMaxL), MAX(vinMaxR), MIN(trips), MAX(trips), MIN(vmin2s) "
                 "FROM batt")
+    # The same line from firmware 2026-12-02 on: baseline, setting, voltage curve, why. NULL before.
+    bx = q1(db, "SELECT base, setting, curve, vrest, ok, why, wait, fndL, fndR FROM batt ORDER BY s DESC LIMIT 1")
+    rows = q(db, "SELECT host_time, lim, base, ok, why FROM batt WHERE base IS NOT NULL ORDER BY s")
+    isnum = lambda x: isinstance(x, (int, float))  # noqa: E731 - a clipped line can leave text in a column
+    below = [isnum(x[1]) and isnum(x[2]) and x[1] < x[2] - 0.05 for x in rows]
+    streak = 0
+    for flag in reversed(below):
+        if not flag:
+            break
+        streak += 1
+    bad = 0
+    for x in reversed(rows):
+        if x[3] != 0 or x[4] == "no-voltage":
+            break
+        bad += 1
+    have = bool(bx) and isnum(bx[0])
     S["regen"] = {
+        "base": bx[0] if have else None, "setting": bx[1] if have else None,
+        "curve": bx[2] if have and isnum(bx[2]) and bx[2] >= 0 else None,
+        "vrest": bx[3] if have and isnum(bx[3]) and bx[3] > 0 else None,
+        "confirmed": (bx[4] == 1) if have else None, "why": bx[5] if have else None,
+        "wait": bx[6] if have else None, "found": [bx[7], bx[8]] if have else None,
+        "below_now": bool(below) and below[-1], "below_rows": sum(below),
+        "below_since": (rows[len(rows) - streak][0][:8] if streak < len(rows) else "before " + cl.clock(start))
+        if streak else None,
+        "unconfirmed_rows": bad,
         "limit": b[0] if b else None, "readback": [b[1], b[2]] if b else None,
         "peak_regen": [bp[0], bp[1]] if b else [vesc["L"]["peak_iin_regen"], vesc["R"]["peak_iin_regen"]],
         "vin_max": max([x for x in (bp[2], bp[3]) if x is not None], default=None) if b else None,
@@ -576,6 +641,7 @@ def build(args):
         elif e.kind == "cal":
             act["cal"].append(f"{cl.clock(e.t)} {e.key} {e.data['detail']}".rstrip())
     S["activity"] = act
+    alerts = sorted(alerts + regen_alerts(S["regen"]), key=lambda a: a[0])
     S["alerts"] = [dict(severity=a[0], text=a[1], **a[2]) for a in alerts]
     S["timing_s"] = {"parse": round(t_parse, 3), "total": round(time.perf_counter() - t_start, 3),
                      "lines_read": len(span["lines"]), "window_lines": len(win_lines) - 1}
@@ -668,7 +734,16 @@ def render(S):
 
     r = S["regen"]
     sets = f" · sets: {'; '.join(r['sets'][-3:])}" if r["sets"] else ""
-    if r["limit"] is not None:
+    if r["limit"] is not None and r["base"] is not None:
+        rel = "= baseline" if abs(r["limit"] - r["base"]) <= 0.05 else (
+            f"BELOW the {f1(r['base'])} A baseline" if r["limit"] < r["base"] else f"above the {f1(r['base'])} A baseline")
+        wait = f", waiting for {r['wait']}" if r["wait"] not in (None, "-") else ""
+        L.append(f"Regen     limit {f1(r['limit'])} A {rel} (why={r['why']}{wait}) · setting {f1(r['setting'])} A · pack "
+                 f"{f1(r['vrest'], '.2f', '?')} V at rest allows {f1(r['curve'], '.1f', '?')} A · VESCs "
+                 f"{'confirmed' if r['confirmed'] else 'NOT CONFIRMED'} (read-back L/R {lr(*r['readback'])}, first read "
+                 f"{lr(*r['found'])}) · peak regen L/R {lr(*r['peak_regen'])} A · Vmax {f1(r['vin_max'])} · trips "
+                 f"{f1(r['trips_total'], '.0f')} (+{f1(r['trips_in_window'], '.0f')}){sets}")
+    elif r["limit"] is not None:
         L.append(f"Regen     limit {f1(r['limit'])} A (read-back L/R {lr(*r['readback'])}) · peak regen L/R "
                  f"{lr(*r['peak_regen'])} A · Vmax {f1(r['vin_max'])} (2 s min {f1(r['vmin2s'])}) · trips "
                  f"{f1(r['trips_total'], '.0f')} (+{f1(r['trips_in_window'], '.0f')}){sets}")

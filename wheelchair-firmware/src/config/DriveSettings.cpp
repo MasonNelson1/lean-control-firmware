@@ -31,7 +31,7 @@ namespace settings
         Group corner(registry(), 12, "Corner layout reach", false, &lean);
         Group cornerSensors(registry(), 13, "Corner layout sensors", true);
         Group benchGroup(registry(), 14, "Bench test (wheels off)", true);
-        Group regenGroup(registry(), 15, "Battery regen test", true);
+        Group regenGroup(registry(), 15, "Battery regen limit", true);
 
         constexpr Choice Modes[] = {{common::LEAN, "LEAN"}, {common::REMOTE, "REMOTE"}, {common::DISARM, "DISARM"}, {common::ASSIST, "ASSIST"}};
         constexpr Choice BenchChoices[] = {{static_cast<uint8_t>(bench::Request::Off), "OFF"},
@@ -215,18 +215,24 @@ namespace settings
                                             "", false, /*persistent=*/false},
                                            bench::Request::Off, BenchChoices);
 
-    // Regen limit (regen_limit.h). RAM only like the bench trigger: it starts at
-    // the 8.5 A baseline (drive_constants.h REGEN_LIMIT_BASELINE_A) at every
-    // power-on even after Save, and is never in a profile. main.cpp sends it to
-    // both VESCs once a raise is allowed and sets it back to 3 A itself on a
-    // suspected battery protection trip, a VESC going silent, or a read-back mismatch.
+    // Regen limit (regen_limit.h): the MOST regen the chair may use. RAM only like
+    // the bench trigger: the 8.5 A baseline (drive_constants.h
+    // REGEN_LIMIT_BASELINE_A) at every power-on even after Save, never in a
+    // profile. The limit actually in force can be lower: the regen controller
+    // follows the pack's resting voltage (a full pack gets 3 A), and after a
+    // suspected battery protection trip it puts this setting itself to 3 A, where
+    // it stays until someone raises it or the chair is power-cycled. Revert,
+    // Defaults and a profile change leave it alone (RaiseLimitedField::reset), so
+    // turning the profile knob cannot undo a trip fallback. DBG BATT (1 Hz) says
+    // what is in force and why.
     RaiseLimitedField regenLimit(registry(), 111,
                                  {regenGroup, "Regen limit per side",
-                                  "Battery charge current each VESC may push back during braking (l_in_current_min, "
-                                  "sent live). Starts at 8.5 A at every power-on. Raise by at most 2.5 A per set; lowering "
-                                  "is unlimited. Falls back to 3 A by itself on a suspected battery trip. Never saved.",
+                                  // Kept short: name + text must fit one discovery packet.
+                                  "Most battery charge current each VESC may push back while braking. 8.5 A at "
+                                  "power-on. Less by itself on a full pack; 3 A after a suspected battery trip, "
+                                  "until raised here or a power cycle. Raise at most 2.5 A per set. Never saved.",
                                   "A", false, /*persistent=*/false},
-                                 common::REGEN_LIMIT_BASELINE_A, common::REGEN_LIMIT_DEFAULT_A,
+                                 common::REGEN_LIMIT_BASELINE_A, common::REGEN_LIMIT_FALLBACK_A,
                                  common::REGEN_LIMIT_MAX_A, common::REGEN_LIMIT_MAX_RAISE_A);
 
     ConfigField<float> wheelHoldBrake(registry(), 112,

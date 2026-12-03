@@ -39,6 +39,18 @@ VESC_SILENT_MS = 1000                       # STATUS_1 older than this on 3 line
 POWER_ON_V, POWER_OFF_V = 40.0, 15.0        # bus above: battery on; every VESC below (~4.8 V standby): off
 CTRL_STALL_MS = 20                          # control ticks are 5 ms apart; a gap over this is a stall
 BOOT_GRACE_S = 15                           # VESC faults/voltages this soon after boot are power-up noise
+REGEN_REMIND_S = 60                         # while the regen limit is below its baseline: say so again this often
+REGEN_UNCONFIRMED_LINES = 3                 # DBG BATT ok=0 this many lines in a row (1 Hz): the VESCs don't hold the limit
+# Why the regen limit in force is below the baseline (DBG BATT why=, src/regen_limit.h).
+REGEN_WHY = {
+    "trip": "suspected battery trip; stays until the setting is raised or a power cycle",
+    "voltage": "pack near full; comes back by itself as it is used",
+    "setting": "the setting was lowered by hand",
+    "vesc-low": "a VESC held less mid-stop; back once the chair is not braking",
+    "verify-failed": "a VESC did not take the limit; retried 3 times, 10 s apart",
+    "no-readback": "a VESC did not answer the read-back; retried",
+    "no-voltage": "no pack voltage yet; the VESCs keep what they hold",
+}
 
 # mc_fault_code (VESC firmware 6.06 datatypes.h)
 FAULTS = ["NONE", "OVER_VOLTAGE", "UNDER_VOLTAGE", "DRV", "ABS_OVER_CURRENT", "OVER_TEMP_FET", "OVER_TEMP_MOTOR",
@@ -60,7 +72,10 @@ ENDS = {
     "COP": re.compile(r"^DBG COP \d+( \S+){5}$"),
     "M": re.compile(r"^DBG M \d+( -?(?:[\d.]+|nan)){15}( -?(?:[\d.]+|nan)){0,2}$"),
     "VESC": re.compile(r" side=[LR]$"), "VVAL": re.compile(r" side=[LR]$"), "VFAULT": re.compile(r" side=[LR]$"),
-    "SYS": re.compile(r" cfg=\d+$"), "BATT": re.compile(r" trips=\d+$"),
+    "SYS": re.compile(r" cfg=\d+$"),
+    # Firmware from 2026-12-02 adds base= ... fndR= after trips=.
+    "BATT": re.compile(r" trips=\d+( base=\S+ set=\S+ curve=\S+ vrest=\S+ ok=[01] why=\S+ wait=\S+ "
+                       r"fndL=-?[\d.]+ fndR=-?[\d.]+)?$"),
     "SENSORS": re.compile(r" layout=(PLUS|CORNER)$"), "CORNER": re.compile(r" auto=\d$"),
     "BOOT": re.compile(r" up=\d+$"), "VESCPROBE": re.compile(r" replies=\d+$"),
     "IO": re.compile(r" seated=\d( glE=\d+/\d+/\d+ glL=\d+/\d+/\d+/\d+"
@@ -357,6 +372,8 @@ class Tracker:
         self.link_up_t = None
         self.up_candidate = None           # (t, uptime) that looked like a restart, awaiting a second reading
         self.link_dropped = False          # a TAP link down since the last uptime reading
+        self.regen = None                  # last DBG BATT with base=: dict(lim, base, why, below, since, said)
+        self.regen_bad = 0                 # DBG BATT lines in a row with ok=0
         self.stats = {"lines": 0, "clipped": 0, "rows": 0, "tap": 0}
 
     # -- helpers
@@ -377,6 +394,7 @@ class Tracker:
         self.stamp_seen = False
         self.vesc_bad = {"L": 0, "R": 0}
         self.power, self.vin_last, self.off_since = None, {}, None   # re-learn the battery state
+        self.regen, self.regen_bad = None, 0                         # the limit starts over at power-on
         ev = [Event(t, "boot", None, why=why, mode=self.mode, at=self.t)]
         if why.startswith("uptime"):
             self.mode, self.row_mode = None, (None, 0)               # re-learn it from the rows
@@ -600,9 +618,12 @@ class Tracker:
             # Testing builds: a disarm that only logged (≤ 1/s per why). why=rail|cop-jump carry raw=
             # (SENSOR_FAULTS_LOG_ONLY), why=seat-empty carries mode=.
             raw, mode = d.get("raw"), d.get("mode")
-            detail = f"raw={raw}" if raw else f"mode={mode}" if mode else ""
+            detail = f"raw={raw}" if raw else f"mode={mode}" if mode else " ".join(
+                f"{k}={v}" for k, v in d.items() if k not in ("_words", "why"))
             return [Event(t, "would-disarm", d.get("why", "?"), raw=raw, mode=mode, detail=detail)]
-        if kind in ("regen-trip", "regen-reset"):
+        if kind in ("regen-trip", "regen-reset", "regen-limit", "regen-correct"):
+            # regen-limit: the limit in force changed (lim= was= base= why=). regen-correct: a VESC
+            # found holding something else was brought to the limit (id= found= to=).
             return [Event(t, kind, None, **fields_of(d))]
         if kind == "stop-guard":
             return [Event(t, "stop-guard", w[0] if w else "?", on=len(w) > 1 and w[1] == "on",
@@ -780,6 +801,8 @@ class Tracker:
         fields = fields_of(d)
         if "refused" in w:
             return [Event(t, "regen-refused", None, **fields)]
+        if "setting" in d and "was" in d:   # DBG REGEN setting=<A> was=<A>: the ceiling was changed by hand
+            return [Event(t, "regen-setting", None, **fields)]
         if "giving-up" in w:
             return [Event(t, "regen-giveup", None, **fields)]
         if "set" in d and "ok" in d:
@@ -789,7 +812,44 @@ class Tracker:
         return []
 
     def _dbg_BATT(self, t, s, whole):
-        return []
+        """The regen limit against its baseline, from the 1 Hz line itself (an event line can be
+        lost on the radio; this one comes again every second). regen-state events: the limit went
+        below the baseline or its reason changed (below=True), is still below (still=True, every
+        REGEN_REMIND_S), or is back (below=False). regen-unconfirmed: the VESCs have not read back
+        the limit for REGEN_UNCONFIRMED_LINES lines."""
+        if not whole:
+            return []
+        d = kv(s)
+        lim, base = fnum(d.get("lim")), fnum(d.get("base"))
+        if lim is None or base is None:
+            return []                       # firmware before 2026-12-02: no baseline to compare with
+        out = []
+        why = d.get("why", "?")
+        below = lim < base - 0.05
+        prev = self.regen
+        info = {"lim": lim, "base": base, "why": why, "wait": d.get("wait", "-"), "set": fnum(d.get("set")),
+                "curve": fnum(d.get("curve")), "vrest": fnum(d.get("vrest"))}
+        if below:
+            changed = prev is None or not prev["below"] or prev["why"] != why or abs(prev["lim"] - lim) > 0.05
+            since = t if prev is None or not prev["below"] else prev["since"]
+            said = prev["said"] if prev and prev["below"] else t
+            if changed:
+                out.append(Event(t, "regen-state", None, below=True, still=False, secs=t - since, **info))
+                said = t
+            elif t - said >= REGEN_REMIND_S:
+                out.append(Event(t, "regen-state", None, below=True, still=True, secs=t - since, **info))
+                said = t
+            self.regen = dict(info, below=True, since=since, said=said)
+        else:
+            if prev is not None and prev["below"]:
+                out.append(Event(t, "regen-state", None, below=False, still=False, secs=t - prev["since"],
+                                 was=prev["lim"], was_why=prev["why"], **info))
+            self.regen = dict(info, below=False, since=t, said=t)
+        ok = d.get("ok")
+        self.regen_bad = self.regen_bad + 1 if ok == "0" and why != "no-voltage" else 0
+        if self.regen_bad == REGEN_UNCONFIRMED_LINES:
+            out.append(Event(t, "regen-unconfirmed", None, rbL=fnum(d.get("rbL")), rbR=fnum(d.get("rbR")), **info))
+        return out
 
     def _dbg_VWRITE(self, t, s, whole):
         # DBG VWRITE <ms> tok=<n> L|R mc|app start|read id= n= <off>:<old>><new>,...

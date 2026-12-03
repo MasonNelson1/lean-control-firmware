@@ -301,8 +301,9 @@ int main() {
         for (size_t offset = 0; offset < length; offset += 4 + payload[offset + 3])
             CHECK(read<uint16_t>(payload + offset) != settings::regenLimit.id);
         CHECK(settings::persistence.save());
-        settings::persistence.load(); // = power-on
-        CHECK(settings::regenLimit.get() == 8.5f);
+        settings::persistence.load(); // Save then Revert: neither stores it nor touches it
+        CHECK(settings::regenLimit.get() == 5.0f);
+        CHECK(settings::regenLimit.set(8.5f));
     });
     test("regen limit: raises of at most 2.5 A per set, lowering unlimited, 3-10 A", [] {
         const auto set = [](float a) {
@@ -319,27 +320,36 @@ int main() {
         CHECK(set(5.1f) == Status::Ok && set(7.6f) == Status::Ok); // float rounding doesn't refuse a 2.5 step
         const float nan = std::nanf("");
         CHECK(set(nan) == Status::Invalid);
-        settings::regenLimit.reset();
+        CHECK(settings::regenLimit.set(8.5f));
     });
     test("regen limit: the firmware's own set (trip fallback) has the same bounds and no raise limit", [] {
-        CHECK(settings::regenLimit.set(common::REGEN_LIMIT_DEFAULT_A) && settings::regenLimit.get() == 3.0f);
+        CHECK(common::REGEN_LIMIT_FALLBACK_A == 3.0f);
+        CHECK(settings::regenLimit.set(common::REGEN_LIMIT_FALLBACK_A) && settings::regenLimit.get() == 3.0f);
         CHECK(settings::regenLimit.set(8.5f) && settings::regenLimit.get() == 8.5f); // +5.5 in one go
         CHECK(!settings::regenLimit.set(2.9f) && !settings::regenLimit.set(10.1f) && !settings::regenLimit.set(std::nanf("")));
         CHECK(settings::regenLimit.get() == 8.5f);
-        settings::regenLimit.reset();
     });
-    test("regen limit: Revert, profile selection and Defaults all put it back to the 8.5 A baseline", [] {
-        const float five = 5.0f;
-        CHECK(settings::regenLimit.update(reinterpret_cast<const uint8_t *>(&five), 4));
+    test("regen limit after a trip (3 A): Revert, Defaults and a profile change do NOT put it back up", [] {
+        // The regen controller put the setting to 3 A after a suspected battery
+        // trip. It must stay there until someone raises it: a turn of the
+        // profile knob (selectProfile) is not that.
+        CHECK(settings::regenLimit.set(common::REGEN_LIMIT_FALLBACK_A));
         settings::persistence.load(); // what Revert runs
-
-        CHECK(settings::regenLimit.get() == 8.5f);
-        CHECK(settings::regenLimit.update(reinterpret_cast<const uint8_t *>(&five), 4));
+        CHECK(settings::regenLimit.get() == 3.0f);
+        settings::registry().defaults(); // the Defaults command
+        CHECK(settings::regenLimit.get() == 3.0f);
         uint8_t payload[Persistence::ProfileCapacity], name[Persistence::ProfileNameSize] = "Regen";
         const size_t length = snapshot(settings::registry(), payload, sizeof(payload));
         CHECK(settings::persistence.writeProfile(4, name, payload, length));
         CHECK(settings::protocol.selectProfile(4));
-        CHECK(settings::regenLimit.get() == 8.5f);
+        CHECK(settings::regenLimit.get() == 3.0f);
+        // Its default (what Describe reports, what power-on starts from) is still the baseline.
+        uint8_t meta[16];
+        Writer out(meta, sizeof(meta));
+        settings::regenLimit.metadata(out);
+        CHECK(read<float>(meta) == 8.5f && read<float>(meta + 4) == 3.0f && read<float>(meta + 8) == 10.0f);
+        CHECK(settings::regenLimit.set(8.5f));
+        settings::persistence.load();
     });
     test("regen limit refused outside DISARM", [] {
         uint8_t data[MaxRequestSize], response[MaxResponseSize];

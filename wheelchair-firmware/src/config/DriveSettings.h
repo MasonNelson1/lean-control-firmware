@@ -52,8 +52,9 @@ namespace settings
     // Wheels-off bench test trigger (bench_test.h). RAM only: never saved to EEPROM
     // or a profile, 0 at every boot, and set back to 0 when the routine ends.
     extern config::EnumField<bench::Request, 2> benchTest;
-    // Regen limit test (regen_limit.h): battery regen current per VESC, amps, as a
-    // positive magnitude. RAM only, 3 A at every boot; raises of at most 2.5 A per set.
+    // Regen limit (regen_limit.h): the most battery regen current per VESC, amps,
+    // as a positive magnitude. RAM only, the 8.5 A baseline at every boot; raises
+    // of at most 2.5 A per set; 3 A after a suspected battery trip.
     extern config::RaiseLimitedField regenLimit;
     // Wheel hold brake (drive_constants.h STOP_GUARD_BRAKE_*): the most brake
     // current a wheel held by the stop-band guard gets, amps. 0 = off (the old

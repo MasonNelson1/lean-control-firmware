@@ -89,7 +89,7 @@ static vescprobe::Reply probeReply;
 static vescapply::Applier vescApplier; // one-shot approved VESC settings write (vesc_apply.h; retired)
 static vescapply::Patcher vescPatcher; // VESC settings writes/reads over Bluetooth (tools/vesc_set.py)
 static vescmon::Monitor vescMonitor;   // read-only GET_VALUES poll + fault watch (vesc_monitor.h)
-static regen::Controller regenControl; // live battery regen limit test (regen_limit.h)
+static regen::Controller regenControl; // battery regen limit: baseline, voltage curve, trip fallback (regen_limit.h)
 static bool vescJobActive() { return vescApplier.active() || vescPatcher.active(); }
 static config::Status vescPatchCommand(uint8_t command, const uint8_t *body, size_t size, bool, config::Writer &out);
 
@@ -1021,9 +1021,11 @@ static void updateDrive()
         idleStopGuards(now);
 }
 
-// Regen limit test (regen_limit.h), every loop: the setting, and per VESC whether
-// it's talking, its input voltage, battery current and fault code. Sends the
-// limits frames and asks for the read-backs the controller wants.
+// Battery regen limit (regen_limit.h), every loop: the setting, and per VESC
+// whether it's talking, its input voltage, battery current and fault code. Sends
+// the limits frames and asks for the read-backs the controller wants. It only
+// ever changes how much the VESCs may charge the battery while braking; it never
+// disarms, brakes or cuts the motors.
 // - Voltage: the newer of STATUS_5 (5 Hz) and COMM_GET_VALUES (each VESC every
 //   200 ms); a reading older than REGEN_SAMPLE_MS counts as none.
 // - Battery current: STATUS_4 (50 Hz), dropped after 100 ms (5 frames missed).
@@ -1035,9 +1037,18 @@ static void updateRegen(uint32_t now)
 {
     regen::Inputs in;
     in.nowMs = now;
+    in.requestedA = settings::regenLimit.get();
     in.disarmed = modeState.current() == DISARM;
-    // ...and never while a Bluetooth VESC write runs: it stores the whole live mcconf.
-    in.applyDone = (!vescapply::VESC_APPLY_ENABLED || vescApplier.finished()) && !vescPatcher.active();
+    // A Bluetooth VESC write stores a motor config with the baseline in it and
+    // reads it back; the controller sends and asks nothing until it is done.
+    in.vescWriteIdle = !vescJobActive();
+    {
+        // That VESC now holds the baseline live, whatever the limit in force is:
+        // have it read again and brought back (takeMotorSetSide is -1 otherwise).
+        const int written = vescPatcher.takeMotorSetSide();
+        if (written >= 0)
+            regenControl.invalidate(written);
+    }
     in.ids[0] = motors.leftId;
     in.ids[1] = motors.rightId;
     for (int i = 0; i < 2; ++i)
@@ -1052,23 +1063,13 @@ static void updateRegen(uint32_t now)
         else if (values)
             in.vin[i] = v.values.inputVoltage;
         if (m.typeFrames[3] && now - m.typeMs[3] <= 100)
+        {
             in.iin[i] = m.inputCurrent;
+            in.iinKnown[i] = true;
+        }
         if (values)
             in.fault[i] = v.values.fault;
     }
-    // The setting starts at the 8.5 A baseline at power-on (drive_constants.h),
-    // before either VESC has been heard from, and the controller refuses a raise
-    // it can't make yet and resets the setting to 3 A. So a raise is only passed
-    // on once it would be accepted (DISARM, no VESC write running, both VESCs
-    // talking, their limits known and no read-back outstanding); until then the
-    // controller is asked for what is already in force. Logged once per raise.
-    const float asked = settings::regenLimit.get();
-    const bool raiseAllowed = in.disarmed && in.applyDone && in.fresh[0] && in.fresh[1] && regenControl.ready();
-    const bool raise = asked > regenControl.target() + regen::MatchA;
-    in.requestedA = (raise && !raiseAllowed) ? regenControl.target() : asked;
-    if (raise && raiseAllowed)
-        telemetry::Telemetry::logf("DBG EVT %lu regen-raise from=%.1f to=%.1f\n", static_cast<unsigned long>(now),
-                                   regenControl.target(), asked);
     const regen::Output out = regenControl.update(in);
     for (int i = 0; i < 2; ++i)
     {
@@ -1080,11 +1081,12 @@ static void updateRegen(uint32_t now)
     }
     if (out.read >= 0)
         vescMonitor.queueUrgent(in.ids[out.read], vescprobe::COMM_GET_MCCONF);
-    if (out.resetField)
-        // To the 3 A fallback, not to the setting's 8.5 A start value: after a
-        // suspected battery trip it stays low until the next power-on or a
-        // deliberate raise. RAM only; the dashboard shows 3 A on its next read.
-        settings::regenLimit.set(common::REGEN_LIMIT_DEFAULT_A);
+    if (out.setField)
+        // After a suspected battery trip the setting itself goes to the 3 A
+        // fallback and stays there until the next power-on or a deliberate raise
+        // (a refused raise puts back what it was). RAM only; the dashboard shows
+        // it on its next read.
+        settings::regenLimit.set(out.fieldA);
     // DBG REGEN / regen-trip lines: queued, never dropped by a busy link.
     while (regenControl.hasLine() && telemetry::Telemetry::hasRoom(strlen(regenControl.line())))
     {
@@ -1102,9 +1104,8 @@ static vescpatch::Gate vescPatchGate()
     g.safetyBrake = safetyBrake;
     g.benchActive = benchRoutine.active();
     g.writerBusy = vescJobActive();
-    // Above the 8.5 A baseline only: a write stores the live limit on the VESC,
-    // and the baseline is what the team wants stored (REGEN_LIMIT_BASELINE_A).
-    g.regenRaised = !regenControl.atOrBelow(common::REGEN_LIMIT_BASELINE_A);
+    // No regen-limit gate: whatever limit is live, a motor-config write stores
+    // the baseline (vesc_patch.h pinRegen), and updateRegen puts the live one back.
     for (int i = 0; i < 2; ++i)
         g.fresh[i] = measuredMotors[i].rpmFrames != 0 && now - measuredMotors[i].lastRpmMs <= vescpatch::FreshMs;
     g.rpmLeft = measuredMotors[0].erpm / VESC_ERPM_PER_WHEEL_RPM;
@@ -1352,7 +1353,7 @@ static void publishTelemetry()
         // DBG M samples iinL/iinR at 20 Hz (between frames), DBG VESC's iinpk is the
         // largest magnitude either way (an acceleration in the same second hides the
         // stop), and its vin is one 1 Hz sample: none keeps the regen peak.
-        char line[220];
+        char line[280]; // about 190 bytes with every field
         regenControl.statusLine(line, sizeof(line), now);
         telemetry::Telemetry::logf("%s", line);
         break;
@@ -1452,9 +1453,13 @@ void loop()
                 // Every motor config read (the regen read-backs and the periodic probe)
                 // also tells the regen limit test what each VESC holds.
                 const int side = probeReply.fromId == motors.leftId ? 0 : probeReply.fromId == motors.rightId ? 1 : -1;
-                if (probeReply.crcOk)
-                    regenControl.onMcconf(side, probeReply.data, probeReply.len, millis());
-                logProbeReply();
+                // A read-back the regen controller asked for is reported in its
+                // own DBG REGEN line; only the periodic probe's replies are also
+                // streamed as a DBG VCONF dump (about 1.5 kB of radio each).
+                const bool regenAsked =
+                    probeReply.crcOk && regenControl.onMcconf(side, probeReply.data, probeReply.len, millis());
+                if (!regenAsked)
+                    logProbeReply();
             }
             probeReply.done = false;
         }

@@ -4,6 +4,8 @@
 #include <string.h>
 #include <math.h>
 
+#include "drive_constants.h"
+
 // ============================================================
 // VESC settings over Bluetooth: the pure parts (no hardware; unit-tested in
 // tests/native/vesc_patch_test.cpp). tools/vesc_set.py builds the requests;
@@ -17,6 +19,14 @@
 // can't clobber anything), patches, SETs the whole config, re-GETs and checks
 // that the read-back equals what it sent. SET_MCCONF/SET_APPCONF store to the
 // VESC's flash: a change stays until it is reverted.
+//
+// The battery regen limit (l_in_current_min) is the one field the Teensy itself
+// changes on the VESCs while it runs, without storing it (regen_limit.h: voltage
+// curve, trip fallback). A motor-config write stores the WHOLE config, so it
+// would store whatever that limit happens to be. It never does: every motor
+// config goes out with the baseline in that field (pinRegen below), and a
+// request can name the field only to store exactly the baseline. main.cpp then
+// has the regen controller read that VESC again and put the live limit back.
 //
 // Only the allowlisted fields below can be written, within their bounds. The
 // laptop tool (tools/vesc_set.py ALLOW) carries the same table with the reason
@@ -61,7 +71,7 @@ enum class Result : uint8_t
   SafetyBrake = 13, // the safety brake is latched (DISARM blinking): press DISARM first
   Idle = 14,        // nothing has run since boot
   Malformed = 15,   // the request doesn't parse
-  RegenRaised = 16, // the live regen-limit test holds a raised limit: set "regen" 3 first (it would be stored)
+  RegenRaised = 16, // not returned since 2026-12-02 (a write now always stores the baseline regen limit); the number stays taken
 };
 
 inline const char *resultName(Result r)
@@ -236,7 +246,7 @@ inline const Field *allowlist(size_t &count)
       {"l_current_max", true, 8, Type::F32Auto, 0, 5.0f, 40.0f},
       {"l_current_min", true, 12, Type::F32Auto, 0, -30.0f, -10.0f},
       {"l_in_current_max", true, 16, Type::F32Auto, 0, 5.0f, 30.0f},
-      {"l_in_current_min", true, 20, Type::F32Auto, 0, -10.0f, -1.0f},
+      {"l_in_current_min", true, 20, Type::F32Auto, 0, -8.5f, -8.5f}, // pinned to the baseline (pinRegen)
       // mcconf: hall interpolation
       {"foc_hall_interp_erpm", true, 227, Type::F32Auto, 0, 100.0f, 2000.0f},
       // appconf
@@ -256,6 +266,10 @@ constexpr uint16_t AbsCurrentMaxOff = 28; // mcconf l_abs_current_max, float32_a
 constexpr uint16_t CurrentMaxOff = 8;
 constexpr uint16_t CurrentMinOff = 12;
 constexpr uint16_t StatusMsgsR1Off = 17;
+constexpr uint16_t InCurrentMinOff = 20; // mcconf l_in_current_min, float32_auto (written by pinRegen)
+// The allowlist row above carries the baseline as a plain number (the laptop
+// tool's test reads the table as text); this keeps it tied to the constant.
+static_assert(common::REGEN_LIMIT_BASELINE_A == 8.5f, "update l_in_current_min's bounds in allowlist() and tools/vesc_set.py ALLOW");
 
 inline const Field *findField(bool motor, uint16_t off, uint8_t len)
 {
@@ -361,6 +375,23 @@ inline Result applyCas(const Request &r, const uint8_t *live, uint16_t len, uint
   return Result::Ok;
 }
 
+// A motor config is only ever stored with the baseline regen limit in it,
+// whatever the VESC holds live (the Teensy's limit in force: voltage curve,
+// trip fallback, a test value). Writes it into target (config bytes, no command
+// byte). Returns true when the request itself names the field: that is the
+// deliberate "store the baseline" write, which must go out even when the live
+// value already equals it, because live is RAM and says nothing about flash.
+inline bool pinRegen(const Request &r, uint8_t *target)
+{
+  if (!r.motor)
+    return false;
+  putFloat32Auto(-common::REGEN_LIMIT_BASELINE_A, target + InCurrentMinOff);
+  for (uint8_t k = 0; k < r.n; ++k)
+    if (r.e[k].off == InCurrentMinOff)
+      return true;
+  return false;
+}
+
 // True when the patch changes nothing (every value equals its expect).
 inline bool noChange(const Request &r)
 {
@@ -377,7 +408,6 @@ struct Gate
   bool safetyBrake = false;
   bool benchActive = false;
   bool writerBusy = false; // a VESC write or read job (vesc_apply.h) is running
-  bool regenRaised = false; // regen_limit.h: a VESC may hold a limit above the 8.5 A baseline in RAM
   bool fresh[2] = {false, false}; // each VESC's STATUS_1 is younger than FreshMs (0 = left)
   float rpmLeft = 0, rpmRight = 0;
 };
@@ -395,8 +425,6 @@ inline Result gate(const Request &r, const Gate &g)
     return Result::StatusStale;
   if (!g.disarmed)
     return Result::NotDisarmed;
-  if (g.regenRaised)
-    return Result::RegenRaised;
   if (g.safetyBrake)
     return Result::SafetyBrake;
   if (!(fabsf(g.rpmLeft) < StillRpm && fabsf(g.rpmRight) < StillRpm))

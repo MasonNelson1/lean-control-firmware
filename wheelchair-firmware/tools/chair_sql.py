@@ -57,12 +57,21 @@ Tables (SQLite, in memory, rebuilt on every call):
          k (p press, b bounce, g glitch), mode, imL/imR (motor A), iinL/iinR (battery A),
          rpmL/rpmR, vin: what the chair was doing when the pulse started
   evt    'DBG EVT' events: time_ms, kind (btn, select, mode, rail-disarm, cop-jump, cal-press,
-         cal-end, profile, settings, regen-trip, regen-reset), detail
-  batt   1 Hz 'DBG BATT' (regen limit test): lim (regen limit per side in force, A), rbL/rbR
+         cal-end, profile, settings, regen-trip, regen-reset, regen-limit (the regen limit in force
+         changed: lim= was= base= why=), regen-correct (a VESC found holding something else was
+         brought to it: id= found= to=)), detail
+  batt   1 Hz 'DBG BATT' (battery regen limit): lim (regen limit per side in force, A), rbL/rbR
          (l_in_current_min read back, A, -1 none), iinMinL/R (most negative battery current this
          second = peak regen, A), vinMaxL/R (highest input voltage this second), vmin2s (trip
          reference: bus minimum over the last 2 s at rest or in regen, discharge sag excluded),
-         trips (suspected protection trips since boot)
+         trips (suspected protection trips since boot). Firmware from 2026-12-02 (NULL before):
+         base (the baseline, 8.5 A), setting (the "Regen limit per side" setting: the ceiling),
+         curve (what the pack's resting voltage allows, A, -1 not known yet), vrest (resting
+         voltage, V, 0 not known yet), ok (1 = both VESCs read back holding lim), why (what limits
+         it: base, setting, voltage, trip, vesc-low, verify-failed, no-readback, no-voltage),
+         wait (what a raise is waiting for, - nothing), fndL/fndR (what each VESC held when first
+         read after power-up or after it went silent: its flash value if it had just powered up).
+         Rise per amp in a stop: (MAX(vinMaxL, vinMaxR) - vrest) / -MIN(iinMinL, iinMinR)
 Output is capped at 80 rows; aggregate with GROUP BY CAST(s/N AS INT) for trends.
 """
 
@@ -121,7 +130,9 @@ KV = {
         ("btFree", ["btFree"]), ("cfg", ["cfg"])]),
     "DBG BATT ": ("batt", 9, [
         ("lim", ["lim"]), ("rbL", ["rbL"]), ("rbR", ["rbR"]), ("iinMinL", ["iinMinL"]), ("iinMinR", ["iinMinR"]),
-        ("vinMaxL", ["vinMaxL"]), ("vinMaxR", ["vinMaxR"]), ("vmin2s", ["vmin2s"]), ("trips", ["trips"])]),
+        ("vinMaxL", ["vinMaxL"]), ("vinMaxR", ["vinMaxR"]), ("vmin2s", ["vmin2s"]), ("trips", ["trips"]),
+        ("base", ["base"]), ("set", ["setting"]), ("curve", ["curve"]), ("vrest", ["vrest"]), ("ok", ["ok"]),
+        ("why", ["why"]), ("wait", ["wait"]), ("fndL", ["fndL"]), ("fndR", ["fndR"])]),
     "DBG IO ": ("io", 8, [
         ("spd", ["spdPos", "spdRaw", "spdState"], slash(3)), ("prof", ["profPos", "profRaw", "profState"], slash(3)),
         ("btn", ["btnLean", "btnRemote", "btnDisarm", "btnCal"], buttons), ("pend", ["pend"]), ("act", ["act"]),

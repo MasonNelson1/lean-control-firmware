@@ -52,7 +52,7 @@ class Allowlist(unittest.TestCase):
             self.assertEqual((float(f.lo), float(f.hi)), (float(lo), float(hi)), name)
         for name, off in re.findall(r"constexpr uint16_t (\w+)Off = (\d+);", src):
             want = {"AbsCurrentMax": "l_abs_current_max", "CurrentMax": "l_current_max", "CurrentMin": "l_current_min",
-                    "StatusMsgsR1": "can_status_msgs_r1"}[name]
+                    "StatusMsgsR1": "can_status_msgs_r1", "InCurrentMin": "l_in_current_min"}[name]
             self.assertEqual(vs.field(want).off, int(off))
 
     def test_no_motor_parameters(self):
@@ -102,10 +102,17 @@ class Encoding(unittest.TestCase):
         with self.assertRaises(ValueError):
             vs.encode(vs.field("can_status_msgs_r1"), "300")
 
+    def test_regen_limit_is_pinned_to_the_firmware_baseline(self):
+        with open(os.path.join(ROOT, "src", "drive_constants.h"), encoding="utf-8") as f:
+            base = float(re.search(r"REGEN_LIMIT_BASELINE_A = ([\d.]+)f;", f.read())[1])
+        self.assertEqual(vs.ALLOW["l_in_current_min"], ("mcconf", -base, -base))
+        self.assertEqual(vs.STORE_ALWAYS, {"l_in_current_min"})
+        vs.check_bounds(vs.field("l_in_current_min"), -8.5)
+        for other in (-10.0, -8.6, -8.4, -3.0, -1.0, 0.0):
+            with self.assertRaises(ValueError):
+                vs.check_bounds(vs.field("l_in_current_min"), other)
+
     def test_bounds_and_rules(self):
-        vs.check_bounds(vs.field("l_in_current_min"), -10.0)
-        with self.assertRaises(ValueError):
-            vs.check_bounds(vs.field("l_in_current_min"), -10.5)
         with self.assertRaises(ValueError):
             vs.check_bounds(vs.field("s_pid_ramp_erpms_s"), 0.0)
         vs.check_rules("mcconf", {"l_abs_current_max": 49.03, "l_current_min": -24.0, "l_current_max": 32.68})
@@ -143,6 +150,7 @@ class FakeChair:
         self.conf = {(s, k): bytearray(conf[k]) for s in "LR" for k in vs.KINDS}
         self.token, self.st, self.lose_next_reply, self.before_patch = 0, None, False, None
         self.patches = 0
+        self.entries = []   # (side, kind, offset, expect, value) of every patch entry received
 
     def request(self, command, body=b"", read_only=None, limit=cc.MAX_REQUEST):
         self.assertSize(body, limit)
@@ -166,11 +174,15 @@ class FakeChair:
             self.patches += 1
             if self.before_patch:
                 self.before_patch(self)
+            self.entries += [(side, kind, o, bytes(e), bytes(v)) for o, _, e, v in entries]
             if any(conf[o:o + ln] != e for o, ln, e, _ in entries):
                 result = vs.RESULTS.index("stale")
             else:
                 for o, ln, _, v in entries:
                     conf[o:o + ln] = v
+                if kind == "mcconf":   # vesc_patch.h pinRegen: every motor config is stored with the baseline
+                    f = vs.field("l_in_current_min")
+                    conf[f.off:f.off + 4] = struct.pack(">f", -8.5)
         self.st = (self.token, result, body[0], body[1], [(o, ln, bytes(conf[o:o + ln])) for o, ln, _, _ in entries])
         if self.lose_next_reply:
             self.lose_next_reply = False
@@ -212,12 +224,76 @@ class EndToEnd(unittest.TestCase):
         vs.SNAPSHOTS = self._snapshots
         shutil.rmtree(self.tmp)
 
-    def run_plan(self, wanted):
+    def run_plan(self, wanted, store=frozenset()):
         out = io.StringIO()
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
-            plan = vs.plan_changes(self.chair, wanted)
+            plan = vs.plan_changes(self.chair, wanted, store=store)
             code = vs.run_plan(self.args, self.chair, plan, "test")
         return code, out.getvalue()
+
+    def set_regen_live(self, value):
+        f = vs.field("l_in_current_min")
+        for side in "LR":
+            self.fake.conf[(side, "mcconf")][f.off:f.off + 4] = struct.pack(">f", value)
+
+    def test_storing_the_regen_baseline_is_written_even_when_live_already_reads_it(self):
+        # The Teensy set -8.5 A in the VESCs' RAM with a non-storing frame: live reads -8.5, flash
+        # still holds -3. `set l_in_current_min=-8.5` must write anyway.
+        self.set_regen_live(-8.5)
+        out = io.StringIO()
+        self.args.assignments, self.args.left, self.args.right = ["l_in_current_min=-8.5"], False, False
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out), \
+                unittest.mock.patch.object(vs.cc, "Link", lambda *a, **k: self.fake):
+            code = vs.cmd_set(self.args)
+        self.assertEqual((code, self.fake.patches), (0, 2), out.getvalue())
+        f = vs.field("l_in_current_min")
+        self.assertEqual([(s, k, o, e, v) for s, k, o, e, v in self.fake.entries],
+                         [(s, "mcconf", f.off, struct.pack(">f", -8.5), struct.pack(">f", -8.5)) for s in "LR"])
+        self.assertIn("-8.5 -> -8.5", out.getvalue())
+        self.assertIn("live -> stored", out.getvalue())
+        self.assertIn("written and verified", out.getvalue())
+
+    def test_storing_the_regen_baseline_from_any_live_limit(self):
+        # Full pack or a trip hold: the Teensy holds the VESCs at -3 A live. The store still works
+        # (compare-and-swap on the live -3) and what is stored is -8.5.
+        self.assertEqual(self.fake.value("L", "l_in_current_min"), -3.0)
+        code, out = self.run_plan({s: {"l_in_current_min": "-8.5"} for s in "LR"}, store=vs.STORE_ALWAYS)
+        self.assertEqual((code, self.fake.patches), (0, 2), out)
+        self.assertIn("-3 -> -8.5", out)
+        self.assertEqual(self.fake.value("R", "l_in_current_min"), -8.5)
+
+    def test_only_the_baseline_can_be_asked_for(self):
+        self.args.assignments, self.args.left, self.args.right = ["l_in_current_min=-5"], False, False
+        with self.assertRaises(SystemExit) as cm:
+            vs.cmd_set(self.args)
+        self.assertIn("outside -8.5 .. -8.5", str(cm.exception))
+        self.assertEqual(self.fake.patches, 0)
+
+    def test_another_field_stores_the_baseline_too_and_says_so(self):
+        code, out = self.run_plan({"L": {"s_pid_kp": "0.006"}})
+        self.assertEqual(code, 0, out)
+        self.assertEqual(self.fake.value("L", "l_in_current_min"), -8.5)   # was -3 live
+        self.assertEqual(self.fake.value("R", "l_in_current_min"), -3.0)   # not written
+        self.assertIn("Stored regen limit (l_in_current_min): the -8.5 A baseline", out)
+
+    def test_revert_never_puts_back_a_snapshot_regen_limit(self):
+        # A snapshot taken on 2026-12-01 holds l_in_current_min = -3 (the live value then).
+        code, out = self.run_plan({s: {"s_pid_kp": "0.005"} for s in "LR"})
+        snaps = os.listdir(self.tmp)
+        self.set_regen_live(-6.0)   # today the Teensy holds something else live
+        self.args.snapshot = os.path.join(self.tmp, snaps[0])
+        self.args.left = self.args.right = False
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out), \
+                unittest.mock.patch.object(vs.cc, "Link", lambda *a, **k: self.fake):
+            code = vs.cmd_revert(self.args)
+        self.assertEqual(code, 0, out.getvalue())
+        self.assertIn("l_in_current_min: the snapshot holds -3", out.getvalue())
+        f = vs.field("l_in_current_min")
+        self.assertFalse([e for e in self.fake.entries if e[2] == f.off])   # never named in a patch
+        for s in "LR":
+            self.assertEqual(self.fake.value(s, "s_pid_kp"), struct.unpack(">f", struct.pack(">f", 0.004))[0])
+            self.assertEqual(self.fake.value(s, "l_in_current_min"), -8.5)  # stored with the kp write
 
     def test_set_both_sides_snapshot_and_readback(self):
         code, out = self.run_plan({s: {"s_pid_kp": "0.005", "can_status_msgs_r1": "31"} for s in "LR"})
@@ -239,13 +315,17 @@ class EndToEnd(unittest.TestCase):
         # Revert puts back exactly the snapshot's bytes.
         self.args.snapshot = os.path.join(self.tmp, snaps[0])
         self.args.left = self.args.right = False
-        before = {k: bytes(v) for k, v in FakeChair().conf.items()}
+        before = {k: bytearray(v) for k, v in FakeChair().conf.items()}
+        f = vs.field("l_in_current_min")
+        for key in before:   # every motor-config write left the baseline regen limit behind
+            if key[1] == "mcconf":
+                before[key][f.off:f.off + 4] = struct.pack(">f", -8.5)
         out = io.StringIO()
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out), \
                 unittest.mock.patch.object(vs.cc, "Link", lambda *a, **k: self.fake):
             vs.cmd_revert(self.args)
         for key, conf in self.fake.conf.items():
-            self.assertEqual(bytes(conf), before[key], key)
+            self.assertEqual(bytes(conf), bytes(before[key]), key)
 
     def test_dry_run_writes_nothing(self):
         self.args.yes = False

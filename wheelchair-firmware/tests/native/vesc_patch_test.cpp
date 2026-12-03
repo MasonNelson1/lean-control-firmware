@@ -253,10 +253,11 @@ int main()
     assert(check(request(0, true, {f32Entry(mcL, CurrentMinOff, -25.0f)})) == Result::OutOfBounds);
     assert(check(request(0, true, {f32Entry(mcL, CurrentMaxOff, 32.68f)})) == Result::Ok);
     assert(check(request(0, true, {f32Entry(mcL, CurrentMaxOff, 33.0f)})) == Result::OutOfBounds);
-    // l_in_current_min: magnitude 1..10 A.
-    assert(check(request(0, true, {f32Entry(mcL, 20, -10.0f)})) == Result::Ok);
-    assert(check(request(0, true, {f32Entry(mcL, 20, -10.5f)})) == Result::OutOfBounds);
-    assert(check(request(0, true, {f32Entry(mcL, 20, 0.0f)})) == Result::OutOfBounds);
+    // l_in_current_min: pinned to the 8.5 A baseline. Nothing else can be stored.
+    assert(InCurrentMinOff == 20 && common::REGEN_LIMIT_BASELINE_A == 8.5f);
+    assert(check(request(0, true, {f32Entry(mcL, InCurrentMinOff, -8.5f)})) == Result::Ok);
+    for (float other : {-10.0f, -8.6f, -8.4f, -3.0f, -1.0f, 0.0f, 8.5f})
+      assert(check(request(0, true, {f32Entry(mcL, InCurrentMinOff, other)})) == Result::OutOfBounds);
     // Not on the allowlist: l_abs_current_max itself, a hall-table byte.
     assert(check(request(0, true, {f32Entry(mcL, AbsCurrentMaxOff, 60.0f)})) == Result::NotAllowed);
     assert(check(request(0, true, {u8Entry(mcL, 115, 3)})) == Result::NotAllowed);
@@ -291,6 +292,34 @@ int main()
     assert(memcmp(target, mcL, 325) == 0 && memcmp(target + 333, mcL + 333, McConfBytes - 333) == 0);
     assert(applyCas(ok, mcL, McConfBytes - 1, target, &bad) == Result::BadLength);
     assert(!noChange(ok) && noChange(request(0, true, {f32Entry(mcL, 325, getFloat32Auto(mcL + 325))})));
+  }
+
+  // ---- pinRegen: whatever regen limit the VESC holds live (the real configs
+  // hold -3 A; the Teensy may have set anything from -3 to -10), a motor config
+  // is stored with the baseline in it. Nothing else in the config moves.
+  {
+    assert(getFloat32Auto(mcL + InCurrentMinOff) == -3.0f);
+    for (float live : {-3.0f, -5.5f, -8.5f, -10.0f})
+    {
+      uint8_t conf[McConfBytes], target[McConfBytes];
+      memcpy(conf, mcL, McConfBytes);
+      putFloat32Auto(live, conf + InCurrentMinOff);
+      const Request kp = request(0, true, {f32Entry(conf, 325, 0.006f)});
+      assert(applyCas(kp, conf, McConfBytes, target, nullptr) == Result::Ok);
+      assert(!pinRegen(kp, target)); // the request does not name it
+      assert(getFloat32Auto(target + InCurrentMinOff) == -8.5f && getFloat32Auto(target + 325) == 0.006f);
+      assert(memcmp(target, conf, InCurrentMinOff) == 0);
+      assert(memcmp(target + InCurrentMinOff + 4, conf + InCurrentMinOff + 4, 325 - InCurrentMinOff - 4) == 0);
+      assert(memcmp(target + 329, conf + 329, McConfBytes - 329) == 0);
+      // Naming it (vesc_set.py set l_in_current_min=-8.5) is the deliberate store.
+      const Request store = request(0, true, {f32Entry(conf, InCurrentMinOff, -8.5f)});
+      assert(applyCas(store, conf, McConfBytes, target, nullptr) == Result::Ok && pinRegen(store, target));
+      assert(getFloat32Auto(target + InCurrentMinOff) == -8.5f);
+    }
+    // An app config has no such field: untouched.
+    uint8_t app[AppConfBytes];
+    memcpy(app, appL, AppConfBytes);
+    assert(!pinRegen(request(0, false, {u8Entry(appL, StatusMsgsR1Off, 31)}), app) && memcmp(app, appL, AppConfBytes) == 0);
   }
 
   // ---- gate.
@@ -340,8 +369,13 @@ int main()
     const std::vector<uint8_t> sent = reassemble(bus.sent, 26);
     assert(sent.size() == McConfBytes + 1 && sent[0] == vescapply::COMM_SET_MCCONF);
     assert(getFloat32Auto(&sent[1] + 325) == 0.006f);
-    assert(memcmp(&sent[1], REAL_MCCONF_26 + 1, 325) == 0); // everything else as read
+    // The VESC held -3 A of regen live; what is stored is the baseline.
+    assert(getFloat32Auto(REAL_MCCONF_26 + 1 + InCurrentMinOff) == -3.0f);
+    assert(getFloat32Auto(&sent[1] + InCurrentMinOff) == -8.5f);
+    assert(memcmp(&sent[1], REAL_MCCONF_26 + 1, InCurrentMinOff) == 0); // everything else as read
+    assert(memcmp(&sent[1] + InCurrentMinOff + 4, REAL_MCCONF_26 + 1 + InCurrentMinOff + 4, 325 - InCurrentMinOff - 4) == 0);
     assert(memcmp(&sent[1] + 329, REAL_MCCONF_26 + 1 + 329, McConfBytes - 329) == 0);
+    assert(p.takeMotorSetSide() == -1); // not while the job runs
     const CAN_message_t &proc = bus.sent.back();
     assert(((proc.id >> 8) & 0xFF) == vescprobe::CAN_PROCESS_RX_BUFFER &&
            ((proc.buf[4] << 8) | proc.buf[5]) == vescprobe::crc16(sent.data(), sent.size()));
@@ -355,6 +389,8 @@ int main()
     back[1 + 280] ^= 0x55; // a boot-measured current offset changed: ignored, as in the boot apply
     assert(p.onReply(reply(26, back.data(), back.size())));
     assert(!p.active() && p.result() == Result::Ok && p.takeWritten() && !p.takeWritten());
+    // main.cpp has the regen controller read the right VESC again: once.
+    assert(p.takeMotorSetSide() == 1 && p.takeMotorSetSide() == -1);
     uint8_t st[64];
     config::Writer w(st, sizeof(st));
     p.status(w);
@@ -365,6 +401,7 @@ int main()
     const std::string log = Serial1.output;
     assert(log.find("DBG VWRITE 1000 tok=1 R mc start id=26 n=1 325:3b83126f>3bc49ba6") != std::string::npos);
     assert(count(log, "tok=1 cas-ok") == 1 && count(log, "tok=1 send bytes=484") == 1 && count(log, "tok=1 acked") == 1);
+    assert(count(log, "tok=1 regen-baseline live=-3.0 stored=-8.5\n") == 1);
     assert(count(log, "tok=1 done result=ok why=written and verified\n") == 1);
   }
 
@@ -426,12 +463,18 @@ int main()
     config::Writer w(st, sizeof(st));
     p.status(w);
     assert(st[0] == 0 && st[1] == (uint8_t)Result::Idle);
-    // Same value as live: verified without a SET.
+    // Same value as live on a VESC that holds the baseline regen limit: verified without a SET.
+    std::vector<uint8_t> at85(REAL_MCCONF_2, REAL_MCCONF_2 + sizeof(REAL_MCCONF_2));
+    putFloat32Auto(-8.5f, at85.data() + 1 + InCurrentMinOff);
     assert(p.start(request(0, true, {f32Entry(mcL, 325, 0.004f)}), stillDisarmed(), 2, 26) == Result::Running);
     assert(p.start(request(0, true, {f32Entry(mcL, 325, 0.004f)}), stillDisarmed(), 2, 26) == Result::Busy);
     run(p, bus);
-    assert(p.onReply(reply(2, REAL_MCCONF_2, sizeof(REAL_MCCONF_2))));
-    assert(p.result() == Result::Ok && bus.sent.size() == 1 && !p.takeWritten());
+    assert(p.onReply(reply(2, at85.data(), at85.size())));
+    assert(p.result() == Result::Ok && bus.sent.size() == 1 && !p.takeWritten() && p.takeMotorSetSide() == -1);
+    Serial1.output.clear();
+    p.flushLog();
+    assert(Serial1.output.find("already holds these values; nothing written") != std::string::npos);
+    bus.sent.clear();
     // A read: app config, any mode.
     Gate armed = stillDisarmed();
     armed.disarmed = false;
@@ -450,6 +493,59 @@ int main()
     bus.sent.clear();
     run(p, bus, true, 2000);
     assert(p.result() == Result::NoReply && bus.sent.size() == 3);
+  }
+
+  // ---- Patcher: "vesc_set.py set l_in_current_min=-8.5" is always written, even
+  // when the VESC already holds -8.5 A live: live is RAM (the Teensy may have
+  // set it with a non-storing frame) and says nothing about what flash holds.
+  for (float live : {-8.5f, -3.0f})
+  {
+    VescBus bus;
+    vescapply::Patcher p;
+    std::vector<uint8_t> conf(REAL_MCCONF_2, REAL_MCCONF_2 + sizeof(REAL_MCCONF_2));
+    putFloat32Auto(live, conf.data() + 1 + InCurrentMinOff);
+    const Request store = request(0, true, {f32Entry(conf.data() + 1, InCurrentMinOff, -8.5f)});
+    assert(p.start(store, stillDisarmed(), 2, 26) == Result::Running);
+    run(p, bus);
+    assert(p.onReply(reply(2, conf.data(), conf.size())));
+    bus.sent.clear();
+    run(p, bus);
+    const std::vector<uint8_t> sent = reassemble(bus.sent, 2);
+    assert(sent.size() == McConfBytes + 1 && sent[0] == vescapply::COMM_SET_MCCONF);
+    assert(getFloat32Auto(&sent[1] + InCurrentMinOff) == -8.5f);
+    assert(memcmp(&sent[1], conf.data() + 1, InCurrentMinOff) == 0);
+    assert(memcmp(&sent[1] + InCurrentMinOff + 4, conf.data() + 1 + InCurrentMinOff + 4, McConfBytes - InCurrentMinOff - 4) == 0);
+    const uint8_t ack[] = {vescapply::COMM_SET_MCCONF};
+    assert(p.onReply(reply(2, ack, 1)));
+    run(p, bus);
+    std::vector<uint8_t> back = conf;
+    memcpy(back.data() + 1, &sent[1], McConfBytes);
+    assert(p.onReply(reply(2, back.data(), back.size())));
+    assert(p.result() == Result::Ok && p.takeWritten() && p.takeMotorSetSide() == 0);
+  }
+
+  // ---- Patcher: an app-config write stores no motor config: nothing for the regen controller to re-read.
+  {
+    VescBus bus;
+    vescapply::Patcher p;
+    assert(p.start(request(0, false, {u8Entry(appL, StatusMsgsR1Off, 31)}), stillDisarmed(), 2, 26) == Result::Running);
+    run(p, bus);
+    assert(p.onReply(reply(2, REAL_APPCONF_2, sizeof(REAL_APPCONF_2))));
+    bus.sent.clear();
+    run(p, bus);
+    const std::vector<uint8_t> sent = reassemble(bus.sent, 2);
+    assert(sent.size() == AppConfBytes + 1 && sent[0] == vescapply::COMM_SET_APPCONF);
+    assert(sent[1 + StatusMsgsR1Off] == 31 && memcmp(&sent[1], appL, StatusMsgsR1Off) == 0);
+    const uint8_t ack[] = {vescapply::COMM_SET_APPCONF};
+    assert(p.onReply(reply(2, ack, 1)));
+    run(p, bus);
+    std::vector<uint8_t> back(REAL_APPCONF_2, REAL_APPCONF_2 + sizeof(REAL_APPCONF_2));
+    back[1 + StatusMsgsR1Off] = 31;
+    assert(p.onReply(reply(2, back.data(), back.size())));
+    assert(p.result() == Result::Ok && p.takeMotorSetSide() == -1);
+    Serial1.output.clear();
+    p.flushLog();
+    assert(Serial1.output.find("regen-baseline") == std::string::npos);
   }
 
   printf("vesc_patch: all checks passed\n");

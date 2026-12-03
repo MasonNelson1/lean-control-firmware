@@ -484,6 +484,8 @@ public:
       payload[0] = req_.motor ? COMM_SET_MCCONF : COMM_SET_APPCONF;
       memcpy(payload + 1, target_, n);
       sender_.start(id_, payload, n + 1);
+      if (req_.motor)
+        motorSetSide_ = req_.side; // its live regen limit is the baseline from here on
       waitSince_ = millis();
       step_ = Step::WaitSet;
       log("DBG VWRITE %lu tok=%u send bytes=%u\n", (unsigned long)millis(), token_, n + 1);
@@ -555,11 +557,18 @@ public:
         finish(rules, "patched config breaks a bound or cross-field rule; nothing written");
         return true;
       }
-      if (memcmp(target_, live_, n) == 0)
+      // The regen limit the VESC holds live is the Teensy's limit in force, not
+      // a setting to keep: the stored config always carries the baseline.
+      const float liveRegen = req_.motor ? vescpatch::getFloat32Auto(live_ + vescpatch::InCurrentMinOff) : 0.0f;
+      const bool storeRegen = vescpatch::pinRegen(req_, target_);
+      if (memcmp(target_, live_, n) == 0 && !storeRegen)
       {
         finish(Result::Ok, "already holds these values; nothing written");
         return true;
       }
+      if (req_.motor)
+        log("DBG VWRITE %lu tok=%u regen-baseline live=%.1f stored=%.1f\n", (unsigned long)millis(), token_, liveRegen,
+            -common::REGEN_LIMIT_BASELINE_A);
       log("DBG VWRITE %lu tok=%u cas-ok\n", (unsigned long)millis(), token_);
       step_ = Step::Send;
     }
@@ -619,6 +628,18 @@ public:
 
   uint8_t token() const { return token_; }
   vescpatch::Result result() const { return active() ? vescpatch::Result::Running : result_; }
+  // The side (0 left, 1 right) whose motor config a job sent to its VESC, once,
+  // after that job has ended; -1 otherwise. That VESC now holds the baseline
+  // regen limit live (vesc_patch.h pinRegen), so main.cpp has the regen
+  // controller read it again and put the limit in force back.
+  int takeMotorSetSide()
+  {
+    if (active())
+      return -1;
+    const int side = motorSetSide_;
+    motorSetSide_ = -1;
+    return side;
+  }
   // True once after a verified write (main.cpp blinks the mode LEDs).
   bool takeWritten()
   {
@@ -697,6 +718,7 @@ private:
   Step step_ = Step::Idle;
   uint8_t tries_ = 0;
   bool setAcked_ = false, written_ = false;
+  int motorSetSide_ = -1;
   uint32_t waitSince_ = 0;
   uint8_t observed_[vescpatch::MaxEntries][vescpatch::MaxEntryBytes] = {};
   uint8_t live_[vescpatch::McConfBytes] = {};

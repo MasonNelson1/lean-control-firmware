@@ -22,6 +22,18 @@ DBG VWRITE line.
 SET_MCCONF / SET_APPCONF STORE TO THE VESC'S FLASH: a change stays across power
 cycles until it is changed back (`revert` a snapshot). Only the fields in ALLOW
 can be written, within their bounds; motor parameters never.
+
+The battery regen limit (l_in_current_min) is different from every other field:
+the Teensy changes it on the VESCs while it runs, without storing it (pack
+voltage, a trip fallback; src/regen_limit.h). So the value read live is the limit
+in force right now, not what the VESC's flash holds. Two rules follow, both
+enforced by the firmware (src/vesc_patch.h pinRegen):
+  - every motor-config write stores the 8.5 A baseline in that field, whatever
+    is live, and the Teensy puts the live limit back within a second;
+  - `set l_in_current_min=-8.5` is the one value this tool can ask for, and it is
+    always written, even when the live value already reads -8.5 (that is how the
+    baseline gets into flash). What a VESC powers up with shows as fndL/fndR in
+    DBG BATT (chair_status.py: "first read").
 """
 
 import argparse
@@ -61,7 +73,8 @@ EXPLAIN = {
     "aborted": "the chair left DISARM or a wheel moved before the write; nothing written",
     "bad-length": "the VESC's config isn't the firmware 6.06 size; nothing written",
     "safety-brake": "the safety brake is holding the wheels (DISARM blinking); press DISARM first",
-    "regen-raised": "the regen-limit test has a raised limit live; a write would store it. Run chair_config.py set \"regen\" 3 first",
+    "regen-raised": "not returned by firmware from 2026-12-02 on (a write always stores the baseline regen limit). "
+                    "From older firmware: run chair_config.py set \"regen\" 3 first",
     "malformed": "the chair couldn't parse the request (firmware and tool out of step?)",
 }
 SIDES = ("L", "R")
@@ -100,11 +113,13 @@ ALLOW = {
     # Braking below 10 A can't hold the chair on a ramp.
     "l_current_min": ("mcconf", -30.0, -10.0),
     # Battery current limits [30 / -3 A]. Discharge: not above today's 30 A until the battery's
-    # protection board rating is known. Regen: magnitude 1..10 A for now (the board trips on
-    # regen; 0 would leave almost no electrical braking at speed). Live, non-stored regen
-    # changes belong to the regen-limit feature (charles/regen-step), not here.
+    # protection board rating is known.
     "l_in_current_max": ("mcconf", 5.0, 30.0),
-    "l_in_current_min": ("mcconf", -10.0, -1.0),
+    # Regen: pinned to the -8.5 A baseline (src/drive_constants.h REGEN_LIMIT_BASELINE_A, the
+    # limit the team settled on 2026-12-01; was -10..-1). It is the value a VESC powers up with.
+    # The limit in force is the Teensy's business (voltage curve, trip fallback, the "regen"
+    # setting) and never stored: see STORE_ALWAYS and the module docstring.
+    "l_in_current_min": ("mcconf", -8.5, -8.5),
     # Hall -> sensorless interpolation [500 ERPM]: 100..2000 keeps it in the creep band.
     "foc_hall_interp_erpm": ("mcconf", 100.0, 2000.0),
     # appconf. timeout [250 ms; was 1000]: the VESC brakes if the Teensy goes quiet this long.
@@ -124,6 +139,9 @@ ALLOW = {
 }
 # Read with the current limits for the cross-field rules; never written.
 RULE_FIELDS = {"mcconf": ["l_abs_current_max"], "appconf": []}
+# Fields whose live value says nothing about flash, because the Teensy sets them in the VESC's
+# RAM without storing: `set` always writes them, even when live already equals the new value.
+STORE_ALWAYS = frozenset({"l_in_current_min"})
 
 
 class Field:
@@ -407,14 +425,17 @@ def cmd_show(args):
         bounds = f"{fmt(f.lo)} .. {fmt(f.hi)}" if n in ALLOW else "(read only)"
         l, r = values["L"].get(n), values["R"].get(n)
         mark = "  *differs" if l is not None and r is not None and l != r else ""
+        if n in STORE_ALWAYS:
+            mark += "  (live = the Teensy's limit in force, not what flash holds)"
         print(f"{n:26s} {fmt(l):>12s} {fmt(r):>12s}  {bounds}{mark}")
     print(f"\nSource: {source}.")
     return 0
 
 
-def plan_changes(chair, wanted):
+def plan_changes(chair, wanted, store=frozenset()):
     """wanted: {side: {name: requested value}} -> list of (side, kind, [(Field, old, new, old_v, new_v)]).
-    Reads every field live first; values equal to the live ones are dropped."""
+    Reads every field live first; values equal to the live ones are dropped, except fields in
+    `store` (STORE_ALWAYS fields named in a `set`): those are written regardless."""
     plan = []
     for side, changes in wanted.items():
         for kind in KINDS:
@@ -427,7 +448,7 @@ def plan_changes(chair, wanted):
             for n in names:
                 f = field(n)
                 new, new_v = encode(f, changes[n])
-                if new == live[n]:
+                if new == live[n] and n not in store:
                     continue  # already holds it: nothing to check or write
                 check_bounds(f, new_v)
                 after[n] = new_v
@@ -441,7 +462,8 @@ def plan_changes(chair, wanted):
 def show_plan(plan):
     for side, kind, entries in plan:
         for f, _, _, old_v, new_v in entries:
-            print(f"  {side} {f.name:26s} {fmt(old_v):>10s} -> {fmt(new_v)}")
+            note = "   (live -> stored; the Teensy keeps its live limit)" if f.name in STORE_ALWAYS else ""
+            print(f"  {side} {f.name:26s} {fmt(old_v):>10s} -> {fmt(new_v)}{note}")
             if f.name == "s_pid_allow_braking" and new_v == 0:
                 print("    WARNING: with s_pid_allow_braking = 0 the speed loop won't brake: "
                       "leaning back no longer slows the chair downhill.")
@@ -492,6 +514,9 @@ def apply_plan(chair, plan, log_path, why):
             return 4
         print(f"{side} {kind}: written and verified (stored in the VESC's flash). Read back: {readback}")
         done.append(f"{side} {kind}")
+    if any(kind == "mcconf" for _, kind, _ in plan):
+        print("Stored regen limit (l_in_current_min): the -8.5 A baseline, as with every motor-config write. "
+              "The Teensy puts its live limit back within a second (DBG BATT lim=).")
     return 0
 
 
@@ -535,7 +560,7 @@ def cmd_set(args):
             raise SystemExit(f"{e}. Nothing was sent.")
     chair = Chair(cc.Link(args.host, args.port))
     try:
-        plan = plan_changes(chair, {side: changes for side in sides_of(args)})
+        plan = plan_changes(chair, {side: changes for side in sides_of(args)}, store=STORE_ALWAYS & set(changes))
     except ValueError as e:
         raise SystemExit(f"{e}. Nothing was sent.")
     return run_plan(args, chair, plan, "before set " + " ".join(args.assignments))
@@ -557,6 +582,14 @@ def cmd_revert(args):
         # Exact bytes from the snapshot, given as the decoded value: encode() reproduces them
         # (float32_auto is exact; float16 snapshots hold stable values).
         wanted[side] = {n: repr(decode(field(n), bytes.fromhex(v["hex"]))) for n, v in saved.items() if n in ALLOW}
+        # A snapshot holds the regen limit that was LIVE when it was taken (-3 A before 2026-12-02,
+        # or whatever the Teensy had set). That is never put back: the stored value is the baseline.
+        for n in STORE_ALWAYS & set(wanted[side]):
+            f = field(n)
+            v = float(wanted[side].pop(n))
+            if not (f.lo <= v <= f.hi):
+                print(f"  {side} {n}: the snapshot holds {fmt(v)}, the live limit of that moment; not reverted "
+                      f"(the stored value stays {fmt(f.lo)}, the Teensy sets the live one).")
     chair = Chair(cc.Link(args.host, args.port))
     try:
         plan = plan_changes(chair, wanted)

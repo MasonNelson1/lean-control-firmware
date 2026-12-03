@@ -6,7 +6,8 @@ whoever is watching, so it stays quiet unless something happened).
     python -X utf8 tools\chair_watch.py --quiet-bench   # hold button summaries until a bench run ends
     python -X utf8 tools\chair_watch.py --replay --file logs/live/X.csv [--since 19:28 --until 19:30]
 
-Immediate, one line each: VESC fault, regen trip/reset/refusal, link down/up
+Immediate, one line each: VESC fault, regen trip/reset/refusal, every change of
+the regen limit in force (and once a minute while it is below its baseline), link down/up
 (flapping collapsed into one line), boot (with the firmware stamp, NEW when
 it changed), mode changes (a burst within 1 s is one line, with the safety
 brake and sensor-fault disarms that came with it), VESC write done/failed/
@@ -71,6 +72,7 @@ class Watch:
         self.fault_rep = {}         # (side, fault) -> repeats after the printed one
         self.glitch_last = {}       # button line -> when its last glitch line closed
         self.power_pending = None   # a battery change, held POWER_WAIT s to merge with a restart
+        self.regen_said = -1e9      # when a regen-limit line was last printed (its DBG BATT echo is skipped)
 
     # ------------------------------------------------------------------ output
     def say(self, t, msg):
@@ -147,6 +149,39 @@ class Watch:
                           + ("never seen" if e.data["age"] < 0 else f"{e.data['age']:.0f} ms old") + ")")
         elif k == "vesc-back":
             self.say(e.t, f"VESC {e.key} reporting again after {e.data['secs']:.0f} s")
+        elif k == "regen-limit":
+            # The limit in force changed (DBG EVT regen-limit): at once, loud when it is under the baseline.
+            d = e.data
+            lim, base = cl.fnum(d.get("lim")), cl.fnum(d.get("base"))
+            below = lim is not None and base is not None and lim < base - 0.05
+            rest = f", pack {d['vrest']} V at rest" if d.get("why") == "voltage" and d.get("vrest") else ""
+            self.regen_said = e.t
+            self.say(e.t, f"{'REGEN LIMIT' if below else 'regen limit'} {d.get('lim')} A"
+                          f"{' BELOW the ' + str(d.get('base')) + ' A baseline' if below else ''} "
+                          f"(was {d.get('was')}) why={d.get('why')}{rest}")
+        elif k == "regen-state":
+            # The same from the 1 Hz DBG BATT line, in case the event line was lost, and a reminder
+            # every minute while the limit stays under the baseline.
+            d = e.data
+            why = d.get("why", "?")
+            if d["below"] and d["still"]:
+                self.say(e.t, f"REGEN LIMIT still {d['lim']:.1f} A, below the {d['base']:.1f} A baseline for "
+                              f"{d['secs'] / 60:.0f} min (why={why})")
+            elif d["below"] and e.t - self.regen_said > 3:
+                self.say(e.t, f"REGEN LIMIT {d['lim']:.1f} A is BELOW the {d['base']:.1f} A baseline (why={why}: "
+                              f"{cl.REGEN_WHY.get(why, '?')})")
+            elif not d["below"] and e.t - self.regen_said > 3:
+                self.say(e.t, f"regen limit back at {d['lim']:.1f} A (baseline {d['base']:.1f}) after "
+                              f"{d['secs']:.0f} s below")
+        elif k == "regen-unconfirmed":
+            d = e.data
+            self.say(e.t, f"regen limit NOT CONFIRMED on the VESCs: want {d['lim']:.1f} A, read-back L/R "
+                          f"{self._n(d.get('rbL'))}/{self._n(d.get('rbR'))} (waiting for: {d.get('wait')})")
+        elif k == "regen-correct":
+            d = e.data
+            self.say(e.t, f"VESC id={d.get('id')} was found holding {d.get('found')} A of regen; set to {d.get('to')} A")
+        elif k == "regen-setting":
+            self.say(e.t, f"regen setting changed to {e.data.get('setting')} A (was {e.data.get('was')})")
         elif k in ("regen-trip", "regen-reset", "regen-refused", "regen-mismatch", "regen-giveup"):
             d = e.data
             det = " ".join(f"{a}={d[a]}" for a in ("why", "vin", "iin", "limit", "set", "id", "readback", "failures")

@@ -269,10 +269,16 @@ private:
 /**
  * A float field that a single write may raise by at most maxRaise above its
  * current value; lowering is unrestricted. For limits where higher means more
- * risk (the regen limit test): every raise is a deliberate small step, and
+ * risk (the battery regen limit): every raise is a deliberate small step, and
  * falling back is always one write. Same wire type and metadata as
  * ConfigField<float>, so the dashboard and chair_config.py need no change; a
  * refused raise comes back as Status::Invalid.
+ *
+ * reset() does nothing. Revert, Defaults and a profile change reset every
+ * field to its default, and for such a limit that would be a raise nobody
+ * asked for: after a battery trip put the regen limit to 3 A, turning the
+ * profile knob would have put it back to 8.5 A. It changes only by a Set or by
+ * the firmware's own set(); power-on starts it at its initial value.
  *
  * Protocol rolls a failed cross-field check back with update(old). Rolling back
  * a raise lowers, which always passes; rolling back a lowering could be refused,
@@ -292,8 +298,10 @@ public:
 
     float maxRaise() const { return maxRaise_; }
 
-    // The firmware's own set (main.cpp: back to 3 A after a suspected battery
-    // trip). Same bounds as a Set from the dashboard, without the raise limit.
+    void reset() override {} // see above: a bulk reset must never raise it
+
+    // The firmware's own set (main.cpp: to 3 A after a suspected battery trip).
+    // Same bounds as a Set from the dashboard, without the raise limit.
     bool set(float value) {
         return ConfigField<float>::update(reinterpret_cast<const uint8_t *>(&value), sizeof(value));
     }

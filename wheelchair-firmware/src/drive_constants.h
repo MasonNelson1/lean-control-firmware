@@ -58,16 +58,36 @@ constexpr float STOP_GUARD_ENGAGE_RPM = 14.0f;
 static_assert(STOP_GUARD_FLOOR_RPM + 2.0f <= STOP_GUARD_RELEASE_RPM, "the speed loop must be able to pull the wheel under RELEASE");
 static_assert(STOP_GUARD_RELEASE_RPM < STOP_GUARD_ENGAGE_RPM, "hysteresis");
 
-// Regen limit test (regen_limit.h, Charles 2026-12-01): find the battery-current
-// regen level at which the battery's protection board (Bioenno BLF-4830A, LiFePO4
-// 16s, ~53 V) trips on charge overcurrent. The live "Regen limit per side" setting
-// raises each VESC's l_in_current_min without storing it.
-//  - DEFAULT 3 A = what both VESCs hold in flash (l_in_current_min -3 A in the
-//    11/22 dumps), so the setting's boot value matches the VESCs' boot value.
-//  - MAX 10 A per side (20 A into the pack): the top of the planned test, not a
-//    battery rating. Raise it only after the team has looked at the data.
-//  - MAX_RAISE 2.5 A per write: the planned steps are 3 -> 5 -> 7.5, so each trip
-//    attempt lands one small step above the last good one. Lowering is unlimited.
+// Battery regen limit (regen_limit.h): how much charge current each VESC may push
+// back into the battery while braking (the VESC's l_in_current_min). The battery
+// is a Bioenno BLF-4830A (LiFePO4, 16 cells in series, ~53 V) with a protection
+// board that cuts charging above some current nobody has measured yet.
+//  - BASELINE 8.5 A per side (17 A into the pack): the most the chair uses, and
+//    what it uses whenever the pack has room for it (see the voltage curve below).
+//    Settled on the court 2026-12-01 (experiments E15) together with a -24 A motor
+//    current limit and s_pid_kp 0.006, both stored on the VESCs. The three belong
+//    together: with -24 A and only 3 A of regen the motor current surges to
+//    -28..-33 A in a hard stop and the stop takes 9-14 m instead of about 6 m, and
+//    one set of stops was ridden that way by accident after a restart.
+//    It lives in two places on purpose. (a) Each VESC's flash, so a VESC powers up
+//    with it and braking does not wait for the Teensy: stored with
+//    "vesc_set.py set l_in_current_min=-8.5", and it is the only regen limit a
+//    Bluetooth VESC write can ever store (vesc_patch.h). (b) Here: the Teensy
+//    reads both VESCs after power-up and corrects one that holds something else
+//    (not stored; DBG EVT regen-correct says so).
+//    ONLY TESTED ON A MID-CHARGE PACK: 17.0 A total, 54.5 V peak from 53.3 V at
+//    rest, no trip. The protection board's trip current is still unknown.
+//  - FALLBACK 3 A per side: what both VESCs held in flash until 2026-12-02 and
+//    what the chair rode with for weeks, at every state of charge. The limit
+//    drops to it on a suspected battery protection trip and then stays there
+//    until a power cycle or someone raises the setting on purpose. It is also the
+//    bottom of the voltage curve, and where both VESCs wait when one of them is
+//    found holding less than the other in the middle of a stop (both wheels then
+//    brake alike).
+//  - MAX 10 A per side (20 A into the pack): the top of the manual test range,
+//    not a battery rating. Raise it only after the team has looked at the data.
+//  - MAX_RAISE 2.5 A per write of the setting: a manual raise lands one small
+//    step above the last good value (3 -> 5.5 -> 8 -> 8.5). Lowering is unlimited.
 // Charles 2026-12-01 (live testing): sensor-fault checks (sensor at ADC rail,
 // centre-of-pressure jump with a dead channel) only LOG while testing; they don't
 // disarm. The team rides with a hand on the e-stop. Each would-be disarm logs
@@ -75,37 +95,93 @@ static_assert(STOP_GUARD_RELEASE_RPM < STOP_GUARD_ENGAGE_RPM, "hysteresis");
 // per reason). Set false to make them disarm again.
 constexpr bool SENSOR_FAULTS_LOG_ONLY = true;
 
-constexpr float REGEN_LIMIT_DEFAULT_A = 3.0f;
+constexpr float REGEN_LIMIT_BASELINE_A = 8.5f;
+constexpr float REGEN_LIMIT_FALLBACK_A = 3.0f;
 constexpr float REGEN_LIMIT_MAX_A = 10.0f;
 constexpr float REGEN_LIMIT_MAX_RAISE_A = 2.5f;
-// BASELINE 8.5 A per side (Charles/Mason, court 2026-12-01, experiments E15): the
-// limit the team settled on, together with the -24 A motor limit and s_pid_kp
-// 0.006 that are stored on the VESCs. With regen left at 3 A the -24 A motor
-// limit makes the motor current surge to -28..-33 A in a hard stop, and one set
-// of stops was ridden that way by accident after a restart. So the setting now
-// STARTS at 8.5 A at every power-on (and after Revert / a profile change), and
-// main.cpp (updateRegen) sends it to the VESCs as soon as a raise is allowed.
-//  - DEFAULT 3 A is still what the chair falls back to on a suspected battery
-//    trip, a silent VESC or a read-back mismatch, and it then stays at 3 A until
-//    the next power-on or someone raises it.
-//  - Only tested on a mid-charge pack: 17.0 A total into the pack, 54.5 V peak
-//    from 53.3 V at rest. A freshly charged pack has less room under the VESCs'
-//    57 V limit, and the protection board's trip current is still unknown.
-//  - A Bluetooth VESC settings write stores the whole live motor config, so the
-//    first one after this will also store -8.5 A on that VESC. That is intended:
-//    the write gate (main.cpp vescPatchGate) only refuses limits ABOVE this.
-constexpr float REGEN_LIMIT_BASELINE_A = 8.5f;
-static_assert(REGEN_LIMIT_DEFAULT_A <= REGEN_LIMIT_BASELINE_A && REGEN_LIMIT_BASELINE_A <= REGEN_LIMIT_MAX_A,
-              "the baseline must be a value the setting accepts");
+static_assert(REGEN_LIMIT_FALLBACK_A <= REGEN_LIMIT_BASELINE_A && REGEN_LIMIT_BASELINE_A <= REGEN_LIMIT_MAX_A,
+              "fallback <= baseline <= the top of the test range");
+
+// Voltage curve (Charles 2026-12-02): a full pack has no room for 17 A of charge,
+// so the regen limit follows the pack's RESTING voltage: little near full, more
+// as the pack is used, up to the setting (8.5 A unless someone changed it).
+//     allowed per side = (TOP_V - resting voltage) / V_PER_A
+// kept between FALLBACK 3 A and the setting, and rounded down to STEP_A.
+//     resting voltage  <= 53.5 V   54.0 V   54.2 V   >= 54.35 V
+//     allowed per side    8.5 A    5.0 A    4.0 A    3.0 A
+//  - V_PER_A 0.15 V of bus rise per amp per side. MEASURED, 2026-12-01 court
+//    session (logs/sessions/2026-12-01-221017.csv.gz): 339 samples with more than
+//    10 A going into the pack, median 0.138, 90% of them under 0.155; the hardest
+//    stops put 17.0 A in and the bus peaked at 54.5 V from 53.3-53.4 V at rest.
+//    One pack, one evening, one resting voltage, room temperature.
+//  - TOP_V 54.8 V: the highest the bus may be pushed in a stop. 0.2 V under 55.0 V,
+//    where the VESCs start cutting regen themselves (l_battery_regen_cut_start
+//    55 V, zero at l_battery_regen_cut_end 57 V, OVER_VOLTAGE fault at l_max_vin
+//    57 V; VESC 6.06 mc_interface.c update_override_limits, both VESCs' dumps),
+//    and 0.3 V above the highest bus voltage measured so far. The margin is a
+//    CHOICE, not a measurement. At the 53.3-53.4 V of 12/01 it gives the full 8.5 A.
+//  - A GUESS, and the weakest part: that the same 0.15 V per amp holds near full.
+//    It will not. A LiFePO4 cell's voltage climbs steeply over its last few
+//    percent (the charger stops at 58.2 V, 3.64 V a cell), so a nearly full pack
+//    rises more per amp than this line says. Nothing has been measured above
+//    53.4 V at rest. That is why the curve is already at the 3 A fallback from
+//    54.35 V (3.40 V a cell, about where a rested full pack sits), and why it never
+//    goes below 3 A: 3 A is what the chair rode with on full packs for weeks, and
+//    above 55 V the VESCs taper it further by themselves.
+//    To check it on a fresh pack: DBG BATT gives vrest, the limit and each
+//    second's peak regen current and peak voltage; (vinMax - vrest) / (peak regen
+//    per side) should stay near 0.15 and vinMax under 55 V.
+//  - WITH A FULL PACK THE CHAIR BRAKES LIKE THE 3 A SETS OF E15 (9-14 m from full
+//    speed, motor current surging to about -30 A against the -24 A limit) until
+//    the pack has been ridden down to about 54 V at rest. That is the battery,
+//    not a fault; this curve only stops the chair asking for what the pack
+//    cannot take.
+//  - STEP_A 0.5 A and HYST_V 0.1 V (one count of the VESC's voltage reading):
+//    the limit moves in half-amp steps, and goes back up only once the resting
+//    voltage is 0.1 V past the point where it came down, so it does not flutter.
+//    Every change costs two CAN config frames and two read-backs.
+constexpr float REGEN_CURVE_TOP_V = 54.8f;
+constexpr float REGEN_CURVE_V_PER_A = 0.15f;
+constexpr float REGEN_CURVE_STEP_A = 0.5f;
+constexpr float REGEN_CURVE_HYST_V = 0.1f;
+// Resting voltage: the bus voltage with the pack neither driving nor being
+// charged, which is the only time it says how full the pack is.
+//  - REST_A 1 A (both VESCs summed, either direction): above idle draw and sensor
+//    noise (about +/-0.1 A), and 1 A moves this pack's voltage by under 0.1 V.
+//  - SETTLE 2 s after the last current above that, then a 5 s low-pass. GUESSES:
+//    the 12/01 log has one clean rest after a hard stop, and there the voltage
+//    was within 0.06 V of its final value from 0.3 s on (the reading's resolution
+//    is 0.1 V). Nothing is known about how long this pack takes to settle after
+//    a long hard discharge. While riding without a 2 s rest the last value is
+//    kept; a pack being ridden only gets emptier, so a stale value errs toward
+//    less regen.
+constexpr float REGEN_REST_A = 1.0f;
+constexpr uint32_t REGEN_REST_SETTLE_MS = 2000;
+constexpr float REGEN_REST_TAU_S = 5.0f;
+// Raising the limit (lowering is always immediate): only while the chair is
+// not braking on the motors, so no stop ever gets stronger half way through.
+//  - CALM_A -1 A summed and CALM_MS 1 s: no battery current below -1 A for a
+//    full second (coasting and rest noise sit above it), with fresh readings.
+//  - RAISE_GAP 10 s between raises the Teensy makes by itself: a VESC that will
+//    not take a raise is retried a few times, not hammered, and the limit cannot
+//    hunt up and down faster than that.
+constexpr float REGEN_RAISE_CALM_A = -1.0f;
+constexpr uint32_t REGEN_RAISE_CALM_MS = 1000;
+constexpr uint32_t REGEN_RAISE_GAP_MS = 10000;
 
 // Protection-board trip detection. When the board blocks charging, regen current
 // has nowhere to go: the bus capacitors charge up, the VESCs taper regen from
 // l_battery_regen_cut_start 55 V to zero at l_battery_regen_cut_end 57 V and fault
 // OVER_VOLTAGE at l_max_vin 57 V (both VESCs, 11/22 dumps), and the chair coasts.
-//  - RISE 1.5 V above the REFERENCE (below), with meaningful regen: a pack
-//    accepting charge rises only by I*R (estimated 0.5-1 V at 10-20 A; not yet
-//    measured on this pack), a pack refusing it jumps to the VESC cut-off. Check
-//    the rise in DBG BATT (vinMax vs vmin2s) on the first stops at 5 A.
+//  - RISE 2.0 V above the REFERENCE (below), with meaningful regen. A pack
+//    accepting charge rises by I*R; a pack refusing it jumps to the VESC cut-off
+//    (55-57 V). It was 1.5 V until 2026-12-02, set when I*R was only an estimate
+//    (0.5-1 V at 10-20 A). Measured 2026-12-01: 1.2-1.3 V at 17 A (the 8.5 A
+//    baseline), so ordinary hard stops came within 0.2 V of a false trip, and a
+//    false trip takes most of the braking away in the middle of a stop and keeps
+//    it away. 2.0 V leaves 0.7 V at the baseline (0.5 V at the 10 A test maximum,
+//    where I*R is 1.5 V). A pack that really stops taking charge still passes it
+//    on its way to 55-57 V, where MAX_VIN and the VESC fault catch it too.
 //  - REFERENCE = the bus minimum over the last WINDOW 2 s, taken only from
 //    samples at REST_MAX_A +1 A or less (summed; rest or regen) and at least
 //    RECENT 300 ms after the last draw above it. 2026-12-01 19:46:42 (limit 3 A):
@@ -123,8 +199,8 @@ static_assert(REGEN_LIMIT_DEFAULT_A <= REGEN_LIMIT_BASELINE_A && REGEN_LIMIT_BAS
 //  - REGEN_A -2 A (both VESCs summed) within the last RECENT 300 ms: a rise trips
 //    only while we push meaningful charge into the pack. When the board blocks
 //    charging, the VESC's input current (computed from the motor side) still
-//    shows the regen it is trying to push, up to 6 A summed at the 3 A default
-//    and more when raised, until the 55 V taper; coasting, a light touch on the
+//    shows the regen it is trying to push, up to 6 A summed at the 3 A fallback
+//    and 17 A at the baseline, until the 55 V taper; coasting, a light touch on the
 //    brake or the tail of a maneuver sit around -1 A or less (-0.8 A at 19:46:42),
 //    rest noise is about +/-0.1 A. Deliberately not relaxed when the
 //    limit is raised: a raised limit makes real trips show more current, not
@@ -133,7 +209,7 @@ static_assert(REGEN_LIMIT_DEFAULT_A <= REGEN_LIMIT_BASELINE_A && REGEN_LIMIT_BAS
 //    STATUS_4 (50 Hz) and the 5 Hz voltage samples don't line up in time.
 //  - VIN_VALID 40 V: ignore 0 / garbage voltages (a VESC not yet reporting).
 //  - REARM 2 s: one trip line and one fall-back per episode, not one per sample.
-constexpr float REGEN_TRIP_RISE_V = 1.5f;
+constexpr float REGEN_TRIP_RISE_V = 2.0f;
 constexpr uint32_t REGEN_TRIP_WINDOW_MS = 2000;
 constexpr float REGEN_TRIP_MAX_VIN = 56.5f;
 constexpr float REGEN_TRIP_REGEN_A = -2.0f;

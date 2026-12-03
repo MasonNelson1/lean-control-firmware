@@ -28,7 +28,8 @@ enum class Command : uint8_t { Hello = 1, Group, Describe, Read, Set, Save, Reve
 enum class Status : uint8_t { Ok, Version, Malformed, Unknown, Invalid, NotDisarmed, Storage, TooLarge };
 // Command ids from here up go to the extension handler (setExtension), so a
 // feature outside the settings registry can add commands without renumbering
-// the enum above. 0x40-0x4F: VESC settings over CAN (vesc_patch.h).
+// the enum above. 0x40-0x4F: VESC settings over CAN (vesc_patch.h). 0x50: re-level
+// the IMUs of the (log-only) flip detector (imu_tilt.h CmdImuLevel).
 constexpr uint8_t ExtensionBase = 0x40;
 
 // CRC-16/CCITT-FALSE. Covers the decoded packet except its final two CRC bytes.

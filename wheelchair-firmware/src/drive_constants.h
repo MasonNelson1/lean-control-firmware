@@ -261,6 +261,88 @@ constexpr uint32_t CAL_STATUS_FRESH_MS = 200;
 constexpr uint32_t CAL_REACH_HOLD_MS = 4000;
 static_assert(CAL_REACH_HOLD_MS >= CAL_HOLD_MS + 3000, "the reach hold must stay well past the calibration start");
 
+// ------------------------------------------------------------------------------
+// VESC IMUs and the flip (tip-over) detector (Charles 2026-12-01; imu_tilt.h,
+// flip_detect.h). Both VESC 6 MK6 carry a BMI160 IMU; the Teensy polls
+// COMM_GET_IMU_DATA from each (vesc_monitor.h), logs the raw readings (DBG IMU)
+// and measures tilt as the angle between the VESC's current gravity vector (its
+// own Madgwick AHRS, 200 Hz) and the one captured as "level".
+//
+// FLIP_STOP_ENABLED = false (Charles 2026-12-02: the chair only READS and LOGS for
+// now, after false shut-offs from other checks): a detected flip logs
+//     DBG EVT <ms> would-disarm why=flip tilt= rate= src= trig= tL= tR= rL= rR= mode=
+// (at most one a second) and does nothing else. No motor command, no disarm, no
+// brake, no latch, no blocked button. Nothing about the IMUs has run on the chair
+// yet: whether they are switched on in the VESCs, what they read on this frame,
+// and how often this detector would fire on an ordinary ride are all unknown.
+// true = the stop as written (zero current to both VESCs, DISARM, latch until a
+// LEAN press near level). Read the would-disarm lines of real rides, and the
+// people who ride the chair, before turning it on.
+constexpr bool FLIP_STOP_ENABLED = false;
+//  - TILT 45 deg sustained DWELL 200 ms (starting point from Charles). Direction-agnostic:
+//    the VESC mounting is unknown, so forward, back (a tip-back) and sideways all count
+//    the same. A loaded power chair passes its static tipping point at roughly 15-30 deg,
+//    so 45 deg held means it is going over or already on its side or back; DWELL rides
+//    out a single bad sample (each VESC is sampled every 100 ms, the pair every 50 ms).
+//    A hard stop (MAX_ACCEL 3.7 m/s^2 = 0.38 g) would fool a bare accelerometer by
+//    ~21 deg; the VESC's AHRS rejects most of it (gyro-led, accelerometer correction
+//    capped near 11 deg/s), so a stop reads a few degrees.
+//  - RATE: a tilt rate of RATE_DPS or more while already RATE_TILT_DEG over: stop at once,
+//    no dwell (catches a tip-back early, while it can still matter). Rate = the gyro
+//    component across gravity, so spinning in place (yaw up to ~600 deg/s at 90 RPM
+//    opposing wheels) never counts. 30 deg is past any ramp (ADA 4.8 deg, steep 10 deg)
+//    or curb drop the chair should ride through.
+//  - REARM 15 deg: a LEAN press clears the latch only when every IMU that is reporting
+//    reads within 15 deg of level (the chair is back on its wheels, anti-tippers included).
+constexpr float FLIP_TILT_DEG = 45.0f;
+constexpr uint32_t FLIP_DWELL_MS = 200;
+constexpr float FLIP_RATE_DPS = 100.0f;
+constexpr float FLIP_RATE_TILT_DEG = 30.0f;
+constexpr float FLIP_REARM_DEG = 15.0f;
+static_assert(FLIP_RATE_TILT_DEG < FLIP_TILT_DEG && FLIP_REARM_DEG < FLIP_RATE_TILT_DEG, "rearm < rate tilt < tilt");
+// IMU sample handling (imu_tilt.h):
+//  - STALE 300 ms: no IMU reply from a VESC for 3 polls (100 ms each) and that side is
+//    left out; the other decides alone. Both stale: no detection (and nothing stops).
+//  - LEVEL capture (at boot, and on request: chair_config.py imu-level): the chair still
+//    (both wheels and commands under CAL_STILL_RPM by a fresh STATUS_1), the IMU still
+//    (|gyro| under STILL_DPS: BMI160 zero-rate offset is up to ~3 deg/s uncalibrated,
+//    gyro_offsets are 0 on both VESCs), |accel| within STILL_G of 1 g, and the AHRS
+//    agreeing with the accelerometer within CONVERGED_DEG (a VESC that just booted starts
+//    its AHRS flat and needs up to ~15 s to settle at madgwick_beta 0.1), all for LEVEL_MS.
+//    The reference is the average AHRS gravity over that second.
+//  - SUSPECT: when the IMU is still (as above but SUSPECT_G) and its AHRS disagrees with its
+//    accelerometer by more than SUSPECT_DEG, that side's AHRS can't be trusted (a VESC
+//    reboot mid-session) and is left out. 25 deg: a hard stop tilts the accelerometer up to
+//    ~18 deg within |a| <= 1.05 g, so braking never marks a good IMU suspect.
+constexpr uint32_t IMU_STALE_MS = 300;
+constexpr uint32_t IMU_LEVEL_MS = 1000;
+constexpr float IMU_STILL_DPS = 8.0f;
+constexpr float IMU_STILL_G = 0.05f;
+constexpr float IMU_CONVERGED_DEG = 3.0f;
+constexpr float IMU_SUSPECT_DEG = 25.0f;
+constexpr float IMU_SUSPECT_DPS = 10.0f;
+constexpr float IMU_SUSPECT_G = 0.05f;
+// A VESC whose IMU poll goes unanswered MISS_LIMIT times in a row, or whose IMU
+// reads all zeros (switched off in its app config: imu type OFF), is asked only
+// every SLOW_MS instead of every 100 ms, and gets no DBG IMU lines until it
+// answers with data again. Each unanswered poll holds every other GET (the fault
+// poll, the regen read-backs) for up to vesc_monitor.h's IMU_REPLY_WAIT_MS.
+constexpr uint8_t IMU_MISS_LIMIT = 3;
+constexpr uint32_t IMU_SLOW_MS = 2000;
+// DBG IMU, the raw readings over Bluetooth: 5 lines a second per VESC by default
+// (setting "VESC IMU log": OFF / 5 HZ / 10 HZ), although each VESC is polled at
+// 10 Hz. The radio is the tight budget, not the CAN bus. Measured on the
+// 2026-12-01 court log (logs/sessions/2026-12-01-221017.csv.gz): the Teensy
+// already writes a median 6.85 kB/s (9.7 kB/s in the busiest tenth of seconds)
+// into a 115200 baud link that carries 11.5 kB/s at most, and no telemetry tick
+// should exceed about 500 bytes (the HC-06 loses the tail of a longer burst).
+//  - 5 Hz x 2 VESCs x about 50 bytes = 0.5 kB/s (+7%), sent on the odd ticks,
+//    which otherwise carry only a config-dump chunk: 262 (the 20 Hz rows) + 39
+//    (DBG BLC) + 86 + 59 = 446 bytes at most.
+//  - 10 Hz x 2 = 1.0 kB/s (+15%), one line on every tick: the ticks that carry
+//    DBG VVAL reach about 600 bytes. Kept as a choice for the bench, not the default.
+constexpr uint8_t IMU_LOG_DEFAULT_HZ = 5;
+
 }
 
 namespace DriveConstants = common;

@@ -113,6 +113,50 @@ class ChairToolsTest(unittest.TestCase):
                           (6050, -2.01, 1.05, 1.23, 0.18, -0.37, -0.42, 1.0),
                           (6100, -1.0, 0.0, None, None, 0.25, None, 0.0)])
 
+    def test_imu_tables_empty_on_old_logs(self):
+        db = chair_sql.load(self.path)
+        self.assertEqual(db.execute("SELECT COUNT(*) FROM imu").fetchone(), (0,))
+        self.assertEqual(db.execute("SELECT COUNT(*) FROM imuref").fetchone(), (0,))
+
+    def test_imu_tables(self):
+        # Formats from src/main.cpp publishImuRaw / publishImuRefLine / updateFlip.
+        lines = [
+            "DBG IMU 70000 L 12 -35 998 5 -123 1433 12 -900",
+            "DBG IMU 70050 R -998 20 31 0 0 0 -1795 3",
+            "DBG IMU 70100 L 12 -35 998 5 -123",                       # clipped on the radio
+            "DBG IMU 70150 X 12 -35 998 5 -123 1433 12 -900",          # garbled side
+            "DBG IMU 70200 L 12 -35 998 5 -123 1433 12 -900DBG IMU 7",  # run-in
+            "DBG IMU 70250 L 1.2 -35 998 5 -123 1433 12 -900",         # not a whole number
+            "DBG IMUREF L=0.012/-0.998/0.054 R=0.700/0.000/0.714 "
+            "eL=0.4 eR=0.6 aL=1.00 aR=1.01 gL=0.9 gR=1.4 capL=12 capR=-1 nL=100/98/2 nR=100/100/0 latL=4 latR=5 trips=1 "
+            "t=2.1/-1.0 tm=3.4/-1.0 rm=12/0 st=on",
+            "DBG EVT 71200 would-disarm why=flip tilt=46.0 rate=40 src=both trig=tilt tL=46.0 tR=47.2 rL=40 rR=41 "
+            "mode=LEAN",
+        ]
+        fd, path = tempfile.mkstemp(suffix=".csv")
+        with os.fdopen(fd, "w") as f:
+            f.write(HEADER + "\n")
+            for i, line in enumerate(lines):
+                f.write(f"12:00:{i:02d}.000,{line}\n")
+        try:
+            db = chair_sql.load(path)
+            # The line carries mg, 0.1 deg/s and 0.1 deg; the table holds g, deg/s and deg.
+            self.assertEqual(db.execute("SELECT time_ms, side, ax, ay, az, gx, gy, gz, roll, pitch FROM imu ORDER BY s")
+                             .fetchall(),
+                             [(70000, "L", 0.012, -0.035, 0.998, 0.5, -12.3, 143.3, 1.2, -90.0),
+                              (70050, "R", -0.998, 0.02, 0.031, 0.0, 0.0, 0.0, -179.5, 0.3)])
+            self.assertEqual(db.execute("SELECT refLy, refRz, errR, accR, gyroL, capL, capR, askedL, lostL, "
+                                        "repliesR, latR, trips, tL, tR, tmaxL, rmaxL, stL, stR FROM imuref").fetchone(),
+                             (-0.998, 0.714, 0.6, 1.01, 0.9, 12, -1, 100, 2, 100, 5, 1, 2.1, -1, 3.4, 12, "o", "n"))
+            self.assertEqual(db.execute("SELECT kind, detail FROM evt").fetchone(),
+                             ("would-disarm", "why=flip tilt=46.0 rate=40 src=both trig=tilt tL=46.0 tR=47.2 rL=40 "
+                                              "rR=41 mode=LEAN"))
+            # The raw readings stay out of msg (10 a second); the garbled ones are kept there as text.
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM msg WHERE text LIKE 'DBG IMU 70000%'").fetchone(), (0,))
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM msg WHERE text LIKE 'DBG IMU 70100%'").fetchone(), (1,))
+        finally:
+            os.remove(path)
+
     def test_summary_shows_vesc_health(self):
         chair_summary.PATH = self.path
         out = io.StringIO()

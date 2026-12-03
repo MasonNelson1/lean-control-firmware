@@ -36,6 +36,9 @@ namespace settings
         constexpr Choice Modes[] = {{common::LEAN, "LEAN"}, {common::REMOTE, "REMOTE"}, {common::DISARM, "DISARM"}, {common::ASSIST, "ASSIST"}};
         constexpr Choice BenchChoices[] = {{static_cast<uint8_t>(bench::Request::Off), "OFF"},
                                            {static_cast<uint8_t>(bench::Request::Run), "RUN"}};
+        constexpr Choice ImuLogChoices[] = {{static_cast<uint8_t>(imutilt::Log::Off), "OFF"},
+                                            {static_cast<uint8_t>(imutilt::Log::Hz5), "5 HZ"},
+                                            {static_cast<uint8_t>(imutilt::Log::Hz10), "10 HZ"}};
         constexpr Choice Layouts[] = {{static_cast<uint8_t>(lean::SensorLayout::Plus), "PLUS"},
                                       {static_cast<uint8_t>(lean::SensorLayout::Corner), "CORNER"}};
         constexpr float DefaultForewardBackKnee[] = {0.21f, 0.09f};
@@ -250,6 +253,19 @@ namespace settings
                                     "never a jump. OFF: a side lean always turns the same way. Never saved.",
                                     "", false, /*persistent=*/false},
                                    false);
+
+    // VESC IMU log (2026-12-02; imu_tilt.h, vesc_monitor.h). Telemetry only. RAM
+    // only like the four above: it costs no bytes of a saved profile (7 are left)
+    // and is back at 5 HZ at every power-on. OFF also stops asking the VESCs.
+    static_assert(common::IMU_LOG_DEFAULT_HZ == 5, "the setting's start value follows drive_constants.h");
+    EnumField<imutilt::Log, 3> imuLog(registry(), 114,
+                                      {timing, "VESC IMU log",
+                                       "Raw acceleration, turn rate, roll and pitch from each motor controller's "
+                                       "built-in IMU, as DBG IMU lines over Bluetooth. Logging only: nothing drives "
+                                       "from it. 10 HZ doubles its share of the radio link. OFF also stops asking "
+                                       "the controllers. Never saved.",
+                                       "", false, /*persistent=*/false},
+                                      imutilt::Log::Hz5, ImuLogChoices);
 
     PidProfile::PidProfile(Group &group, uint16_t firstId)
         : lowTau(registry(), firstId,

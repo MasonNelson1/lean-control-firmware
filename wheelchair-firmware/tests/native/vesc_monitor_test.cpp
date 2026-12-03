@@ -288,6 +288,193 @@ int main()
     assert(vescTxFailures() == before + 1);
   }
 
-  printf("vesc monitor: status frames, real config reassembly, poll schedule, faults, line formats\n");
+  // ---- IMU poll (enableImu): GET_IMU_DATA with the tilt mask, between the values
+  // polls, alternating sides, one reply in flight; a 36-byte reply over the long-buffer path.
+  {
+    VescBus bus;
+    vescmon::Monitor mon;
+    mon.enableImu(true);
+    fakeMillis = 5000;
+    mon.update(bus, fakeMillis, 2, 26, true); // values poll first (left)
+    assert(bus.sent.size() == 1 && bus.sent[0].buf[2] == VESC_COMM_GET_VALUES);
+    assert(mon.onReply(reply(2, valuesReply(0, 0)), 5003));
+    mon.update(bus, 5004, 2, 26, true); // then an IMU poll (left)
+    assert(bus.sent.size() == 2);
+    const CAN_message_t &ask = bus.sent[1];
+    assert((ask.id & 0xFF) == 2 && ((ask.id >> 8) & 0xFF) == vescprobe::CAN_PROCESS_SHORT_BUFFER);
+    assert(ask.len == 5 && ask.buf[0] == vescprobe::PROBE_CAN_ID && ask.buf[1] == 0 &&
+           ask.buf[2] == VESC_COMM_GET_IMU_DATA && ask.buf[3] == 0x01 && ask.buf[4] == 0xFB);
+    assert(mon.imu(0).asked == 1 && mon.busy(5004));
+    mon.update(bus, 5020, 2, 26, true); // still waiting: nothing more
+    assert(bus.sent.size() == 2 && mon.busy(5004 + vescmon::IMU_REPLY_WAIT_MS - 1));
+    // An IMU reply is waited for 30 ms, not the 150 ms of a config reply.
+    assert(vescmon::IMU_REPLY_WAIT_MS == 30 && !mon.busy(5004 + vescmon::IMU_REPLY_WAIT_MS));
+
+    // The reply as commands.c builds it (float32_auto of IEEE-exact values is bit-identical).
+    std::vector<uint8_t> b = {VESC_COMM_GET_IMU_DATA, 0x01, 0xFB};
+    auto f32 = [&](float v) { uint32_t u; memcpy(&u, &v, 4); for (int s = 24; s >= 0; s -= 8) b.push_back((u >> s) & 0xFF); };
+    for (float v : {0.25f, -0.5f, 0.0f, 0.0f, 1.0f, 2.0f, -4.0f, 8.0f})
+      f32(v);
+    b.push_back(2);
+    assert(b.size() == 36);
+    vescprobe::Reply r;
+    assert(feed(vescSendBuffer(2, b.data(), b.size()), r) && r.crcOk && r.len == 36);
+    assert(mon.onReply(r, 5010));
+    const vescmon::ImuSide &imu = mon.imu(0);
+    assert(imu.have && imu.seq == 1 && imu.replies == 1 && imu.lastMs == 5010 && imu.latencyMaxMs == 6);
+    assert(imu.imu.roll == 0.25f && imu.imu.pitch == -0.5f && imu.imu.acc[2] == 1.0f && imu.imu.gyro[0] == 2.0f &&
+           imu.imu.gyro[2] == 8.0f);
+    assert(!mon.busy(5010));
+
+    // Next IMU poll after IMU_PERIOD_MS goes to the right; unanswered, it counts lost on the IMU side only.
+    mon.update(bus, 5004 + vescmon::IMU_PERIOD_MS, 2, 26, true);
+    assert(bus.sent.size() == 3 && (bus.sent[2].id & 0xFF) == 26 && bus.sent[2].buf[2] == VESC_COMM_GET_IMU_DATA);
+    const uint32_t lostAt = 5004 + vescmon::IMU_PERIOD_MS + vescmon::IMU_REPLY_WAIT_MS;
+    mon.update(bus, lostAt, 2, 26, true);
+    assert(mon.imu(1).bad == 1 && mon.side(1).bad == 0);
+    // A reply whose mask lacks a field we need is counted bad, not used.
+    std::vector<uint8_t> partial = {VESC_COMM_GET_IMU_DATA, 0x00, 0x03};
+    for (int i = 0; i < 8; ++i)
+      partial.push_back(0);
+    assert(mon.onReply(reply(26, partial), lostAt + 1));
+    assert(mon.imu(1).bad == 2 && !mon.imu(1).have);
+
+    // Off by default: a plain monitor never asks for IMU data.
+    VescBus quiet;
+    vescmon::Monitor plain;
+    for (uint32_t t = 9000; t < 10000; t += 5)
+    {
+      plain.update(quiet, t, 2, 26, true);
+      if (plain.busy(t))
+        plain.onReply(reply(quiet.sent.back().id & 0xFF, valuesReply(0, 0)), t + 2);
+    }
+    for (const auto &m : quiet.sent)
+      assert(m.buf[2] == VESC_COMM_GET_VALUES);
+  }
+
+  // ---- IMU poll, 10 s on a simulated bus (1 ms steps, replies 3 ms after the
+  // request): it never takes the fault poll's place, a VESC that does not answer
+  // IMU polls is asked only every 2 s (the other keeps its 10 Hz), an IMU reported
+  // as switched off likewise, and a regen read-back still goes out first.
+  {
+    const auto imuReply = [](uint8_t id) {
+      std::vector<uint8_t> b = {VESC_COMM_GET_IMU_DATA, 0x01, 0xFB};
+      const float vals[8] = {0.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f};
+      for (float v : vals)
+      {
+        uint32_t u;
+        memcpy(&u, &v, 4);
+        for (int s = 24; s >= 0; s -= 8)
+          b.push_back((u >> s) & 0xFF);
+      }
+      b.push_back(id);
+      return b;
+    };
+    struct Counts
+    {
+      int values[2] = {0, 0}, imu[2] = {0, 0}, other = 0;
+      uint32_t maxValuesGap[2] = {0, 0};
+    };
+    // rightImuAnswers: the right VESC answers IMU polls; slowRight: main.cpp marked its IMU as off.
+    const auto simulate = [&](bool rightImuAnswers, bool slowRight, uint32_t from, uint32_t to, vescmon::Monitor &mon,
+                              bool urgentAt = false) {
+      VescBus bus;
+      Counts c;
+      uint32_t lastValues[2] = {from, from};
+      size_t seen = 0;
+      int pendingAt = -1;
+      CAN_message_t pending{};
+      mon.setImuSlow(1, slowRight);
+      for (uint32_t t = from; t < to; ++t)
+      {
+        if (urgentAt && t == from + 5000)
+          mon.queueUrgent(26, vescprobe::COMM_GET_MCCONF);
+        if (pendingAt >= 0 && t >= static_cast<uint32_t>(pendingAt))
+        {
+          pendingAt = -1;
+          const uint8_t id = pending.id & 0xFF, comm = pending.buf[2];
+          if (comm == VESC_COMM_GET_VALUES)
+            mon.onReply(reply(id, valuesReply(0, 0)), t);
+          else if (comm == VESC_COMM_GET_IMU_DATA && (id == 2 || rightImuAnswers))
+            mon.onReply(reply(id, imuReply(id)), t);
+          else if (comm == vescprobe::COMM_GET_MCCONF)
+            mon.onReply(reply(id, {vescprobe::COMM_GET_MCCONF, 1, 2, 3}), t);
+        }
+        mon.update(bus, t, 2, 26, true);
+        for (; seen < bus.sent.size(); ++seen)
+        {
+          const CAN_message_t &m = bus.sent[seen];
+          const int side = (m.id & 0xFF) == 2 ? 0 : 1;
+          assert(pendingAt < 0); // never two requests in flight
+          pending = m;
+          pendingAt = t + 3;
+          if (m.buf[2] == VESC_COMM_GET_VALUES)
+          {
+            ++c.values[side];
+            if (t - lastValues[side] > c.maxValuesGap[side])
+              c.maxValuesGap[side] = t - lastValues[side];
+            lastValues[side] = t;
+          }
+          else if (m.buf[2] == VESC_COMM_GET_IMU_DATA)
+            ++c.imu[side];
+          else
+            ++c.other;
+        }
+      }
+      return c;
+    };
+
+    // Both answer: 10 Hz of IMU data per VESC, and the fault poll is untouched.
+    {
+      vescmon::Monitor mon;
+      mon.enableImu(true);
+      const Counts c = simulate(true, false, 20000, 30000, mon);
+      assert(c.values[0] >= 48 && c.values[0] <= 51 && c.values[1] >= 48 && c.values[1] <= 51);
+      assert(c.maxValuesGap[0] <= 210 && c.maxValuesGap[1] <= 210); // each VESC every 200 ms
+      assert(c.imu[0] >= 95 && c.imu[0] <= 101 && c.imu[1] >= 95 && c.imu[1] <= 101);
+      assert(mon.imu(0).bad == 0 && mon.imu(1).bad == 0 && mon.side(0).bad == 0 && mon.side(1).bad == 0);
+      assert(mon.imu(0).latencyMaxMs == 3);
+    }
+    // The right VESC never answers IMU polls: 3 tries, then one every 2 s. The left keeps
+    // its 10 Hz, the fault poll its 200 ms, and its GET_VALUES replies are not counted lost.
+    {
+      vescmon::Monitor mon;
+      mon.enableImu(true);
+      const Counts c = simulate(false, false, 20000, 30000, mon);
+      assert(c.imu[1] >= 6 && c.imu[1] <= 9); // 3 at once, then about 5 more in 10 s
+      assert(c.imu[0] >= 95 && c.imu[0] <= 101);
+      assert(c.values[0] >= 48 && c.values[1] >= 48 && c.maxValuesGap[0] <= 240 && c.maxValuesGap[1] <= 240);
+      assert(mon.imu(1).bad == static_cast<uint32_t>(c.imu[1]) && mon.imu(1).misses >= common::IMU_MISS_LIMIT);
+      assert(mon.side(0).bad == 0 && mon.side(1).bad == 0 && !mon.imu(1).have);
+      // It starts answering: the next slow poll gets through, then it is back at 10 Hz.
+      const Counts back = simulate(true, false, 30000, 40000, mon);
+      assert(back.imu[1] >= 75 && mon.imu(1).misses == 0 && mon.imu(1).have);
+    }
+    // main.cpp found the right IMU switched off (it answers, all zeros): every 2 s.
+    {
+      vescmon::Monitor mon;
+      mon.enableImu(true);
+      const Counts c = simulate(true, true, 20000, 30000, mon);
+      assert(c.imu[1] >= 5 && c.imu[1] <= 6 && c.imu[0] >= 95 && mon.imu(1).bad == 0);
+    }
+    // A regen read-back queued while IMU polls run goes out within one reply time.
+    {
+      vescmon::Monitor mon;
+      mon.enableImu(true);
+      const Counts c = simulate(true, false, 20000, 30000, mon, /*urgentAt=*/true);
+      assert(c.other == 1 && c.values[0] >= 48 && c.imu[0] >= 94);
+    }
+    // enableImu(false) (the "VESC IMU log" setting at OFF) stops the polling at once.
+    {
+      vescmon::Monitor mon;
+      mon.enableImu(true);
+      simulate(true, false, 20000, 21000, mon);
+      mon.enableImu(false);
+      const Counts c = simulate(true, false, 21000, 31000, mon);
+      assert(c.imu[0] == 0 && c.imu[1] == 0 && c.values[0] >= 48);
+    }
+  }
+
+  printf("vesc monitor: status frames, real config reassembly, poll schedule, IMU poll, faults, line formats\n");
   return 0;
 }

@@ -81,6 +81,7 @@ ENDS = {
     "IO": re.compile(r" seated=\d( glE=\d+/\d+/\d+ glL=\d+/\d+/\d+/\d+"
                      r"| gl=\S+ glMaxUs=\S+ pr=\S+ bn=\S+ bd=\S+ bl=\d+)?$"),
     "BTN": re.compile(r" vin=-?[\d.]+$"),
+    "IMU": re.compile(r"^DBG IMU \d+ [LR]( -?\d+){8}$"), "IMUREF": re.compile(r" st=[onsxz]{2}$"),
 }
 VCONF = re.compile(r"^DBG VCONF id=\d+ cmd=\d+ len=(\d+) off=(\d+) ([0-9a-f]*)$")
 
@@ -616,15 +617,31 @@ class Tracker:
             return [Event(t, "cop-jump-live", None, raw=d.get("raw"))]
         if kind == "would-disarm":
             # Testing builds: a disarm that only logged (≤ 1/s per why). why=rail|cop-jump carry raw=
-            # (SENSOR_FAULTS_LOG_ONLY), why=seat-empty carries mode=.
+            # (SENSOR_FAULTS_LOG_ONLY), why=seat-empty carries mode=, why=flip (FLIP_STOP_ENABLED false)
+            # carries tilt= rate= src= trig= tL= tR= rL= rR= mode=.
+            # why=flip (the log-only flip detector) carries the angles and rates that triggered it.
             raw, mode = d.get("raw"), d.get("mode")
-            detail = f"raw={raw}" if raw else f"mode={mode}" if mode else " ".join(
-                f"{k}={v}" for k, v in d.items() if k not in ("_words", "why"))
+            detail = " ".join(f"{k}={v}" for k, v in d.items() if k not in ("_words", "why"))
             return [Event(t, "would-disarm", d.get("why", "?"), raw=raw, mode=mode, detail=detail)]
         if kind in ("regen-trip", "regen-reset", "regen-limit", "regen-correct"):
             # regen-limit: the limit in force changed (lim= was= base= why=). regen-correct: a VESC
             # found holding something else was brought to the limit (id= found= to=).
             return [Event(t, kind, None, **fields_of(d))]
+        # Flip detector (src/flip_detect.h). The chair runs it LOG ONLY (FLIP_STOP_ENABLED false):
+        # a detected flip arrives as "would-disarm why=flip ..." and is handled with the other
+        # would-disarm lines above. "flip", "flip-clear" and "flip-blocked" only come from a
+        # build with the stop switched on.
+        if kind == "flip":
+            return [Event(t, "flip", d.get("src", "?"), tilt=fnum(d.get("tilt")), rate=fnum(d.get("rate")),
+                          trig=d.get("trig", "?"), tL=fnum(d.get("tL")), tR=fnum(d.get("tR")), mode=d.get("mode"))]
+        if kind in ("flip-clear", "flip-blocked", "imu-disagree"):
+            return [Event(t, kind, None, **fields_of(d))]
+        if kind == "imu-state":
+            # imu-state <L|R> <old>><new>: o usable, n no level, s stale, x AHRS suspect, z IMU switched off
+            frm, _, to = (w[1] if len(w) > 1 else "?>?").partition(">")
+            return [Event(t, "imu-state", w[0] if w else "?", frm=frm, to=to)]
+        if kind == "imu-level":
+            return [Event(t, "imu-level", w[0] if w else "?", **fields_of(d))]
         if kind == "stop-guard":
             return [Event(t, "stop-guard", w[0] if w else "?", on=len(w) > 1 and w[1] == "on",
                           meas=fnum(d.get("meas")), cmd=fnum(d.get("cmd")))]

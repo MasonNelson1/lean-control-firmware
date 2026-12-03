@@ -72,7 +72,7 @@ int main() {
             &settings::brakeLeanComp, &settings::brakeTurnFade,
             &settings::emptyPlateF, &settings::emptyPlateB, &settings::emptyPlateL, &settings::emptyPlateR,
             &settings::cornerGainF, &settings::cornerGainB, &settings::cornerGainL, &settings::cornerGainR,
-            &settings::benchTest, &settings::regenLimit, &settings::wheelHoldBrake, &settings::reverseSteer
+            &settings::benchTest, &settings::regenLimit, &settings::wheelHoldBrake, &settings::reverseSteer, &settings::imuLog
         };
         CHECK(exported.size() == settings::registry().fieldCount());
         for (const auto *field : exported) CHECK(settings::registry().find(field->id) == field);
@@ -350,6 +350,24 @@ int main() {
         CHECK(read<float>(meta) == 8.5f && read<float>(meta + 4) == 3.0f && read<float>(meta + 8) == 10.0f);
         CHECK(settings::regenLimit.set(8.5f));
         settings::persistence.load();
+    });
+    test("VESC IMU log: id 114, OFF / 5 HZ / 10 HZ, 5 HZ at power-on, RAM only", [] {
+        const auto &field = settings::imuLog;
+        CHECK(field.id == 114 && std::string(field.info.name) == "VESC IMU log" && !field.info.persistent);
+        CHECK(std::string(field.info.group.name) == "Communication and timing");
+        CHECK(field.get() == imutilt::Log::Hz5 && common::IMU_LOG_DEFAULT_HZ == 5);
+        const auto set = [](uint8_t v) { return request(Command::Set, settings::imuLog.id, &v, 1); };
+        CHECK(set(2) == Status::Ok && settings::imuLog.get() == imutilt::Log::Hz10);
+        CHECK(set(0) == Status::Ok && settings::imuLog.get() == imutilt::Log::Off);
+        CHECK(set(3) == Status::Invalid && settings::imuLog.get() == imutilt::Log::Off);
+        CHECK(!settings::persistence.dirty()); // nothing for the dashboard to save
+        uint8_t payload[Persistence::PayloadCapacity];
+        const size_t length = snapshot(settings::registry(), payload, sizeof(payload));
+        for (size_t offset = 0; offset < length; offset += 4 + payload[offset + 3])
+            CHECK(read<uint16_t>(payload + offset) != settings::imuLog.id);
+        CHECK(settings::persistence.save());
+        settings::persistence.load(); // Revert, like power-on, puts it back
+        CHECK(settings::imuLog.get() == imutilt::Log::Hz5);
     });
     test("regen limit refused outside DISARM", [] {
         uint8_t data[MaxRequestSize], response[MaxResponseSize];

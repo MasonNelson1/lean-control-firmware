@@ -9,6 +9,8 @@
 #include "turn_brake_hold.h"
 #include "brake_lean_comp.h"
 #include "button_guard.h"
+#include "imu_tilt.h"
+#include "flip_detect.h"
 #include "common.h"
 #include "driveModes/DriveMode.h"
 #include "driveModes/LeanDriveMode.h"
@@ -96,6 +98,31 @@ static config::Status vescPatchCommand(uint8_t command, const uint8_t *body, siz
 // Wheels-off bench test (bench_test.h), started by the RAM-only "Bench test"
 // setting. Buttons are logged into it, never acted on (see bench_test.h).
 static bench::Routine benchRoutine;
+
+// VESC IMUs (imu_tilt.h, flip_detect.h, constants in drive_constants.h FLIP_*/IMU_*).
+// The monitor polls each VESC's IMU at 10 Hz (setting "VESC IMU log", OFF stops it).
+// Every new reply is logged raw (DBG IMU) and goes through imuSide (tilt from the
+// captured level); the flip detector runs every control tick. LOG ONLY: with
+// FLIP_STOP_ENABLED false (drive_constants.h) a detected flip prints
+// "DBG EVT would-disarm why=flip ..." and flipStopLatched() is always false, so the
+// stop code below (zero current, DISARM, brake latch, blocked buttons) never runs.
+static imutilt::Side imuSide[2];
+static uint32_t imuSeqSeen[2] = {0, 0};
+static uint32_t imuCaptureMs[2] = {0, 0}; // millis() of each side's level capture (0 = none)
+static uint32_t imuLoggedSeq[2] = {0, 0}; // the reply last printed as DBG IMU, per side
+static float imuTiltMax[2] = {-1.0f, -1.0f}, imuRateMax[2] = {0.0f, 0.0f}; // since the last DBG IMUREF
+static flip::Detector flipDetector;
+static bool flipStopLatched() { return common::FLIP_STOP_ENABLED && flipDetector.latched(); }
+// The DBG EVT flip line, held until Bluetooth has room for it (empty = none pending).
+static char flipLine[200] = "";
+static void flushFlipLine()
+{
+    if (flipLine[0] && telemetry::Telemetry::hasRoom(strlen(flipLine)))
+    {
+        telemetry::Telemetry::logf("%s", flipLine);
+        flipLine[0] = 0;
+    }
+}
 
 // Button lines (button_guard.h, 2026-12-01: noise on the CAL line after a
 // rewire). CHANGE interrupts timestamp every LOW pulse on all four lines; loop()
@@ -541,6 +568,60 @@ static btnguard::Motion chairMotion(uint32_t now)
     return m;
 }
 
+// A level request over Bluetooth (CmdImuLevel, from vescPatchCommand): both sides
+// re-level at the next still second. Logs DBG EVT <ms> imu-level request.
+static void requestImuLevel(uint32_t now)
+{
+    for (auto &s : imuSide)
+        s.requestCapture();
+    telemetry::Telemetry::logf("DBG EVT %lu imu-level request\n", static_cast<unsigned long>(now));
+}
+
+// Every loop: each new IMU reply into the tilt math. The chair counts as still like
+// for a CAL press: both wheels and both commands under CAL_STILL_RPM by a fresh STATUS_1.
+//   DBG EVT <ms> imu-level <L|R> why=boot|request before=<tilt from the old level, -1 none>
+//           err=<AHRS vs accelerometer, deg> up=<x/y/z, the new reference>
+static void updateImu(uint32_t now)
+{
+    const btnguard::Motion m = chairMotion(now);
+    const bool still = m.fresh && fabsf(m.rpmL) < common::CAL_STILL_RPM && fabsf(m.rpmR) < common::CAL_STILL_RPM &&
+                       m.cmdL < common::CAL_STILL_RPM && m.cmdR < common::CAL_STILL_RPM;
+    for (int i = 0; i < 2; ++i)
+    {
+        const vescmon::ImuSide &x = vescMonitor.imu(i);
+        if (x.seq == imuSeqSeen[i])
+            continue;
+        imuSeqSeen[i] = x.seq;
+        imutilt::Sample s;
+        s.roll = x.imu.roll;
+        s.pitch = x.imu.pitch;
+        s.acc = {x.imu.acc[0], x.imu.acc[1], x.imu.acc[2]};
+        s.gyro = {x.imu.gyro[0], x.imu.gyro[1], x.imu.gyro[2]};
+        const imutilt::Side::Capture cap = imuSide[i].onSample(s, x.lastMs, still);
+        // An IMU that is switched off (all zeros) is asked only every 2 s.
+        vescMonitor.setImuSlow(i, imuSide[i].off());
+        imuTiltMax[i] = max(imuTiltMax[i], imuSide[i].tiltDeg());
+        imuRateMax[i] = max(imuRateMax[i], imuSide[i].rateDps());
+        if (cap == imutilt::Side::Capture::None)
+            continue;
+        imuCaptureMs[i] = now ? now : 1;
+        const imutilt::Vec3 &r = imuSide[i].reference();
+        telemetry::Telemetry::logf("DBG EVT %lu imu-level %c why=%s before=%.1f err=%.1f up=%.3f/%.3f/%.3f\n",
+                                   static_cast<unsigned long>(now), i ? 'R' : 'L',
+                                   cap == imutilt::Side::Capture::Boot ? "boot" : "request",
+                                   imuSide[i].tiltBeforeCapture(), imuSide[i].ahrsErrDeg(), r.x, r.y, r.z);
+    }
+}
+
+static flip::Inputs flipInputs(uint32_t now)
+{
+    flip::Inputs in;
+    in.nowMs = now;
+    for (int i = 0; i < 2; ++i)
+        in.side[i] = {imuSide[i].usable(now), imuSide[i].tiltDeg(), imuSide[i].rateDps()};
+    return in;
+}
+
 // One DBG BTN line per finished LOW pulse, at most BUTTON_LOG_PER_S a second:
 //   DBG BTN <ms> src=<line> us=<µs LOW> q=<1 the qualified press itself|0> k=<p press|b bounce|g glitch>
 //           mode=<mode> imL= imR= (motor A) iinL= iinR= (battery A) rpmL= rpmR= vin=
@@ -640,6 +721,37 @@ static bool updateCalHold(uint32_t nowMs, uint32_t nowUs, bool rawLow, const btn
     return result == R::Start;
 }
 
+// After a flip (flip_detect.h) only a LEAN press with the chair back near level re-arms:
+// it clears the flip latch and the safety brake and goes on to the state machine as a
+// normal press. Every other mode press (and a LEAN press while still tilted, or with no
+// IMU reporting) is dropped, so neither REMOTE, ASSIST (DISARM hold) nor LEAN can drive
+// a chair that is on its side.
+//   DBG EVT <ms> flip-clear tL= tR=
+//   DBG EVT <ms> flip-blocked btn=<lean|remote|disarm> why=<tilted|no-imu|not-lean> tL= tR=
+static void gateFlipButtons(ModeStateMachine::Inputs &in, uint32_t now)
+{
+    if (!flipStopLatched())
+        return;
+    const flip::Inputs f = flipInputs(now);
+    if (in.lean.pressed && flipDetector.tryClear(f))
+    {
+        telemetry::Telemetry::logf("DBG EVT %lu flip-clear tL=%.1f tR=%.1f\n", static_cast<unsigned long>(now),
+                                   imuSide[0].tiltDeg(), imuSide[1].tiltDeg());
+        releaseSafetyBrake("flip-clear");
+        return;
+    }
+    const char *line = in.lean.pressed ? "lean" : in.remote.pressed ? "remote" : in.disarm.pressed ? "disarm" : nullptr;
+    if (line)
+    {
+        const bool anyImu = f.side[0].usable || f.side[1].usable;
+        telemetry::Telemetry::logf("DBG EVT %lu flip-blocked btn=%s why=%s tL=%.1f tR=%.1f\n",
+                                   static_cast<unsigned long>(now), line,
+                                   !in.lean.pressed ? "not-lean" : anyImu ? "tilted" : "no-imu", imuSide[0].tiltDeg(),
+                                   imuSide[1].tiltDeg());
+    }
+    in.lean = in.remote = in.disarm = ModeStateMachine::Button{};
+}
+
 // Hardware adapter: the state machine owns all pending presses and timers.
 // Its Button.edge used to be the raw FALLING-edge interrupt, latched as a
 // "pending" press until ezButton's 50 ms debounce confirmed it. Now edge and
@@ -668,6 +780,7 @@ static void updateModeInputs()
     input.lean = button(btnguard::Lean);
     input.remote = button(btnguard::Remote);
     input.disarm = button(btnguard::Disarm);
+    gateFlipButtons(input, nowMs);
     if (input.disarm.pressed && modeState.current() == DISARM)
         releaseSafetyBrake("disarm-press");
     input.calibrate.pressed = calStart;
@@ -726,8 +839,10 @@ static void updateModeLEDs()
         break;
     case DISARM:
         digitalWrite(common::PIN_LEAN_LED, LOW);
-        // Blinking = the safety brake is holding the wheels; steady = wheels free.
-        digitalWrite(common::PIN_DISARM_LED, safetyBrake ? ((millis() / 200) % 2 ? HIGH : LOW) : HIGH);
+        // Blinking = the safety brake is holding the wheels, or a flip latched (motors
+        // off until a LEAN press near level); steady = wheels free.
+        digitalWrite(common::PIN_DISARM_LED,
+                     safetyBrake || flipStopLatched() ? ((millis() / 200) % 2 ? HIGH : LOW) : HIGH);
         digitalWrite(common::PIN_REMOTE_LED, LOW);
         // Fast CAL blink: the bench test is driving the motors.
         digitalWrite(common::PIN_CAL_LED, benchRoutine.active() && (millis() / 100) % 2 ? HIGH : LOW);
@@ -744,7 +859,8 @@ static void updateModeLEDs()
     }
 }
 
-static void applySeatedLatch()
+// why: the reason logged for a selected mode change (default "selected"; "flip" after a flip stop).
+static void applySeatedLatch(const char *why = "selected")
 {
     // Charles 2026-12-01 (riders are seatbelted, e-stop in hand): an empty seat
     // while armed only logs (DBG EVT would-disarm why=seat-empty, at most 1/s); the
@@ -782,7 +898,96 @@ static void applySeatedLatch()
     telemetry::Telemetry::logf("Mode: %s\n", modeName(modeState.current()));
     telemetry::Telemetry::logf("DBG EVT %lu mode %s sel=%s why=%s\n", static_cast<unsigned long>(millis()),
                                modeName(modeState.current()), modeName(modeState.selected()),
-                               transition.seatDisarm ? "seat-empty" : "selected");
+                               transition.seatDisarm ? "seat-empty" : why);
+}
+
+// Every control tick: the flip detector (flip_detect.h) on both IMUs.
+// FLIP_STOP_ENABLED is false (drive_constants.h, Charles 2026-12-02): a detected
+// flip only logs the would-disarm line below, and this function returns before
+// anything that touches the motors, the mode or the brake.
+// The stop itself, for the day the constant is switched on: zero current to both
+// VESCs at once (not RPM 0: in speed mode a near-zero setpoint shorts the motor and
+// brakes hard into the stop band; not brake current: Charles asked for the motors
+// off), DISARM, and latch. While latched the DISARM branch of updateDrive keeps
+// sending zero current, over the safety brake's brake current and any bench step.
+//   DBG EVT <ms> flip tilt=<deg, the agreed (smaller) tilt> rate=<deg/s> src=L|R|both
+//           trig=tilt|rate tL= tR= rL= rR= mode=<mode it stopped>   (only with the stop on)
+//   DBG EVT <ms> would-disarm why=flip tilt= rate= src= trig= tL= tR= rL= rR= mode=
+//           (FLIP_STOP_ENABLED false, which is how the chair runs today: this line, at most
+//           1/s, and nothing else. tilt/rate = the smaller of the deciding sides; tL..rR =
+//           each side's tilt (deg, -1 no level) and tilt rate (deg/s) at that moment.)
+//   DBG EVT <ms> imu-disagree tL= tR= rL= rR=   (both usable, one flip-like for over the dwell; at most 1 per 5 s)
+//   DBG EVT <ms> imu-state <L|R> <old>><new>    (o usable, n no level yet, s stale, x AHRS suspect, z IMU switched
+//           off: all zeros; at most 1/s per side)
+static void updateFlip(uint32_t now)
+{
+    const flip::Inputs in = flipInputs(now);
+    const flip::Output out = flipDetector.update(in);
+
+    static char lastState[2] = {'s', 's'};
+    static uint32_t lastStateLog[2] = {0, 0};
+    for (int i = 0; i < 2; ++i)
+    {
+        const char st = imuSide[i].state(now);
+        if (st != lastState[i] && (lastStateLog[i] == 0 || now - lastStateLog[i] >= 1000))
+        {
+            telemetry::Telemetry::logf("DBG EVT %lu imu-state %c %c>%c\n", static_cast<unsigned long>(now), i ? 'R' : 'L',
+                                       lastState[i], st);
+            lastState[i] = st;
+            lastStateLog[i] = now;
+        }
+    }
+
+    static uint32_t disagreeSince = 0, lastDisagreeLog = 0;
+    if (!out.disagree)
+        disagreeSince = 0;
+    else if (!disagreeSince)
+        disagreeSince = now ? now : 1;
+    if (disagreeSince && now - disagreeSince >= common::FLIP_DWELL_MS &&
+        (lastDisagreeLog == 0 || now - lastDisagreeLog >= 5000))
+    {
+        lastDisagreeLog = now ? now : 1;
+        telemetry::Telemetry::logf("DBG EVT %lu imu-disagree tL=%.1f tR=%.1f rL=%.0f rR=%.0f\n",
+                                   static_cast<unsigned long>(now), imuSide[0].tiltDeg(), imuSide[1].tiltDeg(),
+                                   imuSide[0].rateDps(), imuSide[1].rateDps());
+    }
+
+    if (!out.trip)
+        return;
+    const char *trig = out.rateTrigger ? "rate" : "tilt";
+    if (!common::FLIP_STOP_ENABLED)
+    {
+        static uint32_t lastWouldFlip = 0;
+        if (lastWouldFlip == 0 || now - lastWouldFlip >= 1000)
+        {
+            lastWouldFlip = now ? now : 1;
+            telemetry::Telemetry::logf("DBG EVT %lu would-disarm why=flip tilt=%.1f rate=%.0f src=%s trig=%s "
+                                       "tL=%.1f tR=%.1f rL=%.0f rR=%.0f mode=%s\n",
+                                       static_cast<unsigned long>(now), out.tiltDeg, out.rateDps,
+                                       flip::sourceName(out.src), trig, imuSide[0].tiltDeg(), imuSide[1].tiltDeg(),
+                                       imuSide[0].rateDps(), imuSide[1].rateDps(), modeName(modeState.current()));
+        }
+        flipDetector.clear(); // log-only: never hold a latch nobody acts on
+        return;
+    }
+    vescSetCurrent(can1, motors.leftId, 0.0f);
+    vescSetCurrent(can1, motors.rightId, 0.0f);
+    // Queued (flushFlipLine, every loop), never dropped by a busy link like a plain logf.
+    snprintf(flipLine, sizeof(flipLine),
+             "DBG EVT %lu flip tilt=%.1f rate=%.0f src=%s trig=%s tL=%.1f tR=%.1f rL=%.0f rR=%.0f mode=%s\n",
+             static_cast<unsigned long>(now), out.tiltDeg, out.rateDps, flip::sourceName(out.src), trig,
+             imuSide[0].tiltDeg(), imuSide[1].tiltDeg(), imuSide[0].rateDps(), imuSide[1].rateDps(),
+             modeName(modeState.current()));
+    flushFlipLine();
+    latchSafetyBrake("flip");
+    leftRPMSetpointPID.reset();
+    rightRPMSetpointPID.reset();
+    motorTelemetry = {};
+    if (modeState.current() != DISARM || modeState.selected() != DISARM)
+    {
+        modeState.requestDisarm();
+        applySeatedLatch("flip");
+    }
 }
 
 // One bench-test tick (bench_test.h): its gates and abort checks see the mode,
@@ -794,7 +999,7 @@ static bench::Output updateBench(uint32_t now)
     in.requested = settings::benchTest.get() != bench::Request::Off;
     in.mode = modeState.current();
     in.seated = leanMode.isSeated();
-    in.safetyBrake = safetyBrake;
+    in.safetyBrake = safetyBrake || flipStopLatched();
     in.vescBusy = vescJobActive();
     for (int i = 0; i < 2; ++i)
     {
@@ -854,6 +1059,8 @@ static void updateDrive()
         modeState.requestDisarm();
     }
     applySeatedLatch();
+    // Flip detector (log only today): before the bench and calibration, which would see its latch / DISARM.
+    updateFlip(now);
     // Before the calibration block's early return, so a bench run (DISARM only)
     // always sees a mode change and aborts.
     const bench::Output benchCommand = updateBench(now);
@@ -975,7 +1182,13 @@ static void updateDrive()
     }
     assistBoostCurrent = modeState.current() == ASSIST ? targets : MotorTargets{};
     bool rpmDrive = false; // setMotorPower ran (the stop-band guard is live)
-    if (modeState.current() == DISARM && benchCommand.cmd != bench::Cmd::None)
+    if (flipStopLatched())
+    {
+        // Flipped (updateFlip): motors off, over the safety brake and any bench step.
+        vescSetCurrent(can1, motors.leftId, 0.0f);
+        vescSetCurrent(can1, motors.rightId, 0.0f);
+    }
+    else if (modeState.current() == DISARM && benchCommand.cmd != bench::Cmd::None)
     {
         // The same command to both wheels, so the sides can be compared.
         switch (benchCommand.cmd)
@@ -1101,7 +1314,7 @@ static vescpatch::Gate vescPatchGate()
     vescpatch::Gate g;
     const uint32_t now = millis();
     g.disarmed = modeState.current() == DISARM;
-    g.safetyBrake = safetyBrake;
+    g.safetyBrake = safetyBrake || flipStopLatched();
     g.benchActive = benchRoutine.active();
     g.writerBusy = vescJobActive();
     // No regen-limit gate: whatever limit is live, a motor-config write stores
@@ -1116,8 +1329,23 @@ static vescpatch::Gate vescPatchGate()
 // Config-protocol commands 0x40-0x42 (vesc_patch.h): start a VESC write or read,
 // or report the current job. The result code travels in the body, so the laptop
 // can tell "refused: moving" from a lost reply.
-static config::Status vescPatchCommand(uint8_t command, const uint8_t *body, size_t size, bool, config::Writer &out)
+static config::Status vescPatchCommand(uint8_t command, const uint8_t *body, size_t size, bool disarmed,
+                                       config::Writer &out)
 {
+    if (command == imutilt::CmdImuLevel)
+    {
+        // Flip detector: re-level both IMUs (imu_tilt.h). Empty body, DISARM only (it moves
+        // the zero of the flip detector). Reply: per side 1 if it has a level now, so the
+        // tool can tell a first capture from a re-level.
+        if (size)
+            return config::Status::Malformed;
+        if (!disarmed)
+            return config::Status::NotDisarmed;
+        requestImuLevel(millis());
+        out.put(static_cast<uint8_t>(imuSide[0].hasReference()));
+        out.put(static_cast<uint8_t>(imuSide[1].hasReference()));
+        return config::Status::Ok;
+    }
     if (command == vescpatch::CmdStatus)
     {
         if (size)
@@ -1294,6 +1522,81 @@ static void publishInputsLine()
                                counts[2], counts[3], counts[4], static_cast<unsigned long>(lost));
 }
 
+// One VESC's latest raw IMU reading, if it is new since that side's last line:
+//   DBG IMU <ms> <L|R> <ax> <ay> <az> <gx> <gy> <gz> <roll> <pitch>
+// <ms> = when the reply arrived. ax..az = acceleration in thousandths of a g (a
+// VESC lying flat and still reads about 0 0 1000), gx..gz = turn rate in tenths of
+// a degree per second, roll and pitch = the VESC's own attitude estimate in tenths
+// of a degree. All in that VESC's own axes: the two VESCs are mounted differently
+// and nothing is rotated here. 40-60 bytes. No line for a VESC that has not
+// answered since its last line or whose IMU is switched off (all zeros).
+static void publishImuRaw(int side)
+{
+    const vescmon::ImuSide &x = vescMonitor.imu(side);
+    if (!x.have || x.seq == imuLoggedSeq[side] || imuSide[side].off())
+        return;
+    imuLoggedSeq[side] = x.seq;
+    const imutilt::RawLine r = imutilt::rawLine(x.imu.acc, x.imu.gyro, x.imu.roll, x.imu.pitch);
+    telemetry::Telemetry::logf("DBG IMU %lu %c %ld %ld %ld %ld %ld %ld %ld %ld\n", static_cast<unsigned long>(x.lastMs),
+                               side ? 'R' : 'L', r.acc[0], r.acc[1], r.acc[2], r.gyro[0], r.gyro[1], r.gyro[2], r.roll,
+                               r.pitch);
+}
+
+// Which side's DBG IMU line this 20 Hz tick carries (-1 = none), from the "VESC IMU
+// log" setting. 5 HZ: the odd ticks, left on 1, 5, 9, 13, 17 and right on 3, 7, 11,
+// 15, 19. Those ticks carry no once-a-second line, only a config-dump chunk, so no
+// tick grows past about 450 bytes. 10 HZ: every tick, left on even and right on odd.
+static int imuRawSide(uint32_t slot)
+{
+    switch (settings::imuLog.get())
+    {
+    case imutilt::Log::Hz5: return slot % 2 == 0 ? -1 : (slot / 2) % 2;
+    case imutilt::Log::Hz10: return slot % 2;
+    default: return -1;
+    }
+}
+
+// 1 Hz (slot 18): the level references, IMU health, and the tilt the (log-only) flip
+// detector works from.
+//   DBG IMUREF L=<x/y/z> R=<x/y/z> eL= eR= aL= aR= gL= gR= capL= capR=
+//              nL=<asked/replies/lost> nR= latL= latR= trips= t=<L>/<R> tm=<L>/<R> rm=<L>/<R> st=<L><R>
+// L/R = level reference (unit gravity in the VESC's frame, i.e. how it is mounted;
+// 0/0/0 = none yet), e = AHRS vs accelerometer angle (deg), a = |accel| (g), g = |gyro|
+// (deg/s; at rest, the gyro offset), cap = seconds since the level was captured (-1
+// none), n = GET_IMU_DATA polls, lat = slowest reply this second (ms), trips = flips
+// detected since boot, t = tilt from the level now (deg, -1 = no level), tm and rm =
+// the largest tilt and tilt rate (deg/s) since the previous line, st per side: o
+// usable, n no level yet, s stale (no reply for 300 ms), x AHRS suspect (disagrees with
+// its accelerometer at rest), z IMU switched off (all zeros). ≈ 200 bytes.
+static void publishImuRefLine(uint32_t now)
+{
+    long cap[2];
+    for (int i = 0; i < 2; ++i)
+        cap[i] = imuCaptureMs[i] ? static_cast<long>((now - imuCaptureMs[i]) / 1000) : -1L;
+    const imutilt::Side &l = imuSide[0], &r = imuSide[1];
+    const vescmon::ImuSide &ml = vescMonitor.imu(0), &mr = vescMonitor.imu(1);
+    telemetry::Telemetry::logf(
+        "DBG IMUREF L=%.3f/%.3f/%.3f R=%.3f/%.3f/%.3f eL=%.1f eR=%.1f "
+        "aL=%.2f aR=%.2f gL=%.1f gR=%.1f capL=%ld capR=%ld nL=%lu/%lu/%lu nR=%lu/%lu/%lu latL=%lu latR=%lu trips=%lu "
+        "t=%.1f/%.1f tm=%.1f/%.1f rm=%.0f/%.0f st=%c%c\n",
+        l.reference().x, l.reference().y, l.reference().z, r.reference().x, r.reference().y, r.reference().z,
+        l.ahrsErrDeg(), r.ahrsErrDeg(),
+        imutilt::norm(l.acc()), imutilt::norm(r.acc()), imutilt::norm(l.gyro()), imutilt::norm(r.gyro()), cap[0],
+        cap[1], static_cast<unsigned long>(ml.asked), static_cast<unsigned long>(ml.replies),
+        static_cast<unsigned long>(ml.bad), static_cast<unsigned long>(mr.asked), static_cast<unsigned long>(mr.replies),
+        static_cast<unsigned long>(mr.bad), static_cast<unsigned long>(ml.latencyMaxMs),
+        static_cast<unsigned long>(mr.latencyMaxMs), static_cast<unsigned long>(flipDetector.trips()),
+        l.tiltDeg(), r.tiltDeg(), imuTiltMax[0], imuTiltMax[1], imuRateMax[0], imuRateMax[1], l.state(now),
+        r.state(now));
+    vescMonitor.clearImuLatency(0);
+    vescMonitor.clearImuLatency(1);
+    for (int i = 0; i < 2; ++i)
+    {
+        imuTiltMax[i] = imuSide[i].usable(now) ? imuSide[i].tiltDeg() : -1.0f;
+        imuRateMax[i] = 0.0f;
+    }
+}
+
 // Once-a-second lines go out on their own 20 Hz tick (slot = tick % 20) so no
 // tick sends more than ≈ 500 bytes. Sent together (≈ 700 bytes in one burst)
 // the HC-06 lost the tail of the burst: in the 2026-11-22 tap the last line of
@@ -1358,6 +1661,11 @@ static void publishTelemetry()
         telemetry::Telemetry::logf("%s", line);
         break;
     }
+    case 18:
+        // ≈ 200 bytes; slot 18 carried nothing else. Not with the IMU log OFF.
+        if (settings::imuLog.get() != imutilt::Log::Off)
+            publishImuRefLine(now);
+        break;
     default:
         if (slot % 2)
             streamConfDump();
@@ -1399,6 +1707,10 @@ static void publishTelemetry()
     frame.right = feedback(measuredMotors[1]);
     frame.boostCurrent = assistBoostCurrent;
     telemetryOutput.publish(frame);
+    // DBG IMU after the 20 Hz rows, so a full link drops this line, not them.
+    const int imuSideDue = imuRawSide(slot);
+    if (imuSideDue >= 0)
+        publishImuRaw(imuSideDue);
 }
 
 void loop()
@@ -1464,7 +1776,11 @@ void loop()
             probeReply.done = false;
         }
     }
+    // The "VESC IMU log" setting: OFF stops the polling (and with it the log-only flip check).
+    vescMonitor.enableImu(settings::imuLog.get() != imutilt::Log::Off);
+    updateImu(millis());       // new IMU replies -> tilt (the flip check runs on the control tick)
     vescMonitor.flushFaults(); // a DBG VFAULT goes out as soon as there is room
+    flushFlipLine();           // likewise the DBG EVT flip line
     // DBG BENCH lines likewise: queued, never dropped by a busy link.
     while (benchRoutine.hasLine() && telemetry::Telemetry::hasRoom(strlen(benchRoutine.line())))
     {

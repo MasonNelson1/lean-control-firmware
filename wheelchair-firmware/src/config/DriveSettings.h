@@ -5,6 +5,7 @@
 #include "../driveModes/lean_layout.h"
 #include "../bench_test.h"
 #include "../brake_lean_comp.h"
+#include "../imu_tilt.h"
 
 namespace settings
 {
@@ -63,6 +64,8 @@ namespace settings
     extern config::ConfigField<float> wheelHoldBrake;
     // Reverse steering (lean_layout.h reverseSteerFor). RAM only, off at every boot.
     extern config::ConfigField<bool> reverseSteer;
+    // VESC IMU log (imu_tilt.h Log): OFF, 5 HZ, 10 HZ. RAM only: 5 HZ at every boot.
+    extern config::EnumField<imutilt::Log, 3> imuLog;
 
     // Each profile owns six consecutive stable field IDs beginning at firstId.
     // tuning() builds a controller tuning object while retaining hard acceleration caps.

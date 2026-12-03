@@ -242,6 +242,13 @@ class FakeChair:
             elif command == cc.CMD["set"]:
                 self.timeout = struct.unpack("<H", body[2:4])[0]
                 out = body[2:4]
+        elif command == cc.CMD_IMU_LEVEL:  # main.cpp vescPatchCommand: DISARM only, reply has-level L, R
+            if body:
+                status = 2
+            elif not self.disarmed:
+                status = 5
+            else:
+                out = bytes([1, 0])
         packet = bytes([0xC2, 1, seq, command, status, 2]) + out
         return b"12,LEAN\n\x00" + cc.cobs_encode(packet + struct.pack("<H", cc.crc16(packet))) + b"DBG X\n"
 
@@ -314,6 +321,17 @@ class EndToEnd(unittest.TestCase):
         self.assertIn("DISARM", err)
         chair = FakeChair(disarmed=False)
         code, _, err = run_cli(chair, "save")
+        self.assertEqual(code, 3)
+        self.assertIn("DISARM", err)
+
+    def test_imu_level(self):
+        chair = FakeChair()
+        code, out, _ = run_cli(chair, "imu-level")
+        self.assertEqual(code, 0)
+        self.assertEqual(chair.commands, [0x50])
+        self.assertIn("L: re-level, R: first level", out)
+        chair = FakeChair(disarmed=False)
+        code, _, err = run_cli(chair, "imu-level")
         self.assertEqual(code, 3)
         self.assertIn("DISARM", err)
 

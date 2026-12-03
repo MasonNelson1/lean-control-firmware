@@ -72,6 +72,22 @@ Tables (SQLite, in memory, rebuilt on every call):
          wait (what a raise is waiting for, - nothing), fndL/fndR (what each VESC held when first
          read after power-up or after it went silent: its flash value if it had just powered up).
          Rise per amp in a stop: (MAX(vinMaxL, vinMaxR) - vrest) / -MIN(iinMinL, iinMinR)
+  imu    'DBG IMU' (firmware 2026-12-02+), one row per VESC IMU reading, 5 a second per VESC (10 with
+         the "VESC IMU log" setting at 10 HZ): time_ms (when the Teensy got it), side (L/R), ax, ay,
+         az (acceleration, g: a VESC lying flat and still reads 0, 0, 1), gx, gy, gz (turn rate,
+         deg/s), roll, pitch (the VESC's own attitude estimate, deg). Each VESC's OWN axes: they are
+         mounted differently and nothing is rotated, so compare L and R only after working out each
+         one's orientation (imuref refL*/refR* is its gravity direction when the chair stands level).
+         The line itself carries whole numbers (mg, 0.1 deg/s, 0.1 deg); this table holds g, deg/s, deg
+  imuref 1 Hz 'DBG IMUREF': refL*/refR* (level reference, unit gravity in the VESC's frame; 0 = none),
+         errL/R (AHRS vs accelerometer, deg), accL/R (|accel|, g),
+         gyroL/R (|gyro|, deg/s), capL/R (s since the level capture, -1 none), asked/replies/lost
+         per side (GET_IMU_DATA polls), latL/R (slowest reply this second, ms), trips (flips detected
+         since boot), tL/tR (tilt from the level now, deg, -1 = no level), tmaxL/R and rmaxL/R (largest
+         tilt, deg, and tilt rate, deg/s, since the previous line), stL/stR (o usable, n no level yet,
+         s stale, x AHRS suspect, z IMU switched off in the VESC: all zeros)
+  The flip detector only logs (FLIP_STOP_ENABLED false). Its events are in evt: would-disarm (detail
+  why=flip tilt= rate= src= trig= tL= tR= rL= rR= mode=), imu-level, imu-state, imu-disagree.
 Output is capped at 80 rows; aggregate with GROUP BY CAST(s/N AS INT) for trends.
 """
 
@@ -92,6 +108,9 @@ RAWR = re.compile(r"^DBG R (\d+) (-?\d+) (-?\d+) (-?\d+) (-?\d+)$")
 COP = re.compile(r"^DBG COP (\d+) (\S+) (\S+) (\S+) (\S+) (\S+)$")
 BLC = re.compile(r"^DBG BLC (\d+) (\S+) (\S+) (\S+) (\S+)(?: (\S+) (\S+) (\S+))?$")  # alat x level: newer firmware
 MOTOR = re.compile(r"^DBG M (\d+)" + r" (\S+)" * 15 + r"(?: (\S+) (\S+))?$")  # vinL vinR: newer firmware
+# DBG IMU <ms> <L|R> ax ay az (mg) gx gy gz (0.1 deg/s) roll pitch (0.1 deg): src/main.cpp publishImuRaw.
+IMU = re.compile(r"^DBG IMU (\d+) ([LR])" + r" (-?\d+)" * 8 + r"$")
+IMU_SCALE = (1e-3, 1e-3, 1e-3, 0.1, 0.1, 0.1, 0.1, 0.1)
 EVT = re.compile(r"^DBG EVT (\d+) (\S+) ?(.*)$")
 
 
@@ -146,6 +165,13 @@ KV = {
         ("src", ["src"]), ("us", ["us"]), ("q", ["q"]), ("k", ["k"]), ("mode", ["mode"]), ("imL", ["imL"]),
         ("imR", ["imR"]), ("iinL", ["iinL"]), ("iinR", ["iinR"]), ("rpmL", ["rpmL"]), ("rpmR", ["rpmR"]),
         ("vin", ["vin"])]),
+    "DBG IMUREF ": ("imuref", 2, [
+        ("L", ["refLx", "refLy", "refLz"], slash(3)), ("R", ["refRx", "refRy", "refRz"], slash(3)),
+        ("eL", ["errL"]), ("eR", ["errR"]), ("aL", ["accL"]), ("aR", ["accR"]), ("gL", ["gyroL"]), ("gR", ["gyroR"]),
+        ("capL", ["capL"]), ("capR", ["capR"]), ("nL", ["askedL", "repliesL", "lostL"], slash(3)),
+        ("nR", ["askedR", "repliesR", "lostR"], slash(3)), ("latL", ["latL"]), ("latR", ["latR"]),
+        ("trips", ["trips"]), ("t", ["tL", "tR"], slash(2)), ("tm", ["tmaxL", "tmaxR"], slash(2)),
+        ("rm", ["rmaxL", "rmaxR"], slash(2)), ("st", ["stL", "stR"], lambda v: list(v) if len(v) == 2 else None)]),
 }
 # These lines carry the firmware ms as their first word: a time_ms column first.
 TIMED = {"DBG BTN "}
@@ -208,6 +234,7 @@ def load_lines(lines):
     db.execute("CREATE TABLE motor (s, host_time, time_ms, curL, curR, dutyL, dutyR, iinL, iinR, pidL, pidR, "
                "accL, accR, rateL, rateR, intL, intR, lim, vinL, vinR)")
     db.execute("CREATE TABLE evt (s, host_time, time_ms, kind, detail)")
+    db.execute("CREATE TABLE imu (s, host_time, time_ms, side, ax, ay, az, gx, gy, gz, roll, pitch)")
     for prefix, (table, _, spec) in KV.items():
         names = (["time_ms"] if prefix in TIMED else []) + [c for item in spec for c in item[1]]
         db.execute(f"CREATE TABLE {table} (s, host_time, {', '.join(names)})")
@@ -239,6 +266,11 @@ def load_lines(lines):
         m = CORNER.match(text)
         if m:
             db.execute(f"INSERT INTO corner VALUES ({','.join('?' * 20)})", [s, r[0]] + [num(g) for g in m.groups()])
+            continue
+        m = IMU.match(text)
+        if m:
+            vals = [round(int(g) * k, 4) for g, k in zip(m.groups()[2:], IMU_SCALE)]
+            db.execute("INSERT INTO imu VALUES (?,?,?,?,?,?,?,?,?,?,?,?)", [s, r[0], int(m[1]), m[2]] + vals)
             continue
         m = MOTOR.match(text)
         if m:

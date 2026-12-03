@@ -26,6 +26,8 @@ Lines:
             voltage allows, read-backs, what the VESCs held at power-on, peak regen, trips (DBG BATT)
   Buttons   presses vs glitches per line, IO counters, longest glitch (DBG BTN firmware)
   Sensors   seat empty/zeroed, load, raw counts, centre of pressure when seated
+  IMU       each VESC's raw IMU reading (acceleration, turn rate, roll/pitch in its own axes), its
+            rate and age, then the tilt the log-only flip detector works from, IMU state, polls lost
   Drive     commanded vs actual RPM per side, tracking error, stop-guard
   Activity  bench run (step, outcome, bench_report headline), VESC writes, settings
 """
@@ -124,6 +126,30 @@ def build_alerts(evs, ctx):
             whys[e.data["why"]] = whys.get(e.data["why"], 0) + 1
         A.append((1, f"safety brake latched ×{len(es)} {span_txt(es[0].t, es[-1].t)} (why: {counts(whys)})",
                   {"kind": "brake", "n": len(es), "why": whys}))
+    # A flip that STOPPED the chair: only from a build with FLIP_STOP_ENABLED true (src/flip_detect.h).
+    for e in by.get("flip", []):
+        d = e.data
+        A.append((0, f"FLIP STOP {cl.clock(e.t)} tilt {f1(d['tilt'], '.0f')}° rate {f1(d['rate'], '.0f')}°/s "
+                     f"src {e.key} trig {d['trig']} (L {f1(d['tL'], '.0f')}° R {f1(d['tR'], '.0f')}°, was "
+                     f"{d.get('mode') or '?'}): motors off until a LEAN press near level",
+                  {"kind": "flip", "t": cl.clock(e.t), "src": e.key, "tilt": d["tilt"], "rate": d["rate"],
+                   "trig": d["trig"]}))
+    # A flip the log-only detector saw is a would-disarm line (why=flip), alerted with those below.
+    es = by.get("imu-disagree", [])
+    if es:
+        d = es[-1].data
+        A.append((1, f"IMUs disagree on tilt ×{len(es)} {span_txt(es[0].t, es[-1].t)} (last L {d.get('tL')}° "
+                     f"R {d.get('tR')}°): one VESC IMU may be bad or loose", {"kind": "imu-disagree", "n": len(es)}))
+    for side in ("L", "R"):
+        es = [e for e in by.get("imu-state", []) if e.key == side and (e.data["to"] in ("x", "z") or
+                                                                       (e.data["to"] == "s" and e.data["frm"] == "o"))]
+        if es:
+            why = {"x": "AHRS disagrees with its accelerometer at rest",
+                   "z": "it reads all zeros: the IMU is switched off in that VESC's app config"}.get(
+                es[-1].data["to"], "IMU replies stopped")
+            A.append((1 if es[-1].data["to"] == "x" else 2,
+                      f"IMU {side} left out of the flip check ×{len(es)} {span_txt(es[0].t, es[-1].t)} ({why})",
+                      {"kind": "imu-state", "side": side, "n": len(es)}))
     groups = {}
     for e in by.get("sensor-disarm", []):
         groups.setdefault(e.key, []).append(e)
@@ -306,6 +332,21 @@ def regen_alerts(r):
                      f"{base:.1f} A baseline. If it had just powered up, the baseline is not in its flash; store it "
                      f"(DISARM): python -X utf8 tools\\vesc_set.py set l_in_current_min=-{base:g} --yes",
                   {"kind": "regen-not-stored", "sides": [s for s, _ in odd]}))
+    return A
+
+
+def imu_alerts(im):
+    """A VESC IMU that is switched off or not answering now, from the 1 Hz DBG IMUREF line (the
+    imu-state event that announced it may be outside the window)."""
+    A = []
+    for side, st in zip("LR", (im or {}).get("state") or []):
+        if st == "z":
+            A.append((2, f"VESC {side} IMU reads all zeros: switched off in that VESC's app config (imu type OFF). "
+                         f"No DBG IMU lines from it until it is switched on in VESC Tool",
+                      {"kind": "imu-off", "side": side}))
+        elif st == "s":
+            A.append((2, f"VESC {side} IMU is not answering (no reply for 300 ms or more; asked every 2 s meanwhile)",
+                      {"kind": "imu-silent", "side": side}))
     return A
 
 
@@ -606,6 +647,35 @@ def build(args):
         "reach_cal": bool(corner[1]) if corner else None,
         "cop": {"x": cop[0], "y": cop[1], "dx": cop[2], "dy": cop[3]} if cop and sens and sens[0] else None}
 
+    # IMU: the raw readings (DBG IMU, one row per VESC reading) and the 1 Hz health/tilt line (DBG IMUREF).
+    newest = q1(db, "SELECT MAX(s) FROM (SELECT MAX(s) AS s FROM t UNION ALL SELECT MAX(s) FROM msg "
+                    "UNION ALL SELECT MAX(s) FROM imu)")
+    raw = {}
+    for side in ("L", "R"):
+        v = q1(db, "SELECT ax, ay, az, gx, gy, gz, roll, pitch, s FROM imu WHERE side=? ORDER BY s DESC LIMIT 1", (side,))
+        n = q1(db, "SELECT COUNT(*) FROM imu WHERE side=?", (side,))[0]
+        raw[side] = None if not v else {
+            "acc": list(v[0:3]), "gyro": list(v[3:6]), "roll": v[6], "pitch": v[7], "lines": n,
+            "hz": round(n / rows_up, 1) if rows_up > 0.5 else None,
+            "age_s": round(newest[0] - v[8], 2) if newest and newest[0] is not None else None}
+    ref = q1(db, "SELECT capL, capR, lostL, lostR, askedL, askedR, errL, errR, tL, tR, stL, stR, trips FROM imuref "
+                 "ORDER BY s DESC LIMIT 1")
+    ref0 = q1(db, "SELECT lostL, lostR, askedL, askedR FROM imuref ORDER BY s LIMIT 1")
+    refx = q1(db, "SELECT MAX(tmaxL), MAX(tmaxR), MAX(rmaxL), MAX(rmaxR) FROM imuref")
+    lost = None
+    if ref and ref0 and None not in (ref[2], ref[3], ref[4], ref[5], ref0[0], ref0[1], ref0[2], ref0[3]):
+        lost = [ref[2] - ref0[0], ref[3] - ref0[1], ref[4] - ref0[2], ref[5] - ref0[3]]
+    S["imu"] = None if not (ref or raw["L"] or raw["R"]) else {
+        "L": raw["L"], "R": raw["R"],
+        "tilt": [ref[8], ref[9]] if ref else None, "state": [ref[10], ref[11]] if ref else None,
+        "max_tilt": [refx[0], refx[1]] if ref else None, "max_rate": [refx[2], refx[3]] if ref else None,
+        "level_age_s": [ref[0], ref[1]] if ref else None, "ahrs_err": [ref[6], ref[7]] if ref else None,
+        "polls_lost_window": [lost[0], lost[1]] if lost else None,
+        "polls_window": [lost[2], lost[3]] if lost else None,
+        "flips_detected_since_boot": ref[12] if ref else None,
+        "would_flip": sum(1 for e in evs if e.kind == "would-disarm" and e.key == "flip"),
+        "levels": [f"{cl.clock(e.t)} {e.key} {e.data.get('why', '')}".rstrip() for e in evs if e.kind == "imu-level"]}
+
     # Drive
     err = q1(db, "SELECT AVG(ABS(leftSmoothedRPM - leftActualRPM)), AVG(ABS(rightSmoothedRPM - rightActualRPM)), "
                  "MAX(ABS(leftActualRPM)), MAX(ABS(rightActualRPM)) FROM t "
@@ -641,7 +711,7 @@ def build(args):
         elif e.kind == "cal":
             act["cal"].append(f"{cl.clock(e.t)} {e.key} {e.data['detail']}".rstrip())
     S["activity"] = act
-    alerts = sorted(alerts + regen_alerts(S["regen"]), key=lambda a: a[0])
+    alerts = sorted(alerts + regen_alerts(S["regen"]) + imu_alerts(S["imu"]), key=lambda a: a[0])
     S["alerts"] = [dict(severity=a[0], text=a[1], **a[2]) for a in alerts]
     S["timing_s"] = {"parse": round(t_parse, 3), "total": round(time.perf_counter() - t_start, 3),
                      "lines_read": len(span["lines"]), "window_lines": len(win_lines) - 1}
@@ -776,6 +846,35 @@ def render(S):
     j = s["cop_jump_live"]
     if j:
         L[-1] += f" · CoP jumps, all channels live (no disarm) ×{j['n']}, last {j['last']} raw={j['raw']}"
+
+    im = S["imu"]
+    if im:
+        parts = []
+        for side in ("L", "R"):
+            x = im[side]
+            if not x:
+                parts.append(f"{side} no DBG IMU lines")
+                continue
+            xyz = lambda v, spec: "/".join(format(c, spec) for c in v)  # noqa: E731
+            parts.append(f"{side} acc {xyz(x['acc'], '+.3f')} g, gyro {xyz(x['gyro'], '+.1f')} °/s, roll/pitch "
+                         f"{x['roll']:+.1f}/{x['pitch']:+.1f}° ({f1(x['hz'])} Hz, {f1(x['age_s'], '.1f', '?')} s ago)")
+        tail = ""
+        if im["tilt"]:
+            names = {"o": "ok", "n": "no level", "s": "STALE", "x": "SUSPECT", "z": "OFF"}
+            st = "/".join(names.get(x, str(x)) for x in im["state"])
+            lvl = im["level_age_s"]
+            lvl_txt = "" if not lvl else ", level " + "/".join(
+                "none" if a is None or a < 0 else f"{fmt_age(a)} ago" for a in lvl)
+            lost = im["polls_lost_window"]
+            tail = (f" · tilt L/R {lr(*im['tilt'])}° (max {lr(*im['max_tilt'])}°, rate max {lr(*im['max_rate'], '.0f')} °/s)"
+                    f" · IMUs {st}{lvl_txt}"
+                    + (f" · polls lost {lost[0]:.0f}/{lost[1]:.0f} of {im['polls_window'][0]:.0f}/"
+                       f"{im['polls_window'][1]:.0f}" if lost else "")
+                    + (f" · flip detected (log only, no stop) ×{im['would_flip']}" if im["would_flip"] else "")
+                    + (f" · re-levelled {', '.join(im['levels'][-2:])}" if im["levels"] else ""))
+        L.append("IMU       " + " | ".join(parts) + tail + " · each VESC's own axes")
+    else:
+        L.append("IMU       no DBG IMU in window (firmware before 2026-12-02, or the \"VESC IMU log\" setting is OFF)")
 
     d = S["drive"]
     if d["actual"]:

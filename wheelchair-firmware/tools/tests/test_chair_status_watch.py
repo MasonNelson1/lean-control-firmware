@@ -42,6 +42,27 @@ def batt(ms, lim=8.5, rb=(8.5, 8.5), setting=8.5, curve=10.0, vrest=53.31, ok=1,
             f"curve={curve:.1f} vrest={vrest:.2f} ok={ok} why={why} wait={wait} fndL={fnd[0]:.1f} fndR={fnd[1]:.1f}")
 
 
+def imu_lines(log, t, ms, sides="LR", acc=((0.012, -0.035, 0.998), (-0.998, 0.020, 0.031)), hz=5):
+    """One second of DBG IMU lines as the firmware sends them at 5 HZ (or 10): L and R on alternate
+    odd ticks, whole numbers (mg, 0.1 deg/s, 0.1 deg)."""
+    for k in range(hz * 2):
+        side = "LR"[k % 2]
+        if side not in sides:
+            continue
+        a = acc[k % 2]
+        at = t + (0.05 + 0.1 * k if hz == 5 else 0.05 * k)
+        log.at(at + 0.004, f"DBG IMU {ms + int((at - t) * 1000)} {side} {a[0] * 1000:.0f} {a[1] * 1000:.0f} "
+                           f"{a[2] * 1000:.0f} 5 -12 3 12 -5")
+
+
+def imuref(i, tilt=(2.0, 1.5), tmax=None, rmax=(3, 2), st="oo", trips=0, lost=(1, 2)):
+    tmax = tmax or tilt
+    return (f"DBG IMUREF L=0.000/0.000/1.000 R=-1.000/0.000/0.000 eL=0.5 eR=0.7 aL=1.00 aR=1.00 gL=0.5 gR=0.6 "
+            f"capL={40 + i} capR={41 + i} nL={100 + 10 * i}/{99 + 10 * i}/{lost[0]} nR={100 + 10 * i}/{98 + 10 * i}/{lost[1]} "
+            f"latL=4 latR=5 trips={trips} t={tilt[0]:.1f}/{tilt[1]:.1f} tm={tmax[0]:.1f}/{tmax[1]:.1f} "
+            f"rm={rmax[0]:.0f}/{rmax[1]:.0f} st={st}")
+
+
 OLD_BATT = "DBG BATT 9000 lim=3.0 rbL=3.0 rbR=3.0 iinMinL=0.0 iinMinR=0.0 vinMaxL=53.3 vinMaxR=53.4 vmin2s=53.3 trips=0"
 
 
@@ -144,6 +165,20 @@ class SplitTest(unittest.TestCase):
                                     "seated=0 glE=0/0/1 glL=0/0/354/1015"))
         self.assertFalse(cl.complete("DBG IO spd=4/2794/S prof=1/716/S btn=0000 pend=0 act=1 sel=DISARM cur=DISARM "
                                      "seated=0 glE=0/0/0 glL=0/0/"))
+
+    def test_imu_lines_whole_and_clipped(self):
+        self.assertTrue(cl.complete("DBG IMU 70000 L 12 -35 998 5 -123 1433 12 -900"))
+        self.assertTrue(cl.complete("DBG IMU 4294967295 R -16000 -16000 -16000 -20000 -20000 -20000 -1800 -900"))
+        self.assertFalse(cl.complete("DBG IMU 70000 L 12 -35 998 5 -123 1433 12"))
+        self.assertFalse(cl.complete("DBG IMU 70000 L 12 -35 998 5 -123 1433 12 -900 4"))
+        self.assertFalse(cl.complete("DBG IMU 70000 12 -35 998 5 -123 1433 12 -900"))
+        self.assertTrue(cl.complete(imuref(3)))
+        self.assertLess(len(imuref(3)), 215)
+        self.assertFalse(cl.complete(imuref(3)[:-4]))
+        # Run together with a telemetry row by a lost newline: split again, both whole.
+        parts = cl.split("4963,0,0,0,0,0,370,0.0000,0.0000,nan,nan,nan,nan,1,nan,0.0000,0.0000,0.0000,LEAN"
+                         "DBG IMU 70000 L 12 -35 998 5 -123 1433 12 -900")
+        self.assertEqual([p[1] for p in parts], [True, True])
 
     def test_batt_line_old_and_new_format(self):
         self.assertTrue(cl.complete(OLD_BATT))
@@ -594,6 +629,85 @@ class StatusTest(TmpDir):
         self.assertFalse([a for a in S["alerts"] if a["kind"].startswith("regen")])
         self.assertIn("Regen     limit 3.0 A (read-back L/R 3.0/3.0)", chair_status.render(S))
 
+    def test_imu_line_latest_values_rate_and_age(self):
+        log = Log()
+        for i in range(10):
+            log.second(i, 50 + i, mode="LEAN")
+            imu_lines(log, i, 5000 + 1000 * i)
+            log.at(i + 0.9, imuref(i, tilt=(2.0, 1.5), tmax=(3.4, 2.9) if i == 6 else None, rmax=(12, 10)))
+        log.write(self.path())
+        S = self.status(("last", 8))
+        im = S["imu"]
+        self.assertEqual(im["L"]["acc"], [0.012, -0.035, 0.998])
+        self.assertEqual(im["R"]["acc"], [-0.998, 0.02, 0.031])
+        self.assertEqual((im["L"]["gyro"], im["L"]["roll"], im["L"]["pitch"]), ([0.5, -1.2, 0.3], 1.2, -0.5))
+        self.assertAlmostEqual(im["L"]["hz"], 5.0, delta=0.4)
+        self.assertAlmostEqual(im["R"]["hz"], 5.0, delta=0.4)
+        self.assertLess(im["R"]["age_s"], 0.2)
+        self.assertEqual((im["tilt"], im["max_tilt"], im["max_rate"], im["state"]), ([2.0, 1.5], [3.4, 2.9], [12, 10], ["o", "o"]))
+        self.assertEqual(im["would_flip"], 0)
+        self.assertFalse([a for a in S["alerts"] if a["kind"].startswith(("imu", "flip", "would"))])
+        text = chair_status.render(S)
+        line = [l for l in text.splitlines() if l.startswith("IMU ")]
+        self.assertEqual(len(line), 1)                       # one line
+        self.assertIn("L acc +0.012/-0.035/+0.998 g, gyro +0.5/-1.2/+0.3 °/s, roll/pitch +1.2/-0.5° (", line[0])
+        self.assertIn("R acc -0.998/+0.020/+0.031 g", line[0])
+        self.assertRegex(line[0], r"\(5\.\d Hz, 0\.\d s ago\)")
+        self.assertIn("tilt L/R 2.0/1.5° (max 3.4/2.9°, rate max 12/10 °/s) · IMUs ok/ok", line[0])
+        self.assertIn("each VESC's own axes", line[0])
+        json.dumps(S)
+
+    def test_flip_seen_by_the_log_only_detector_is_a_would_disarm_alert(self):
+        log = Log()
+        for i in range(10):
+            log.second(i, 50 + i, mode="LEAN")
+            imu_lines(log, i, 5000 + 1000 * i)
+            log.at(i + 0.9, imuref(i, tilt=(46.0, 47.2) if i >= 5 else (2.0, 1.5), trips=max(0, i - 4)))
+        for i in range(5, 8):   # at most one a second while it lasts
+            log.at(i + 0.2, f"DBG EVT {5200 + 1000 * i} would-disarm why=flip tilt=46.0 rate=40 src=both trig=tilt "
+                            f"tL=46.0 tR=47.2 rL=40 rR=41 mode=LEAN")
+        log.write(self.path())
+        S = self.status(("last", 9))
+        a = [x for x in S["alerts"] if x["kind"] == "would-disarm"]
+        self.assertEqual([(x["what"], x["n"], x["severity"]) for x in a], [("flip", 3, 1)])
+        self.assertIn("would-disarm flip, log-only build: NO disarm ×3 12:00:05–12:00:07 tilt=46.0 rate=40 src=both "
+                      "trig=tilt tL=46.0 tR=47.2 rL=40 rR=41 mode=LEAN", a[0]["text"])
+        # It stayed in LEAN: no mode change, no brake, no "flip" stop alert.
+        self.assertEqual(S["mode"]["mode"], "LEAN")
+        self.assertFalse([x for x in S["alerts"] if x["kind"] in ("flip", "brake")])
+        self.assertEqual(S["imu"]["would_flip"], 3)
+        self.assertIn("flip detected (log only, no stop) ×3", chair_status.render(S))
+
+    def test_imu_switched_off_or_silent_is_said_once_not_per_line(self):
+        log = Log()
+        for i in range(10):
+            log.second(i, 50 + i)
+            imu_lines(log, i, 5000 + 1000 * i, sides="L")      # the right VESC sends no readings
+            log.at(i + 0.9, imuref(i, tilt=(2.0, -1.0), st="oz"))
+        log.at(1.5, "DBG EVT 6500 imu-state R s>z")
+        log.write(self.path())
+        S = self.status(("last", 5))                           # the imu-state line is outside this window
+        a = {x["kind"]: x for x in S["alerts"]}
+        self.assertEqual(a["imu-off"]["side"], "R")
+        self.assertIn("VESC R IMU reads all zeros", a["imu-off"]["text"])
+        self.assertIsNone(S["imu"]["R"])
+        line = [l for l in chair_status.render(S).splitlines() if l.startswith("IMU ")][0]
+        self.assertIn("R no DBG IMU lines", line)
+        self.assertIn("IMUs ok/OFF", line)
+        S = self.status(("last", 9))                           # ... and inside this one
+        self.assertIn("imu-state", [x["kind"] for x in S["alerts"]])
+        self.assertIn("it reads all zeros", [x for x in S["alerts"] if x["kind"] == "imu-state"][0]["text"])
+
+    def test_no_imu_lines_says_so(self):
+        log = Log()
+        for i in range(5):
+            log.second(i, 50 + i)
+        log.write(self.path())
+        S = self.status(("last", 4))
+        self.assertIsNone(S["imu"])
+        self.assertIn('IMU       no DBG IMU in window (firmware before 2026-12-02, or the "VESC IMU log" setting is OFF)',
+                      chair_status.render(S))
+
     def test_cop_jump_live_is_noted_not_an_alert(self):
         log = Log()
         for i in range(10):
@@ -759,6 +873,44 @@ class WatchTest(unittest.TestCase):
             "as it is used)",
             "12:00:30 regen limit back at 8.5 A (baseline 8.5) after 20 s below",
             "12:00:31 VESC id=26 was found holding 3.0 A of regen; set to 8.5 A"])
+
+    def test_flip_stop_in_the_mode_burst(self):
+        log = Log()
+        log.second(0, 10, mode="LEAN")
+        log.at(1.10, "DBG EVT 6110 flip tilt=52.0 rate=130 src=both trig=rate tL=52.0 tR=53.0 rL=130 rR=135 mode=LEAN")
+        log.at(1.10, "DBG EVT 6110 brake-latch on why=flip")
+        log.at(1.10, "Mode: DISARM")
+        log.at(1.11, "DBG EVT 6110 mode DISARM sel=DISARM why=flip")
+        log.second(1.2, 11, mode="DISARM")
+        log.at(2.5, "DBG EVT 7500 flip-blocked btn=remote why=not-lean tL=80.0 tR=81.0")
+        log.at(3.5, "DBG EVT 8500 imu-level L why=request before=12.0 err=0.4 up=0.000/0.000/1.000")
+        log.second(3.6, 12, mode="DISARM")
+        out = self.run_watch(log)
+        self.check_lines(out)
+        self.assertEqual(len(out), 3, out)
+        self.assertIn("FLIP STOP tilt 52° rate 130°/s src both trig rate", out[0])
+        self.assertIn("mode LEAN→DISARM (flip)", out[0])
+        self.assertIn("safety brake ON (flip)", out[0])
+        self.assertIn("remote press ignored (not-lean", out[1])
+        self.assertIn("IMU L levelled (request; was 12.0°)", out[2])
+
+    def test_would_disarm_flip_printed_at_once_then_counted_and_imu_lines_are_silent(self):
+        log = Log()
+        for i in range(20):
+            log.second(i, 200 + i, mode="LEAN")
+            imu_lines(log, i, 5000 + 1000 * i)
+            log.at(i + 0.9, imuref(i))
+        for i in range(5, 9):
+            log.at(i + 0.2, f"DBG EVT {5200 + 1000 * i} would-disarm why=flip tilt=46.0 rate=40 src=both trig=tilt "
+                            f"tL=46.0 tR=47.2 rL=40 rR=41 mode=LEAN")
+        log.at(12.5, "DBG EVT 17500 imu-state R o>z")
+        out = self.run_watch(log)
+        self.check_lines(out)
+        self.assertEqual(len(out), 3, out)       # 200 DBG IMU lines and 20 DBG IMUREF lines print nothing
+        self.assertEqual(out[0], "12:00:05 WOULD-DISARM flip, log-only build: NO disarm tilt=46.0 rate=40 src=both "
+                                 "trig=tilt tL=46.0 tR=47.2 rL=40 rR=41 mode=LEAN")
+        self.assertIn("IMU R out of the flip check: it reads all zeros", out[1])
+        self.assertIn("WOULD-DISARM flip (no disarm) again ×3", out[2])
 
     def test_cop_jump_live_is_its_own_line(self):
         log = Log()

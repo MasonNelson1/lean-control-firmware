@@ -14,6 +14,7 @@
 // CornerPositions from this file, so keep each one a plain literal on one line.
 
 #include <array>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 
@@ -199,6 +200,25 @@ namespace lean
     constexpr float TurnAuthorityStopped = 0.45f;  // spins in place and slow S-turns
     constexpr float TurnAuthorityFast = 0.25f;     // at and above the fade speed
     constexpr float TurnAuthorityFadeSpeed = 0.5f; // |speed| where it reaches TurnAuthorityFast
+    // Since 2026-12-02 the fade goes by how fast the chair is actually ROLLING
+    // (mean measured wheel speed / MAX_SPEED), not by how far the rider leans
+    // forward. Logged 19:58-20:03 on speed position 1: the rider leans well past
+    // the knob's cap, so the lean said "fast" while the chair did 1.2 m/s, and the
+    // same side lean gave 29 RPM of wheel difference per unit of turn while
+    // rolling against 43 from standstill. The riders felt it as "turning from
+    // still and turning while moving are different".
+    // And the fade now starts only above TurnAuthorityFlatSpeed: 0.2 of MAX_SPEED
+    // is about 1.0 m/s, the speeds used in a crowd under the hoop, where turning
+    // should be the same whether the chair is still or rolling. From there it
+    // fades in a straight line to TurnAuthorityFast at TurnAuthorityFadeSpeed
+    // (about 2.5 m/s), so it is as tame as before at a sprint. A first guess.
+    constexpr float TurnAuthorityFlatSpeed = 0.2f;
+    // How far along the fade (0..1) for a rolling speed as a fraction of MAX_SPEED.
+    inline float turnAuthorityFade(float rollingFraction)
+    {
+        const float f = (std::fabs(rollingFraction) - TurnAuthorityFlatSpeed) / (TurnAuthorityFadeSpeed - TurnAuthorityFlatSpeed);
+        return f > 0.0f ? (f < 1.0f ? f : 1.0f) : 0.0f; // a nan gives 0: full authority
+    }
     // Turning is scaled to this fraction of MAX_SPEED whatever the speed knob says
     // (the court tuning was done on knob 3 = 75%).
     constexpr float TurnReferenceKnobFraction = 0.75f;

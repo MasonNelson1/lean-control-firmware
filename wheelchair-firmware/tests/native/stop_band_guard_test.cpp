@@ -52,6 +52,15 @@ static void holdBrakeAndReverseSteer()
     }
     assert(holdBrakeAmps(std::nanf(""), 20.0f, k, top) == 0.0f);
 
+    // Turn authority fade by rolling speed: none up to 0.2 of MAX_SPEED (about
+    // 1 m/s), complete at 0.5, a straight line between, the same in reverse.
+    using lean::turnAuthorityFade;
+    assert(turnAuthorityFade(0.0f) == 0.0f && turnAuthorityFade(0.2f) == 0.0f && turnAuthorityFade(-0.15f) == 0.0f);
+    assert(turnAuthorityFade(0.5f) == 1.0f && turnAuthorityFade(1.0f) == 1.0f && turnAuthorityFade(-0.8f) == 1.0f);
+    same(turnAuthorityFade(0.35f), 0.5f);
+    same(turnAuthorityFade(-0.35f), 0.5f);
+    assert(turnAuthorityFade(std::nanf("")) == 0.0f);
+
     using lean::reverseSteerFor;
     // Off: always exactly 1.
     for (float v : {-5.0f, -0.4f, -0.25f, 0.0f, 3.0f})

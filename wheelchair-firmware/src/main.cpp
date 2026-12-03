@@ -910,11 +910,15 @@ static void updateDrive()
         // LEAN targets are fractions of MAX_SPEED (setMotorPower knobCapsOnly), so
         // the turn's reference speed is a constant, not divided by the knob's speed.
         leanMode.setTurnKnobScale(lean::TurnReferenceKnobFraction);
-        // Reverse steering (lean_layout.h reverseSteerFor): from the chair's real
-        // rolling speed, the mean of the two wheels. Exactly 1 with the setting off.
-        leanMode.setReverseSteer(lean::reverseSteerFor(
-            0.5f * (measuredMotors[0].erpm + measuredMotors[1].erpm) / VESC_ERPM_PER_WHEEL_RPM / LINEAR_TO_RPM,
-            settings::reverseSteer.get()));
+        // The chair's real rolling speed, m/s forward positive: the mean of the two
+        // measured wheel speeds. Reverse steering (lean_layout.h reverseSteerFor,
+        // exactly 1 with the setting off) and the turn authority fade both go by it.
+        {
+            const float rollingMS =
+                0.5f * (measuredMotors[0].erpm + measuredMotors[1].erpm) / VESC_ERPM_PER_WHEEL_RPM / LINEAR_TO_RPM;
+            leanMode.setReverseSteer(lean::reverseSteerFor(rollingMS, settings::reverseSteer.get()));
+            leanMode.setRollingFraction(rollingMS / MAX_SPEED);
+        }
         targets = leanMode.getTargetsFromSample();
         // Corner layout: a CoP step no body can make in one tick is a sensor
         // dropping out (lean::MaxCopStep). getTargetsFromSample already returned

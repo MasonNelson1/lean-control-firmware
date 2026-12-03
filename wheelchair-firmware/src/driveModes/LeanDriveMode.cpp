@@ -261,7 +261,8 @@ MotorTargets LeanDriveMode::getTargetsFromSample()
     // TurnAuthorityFadeSpeed, forward or reverse. Plus layout unchanged.
     if (settings::sensorLayout.get() == lean::SensorLayout::Corner)
     {
-        const float fade = std::min(speedMagnitude / lean::TurnAuthorityFadeSpeed, 1.0f);
+        const float fade = rollingFraction >= 0.0f ? lean::turnAuthorityFade(rollingFraction)
+                                                   : std::min(speedMagnitude / lean::TurnAuthorityFadeSpeed, 1.0f);
         const float authority = lean::TurnAuthorityStopped + fade * (lean::TurnAuthorityFast - lean::TurnAuthorityStopped);
         // Turning must feel the same on every speed-knob position (Charles, court
         // 2026-11-22). Since 2026-12-02 the wheel targets are fractions of

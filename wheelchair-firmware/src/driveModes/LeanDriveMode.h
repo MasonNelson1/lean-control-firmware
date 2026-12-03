@@ -38,6 +38,11 @@ public:
     // Reverse steering factor for the corner layout's turn, +1..-1
     // (lean_layout.h reverseSteerFor). main.cpp sets it every LEAN tick.
     void setReverseSteer(float factor) { reverseSteer = factor; }
+    // The chair's rolling speed as a fraction of MAX_SPEED, for the turn
+    // authority fade (lean_layout.h turnAuthorityFade). main.cpp sets it every
+    // LEAN tick. Never set (negative): the fade goes by the lean command as it
+    // did before 2026-12-02, which is what the older tests drive.
+    void setRollingFraction(float fraction) { rollingFraction = fraction < 0.0f ? -fraction : fraction; }
     float getBrakeLevel() const { return brakeLevel; }
     // True once after a hold calibration wrote new reach settings (main.cpp saves them to the active profile).
     bool takeReachSave() { const bool p = reachSavePending; reachSavePending = false; return p; }
@@ -170,4 +175,5 @@ public:
     float brakeLeanShift = 0.0f; // inches off CoP y for the corner command (setBrakeLeanShift)
     float brakeLevel = 0.0f;     // 0..1, how hard the chair is braking (setBrakeLevel)
     float reverseSteer = 1.0f;   // +1..-1, multiplies the corner turn (setReverseSteer)
+    float rollingFraction = -1.0f; // |rolling speed| / MAX_SPEED; negative = never set
 };

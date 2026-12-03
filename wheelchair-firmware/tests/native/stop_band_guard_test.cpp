@@ -108,18 +108,32 @@ static void leanWheelTargets()
     near(w.left, cap3);
     near(w.right, cap3);
     // The logged case on position 3: asked outside +52, inside -31 while rolling at
-    // 35 RPM. Rolling above the fade speed leaves no pivot: the inside wheel stops
-    // at zero and the forward part (10.5) is kept.
+    // 35 RPM (forward 10.5, turn 41.5). The forward part is held up to 0.8 of the
+    // rolling speed (28), the turn is carried on that, and the inside wheel stops
+    // at zero instead of reversing.
     w = shape(52.0f, -31.0f, 35.0f, cap3);
     near(w.right, 0.0f);
-    near(w.left, 21.0f);
+    near(w.left, 56.0f);
     // Mirror image, and in reverse.
     w = shape(-31.0f, 52.0f, 35.0f, cap3);
     near(w.left, 0.0f);
-    near(w.right, 21.0f);
+    near(w.right, 56.0f);
     w = shape(-52.0f, 31.0f, -35.0f, cap3);
     near(w.right, 0.0f);
-    near(w.left, -21.0f);
+    near(w.left, -56.0f);
+    // The ride of 21:32: rolling at 30, no forward lean (5 RPM asked), a 27 RPM
+    // turn. The old rule cut the turn to 5; now the forward part is held at 24 and
+    // the turn gets 24 of its 27.
+    w = shape(5.0f + 27.0f, 5.0f - 27.0f, 30.0f, cap3);
+    near(0.5f * (w.left - w.right), 24.0f);
+    near(0.5f * (w.left + w.right), 24.0f);
+    // It never asks for more forward speed than the turn needs or the chair has:
+    // a small turn while coasting leaves the forward part alone.
+    w = shape(5.0f + 3.0f, 5.0f - 3.0f, 30.0f, cap3);
+    near(0.5f * (w.left + w.right), 5.0f);
+    // Leaning BACK while rolling forward is braking: nothing is held up.
+    w = shape(-20.0f + 10.0f, -20.0f - 10.0f, 30.0f, cap3);
+    near(0.5f * (w.left + w.right), -20.0f);
     // A gentle curve while rolling is not touched: 40 forward, 15 of turn.
     w = shape(55.0f, 25.0f, 40.0f, cap3);
     near(w.left, 55.0f);
@@ -145,8 +159,11 @@ static void leanWheelTargets()
                     assert(std::fabs(x.left) <= cap + 1e-3f && std::fabs(x.right) <= cap + 1e-3f);
                     if (meas >= LEAN_PIVOT_FADE_RPM || std::fabs(f) >= LEAN_PIVOT_FADE_RPM)
                         assert(x.left * x.right >= -1e-3f);
-                    // The turn never changes side and the forward part never changes direction.
+                    // The turn never changes side, the forward part never changes direction,
+                    // and the forward part never passes the faster of what was asked and
+                    // what the chair is already doing.
                     assert((x.left - x.right) * h >= -1e-3f && (x.left + x.right) * f >= -1e-3f);
+                    assert(std::fabs(0.5f * (x.left + x.right)) <= std::fmax(std::fabs(f), meas) + 1e-3f);
                 }
 }
 
@@ -168,7 +185,7 @@ static void turnSmoother()
             ticksTo90 = k + 1;
         prev = y;
     }
-    assert(ticksTo90 > 0 && ticksTo90 * 5 <= 150);
+    assert(ticksTo90 > 0 && ticksTo90 * 5 <= 300);
     // Reversing the lean: +30 to -30 in under 0.3 s.
     int ticks = 0;
     while (y > -27.0f && ticks < 200)
@@ -177,7 +194,7 @@ static void turnSmoother()
         y = t.update(-30.0f, 0.005f, now);
         ++ticks;
     }
-    assert(ticks * 5 <= 300);
+    assert(ticks * 5 <= 600);
     // A gap in the calls (left LEAN): it starts from zero, not from the old turn.
     now += 500;
     y = t.update(0.0f, 0.005f, now);

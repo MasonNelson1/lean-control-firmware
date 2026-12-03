@@ -269,7 +269,7 @@ namespace settings
                                        "the centre of pressure forward by this much per m/s2 of measured acceleration. "
                                        "0 = off. Raise in steps of 0.1: too much feeds itself. Never saved.",
                                        "in per m/s2", false, /*persistent=*/false},
-                                      0.0f, 0.0f, 1.5f);
+                                      common::LAUNCH_COMP_DEFAULT, 0.0f, 1.5f);
 
     PidProfile::PidProfile(Group &group, uint16_t firstId)
         : lowTau(registry(), firstId,

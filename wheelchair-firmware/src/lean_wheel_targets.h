@@ -51,6 +51,24 @@ inline Wheels shape(float left, float right, float measuredMean, float capRpm)
 {
     float forward = 0.5f * (left + right);
     float half = 0.5f * (left - right);
+    // Carry the turn on the chair's own momentum (ride of 21:32): leaning
+    // sideways, the rider's forward lean drops to almost nothing (median 0.05 of
+    // full in turns, against 0.37 rolling straight), so the forward part asked
+    // for was 2-8 RPM with the chair rolling at 20-45, and the rule below then
+    // cut the turn down to that: 13 RPM of half difference where 27 was asked.
+    // "He can't get it to go side to side." A rider who leans sideways while
+    // rolling wants to turn, not to stop. So while the chair rolls the same way
+    // the rider is asking for (or the rider asks for no forward speed at all),
+    // the forward part is held up to what the turn needs, but never above
+    // LEAN_COAST_KEEP of the measured speed: the chair never speeds up for a
+    // turn, and it loses speed steadily through one, so a held side lean
+    // tightens into a spin instead of circling for ever.
+    if (forward * measuredMean >= 0.0f)
+    {
+        const float carry = std::fmin(std::fabs(half), common::LEAN_COAST_KEEP * std::fabs(measuredMean));
+        if (std::fabs(forward) < carry)
+            forward = measuredMean >= 0.0f ? carry : -carry;
+    }
     const float rolling = std::fmax(std::fabs(forward), std::fabs(measuredMean));
     const float pivot = common::LEAN_PIVOT_RPM * std::fmax(0.0f, 1.0f - rolling / common::LEAN_PIVOT_FADE_RPM);
     const float maxHalf = std::fabs(forward) + pivot;

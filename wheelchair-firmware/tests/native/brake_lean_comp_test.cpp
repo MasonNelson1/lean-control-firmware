@@ -14,6 +14,7 @@
 #include <cstdio>
 #include <cstring>
 #include <string>
+#include <vector>
 
 static std::string messages;
 void telemetry::Telemetry::logf(const char *format, ...)
@@ -47,6 +48,7 @@ namespace
         uint32_t now = 1000;
         int ticks = 0;
         float speed; // true speed, m/s, forward positive
+        float threshold = 0.0f; // m/s², 0 = none (what every test before the threshold used)
         WheelStatus left{}, right{};
 
         explicit Chair(float startSpeed) : speed(startSpeed) {}
@@ -63,7 +65,7 @@ namespace
             if (feed && ticks % TicksPerStatus == 2)
                 right = {rpm, right.frames + 1, now};
             ++ticks;
-            return comp.update(left, right, Circumference, now, lean, gain);
+            return comp.update(left, right, Circumference, now, lean, gain, threshold);
         }
 
         float run(int count, float accel, float gain)
@@ -399,15 +401,19 @@ namespace
         assert(mode.getTelemetry().speed < thrownSpeed - 0.2f);
 
         // DBG BLC: ms, acceleration, shift, y as measured, y as the command saw
-        // it, then lateral acceleration, x as measured and the brake level.
+        // it, then lateral acceleration, x as measured and the brake level, then
+        // the threshold in force (none here) and the deceleration the shift was
+        // computed from (with no threshold: all of it).
         messages.clear();
         mode.setBrakeLevel(chair.comp.level());
-        mode.publishBrakeLeanComp(6000, chair.comp.accel(), -0.37f);
+        assert(chair.comp.threshold() == 0.0f && near(chair.comp.decelOver(), 2.0f, 0.03f));
+        mode.publishBrakeLeanComp(6000, chair.comp.accel(), -0.37f, chair.comp.threshold(), chair.comp.decelOver());
         char expected[100];
-        snprintf(expected, sizeof(expected), "DBG BLC 6000 %.2f %.2f %.2f %.2f -0.37 %.2f 1.00\n", chair.comp.accel(),
-                 mode.getBrakeLeanShift(), thrownCop.at.y, thrownCop.at.y - mode.getBrakeLeanShift(), thrownCop.at.x);
+        snprintf(expected, sizeof(expected), "DBG BLC 6000 %.2f %.2f %.2f %.2f -0.37 %.2f 1.00 0.0 %.2f\n",
+                 chair.comp.accel(), mode.getBrakeLeanShift(), thrownCop.at.y,
+                 thrownCop.at.y - mode.getBrakeLeanShift(), thrownCop.at.x, chair.comp.decelOver());
         assert(messages == expected);
-        assert(messages.rfind("DBG BLC 6000 -", 0) == 0 && messages.size() < 60); // slowing reads negative; a short line
+        assert(messages.rfind("DBG BLC 6000 -", 0) == 0 && messages.size() < 72); // slowing reads negative; a short line
         mode.setBrakeLevel(0.0f);
 
         // With the setting back at 0 the same stop changes nothing at all.
@@ -420,17 +426,51 @@ namespace
             assert(mode.getBrakeLeanShift() == 0.0f && mode.getTelemetry().speed == thrownSpeed);
         }
         messages.clear();
-        mode.publishBrakeLeanComp(7000, off.comp.accel(), 0.0f);
-        snprintf(expected, sizeof(expected), "DBG BLC 7000 %.2f 0.00 %.2f %.2f 0.00 %.2f 0.00\n", off.comp.accel(),
-                 thrownCop.at.y, thrownCop.at.y, thrownCop.at.x);
+        mode.publishBrakeLeanComp(7000, off.comp.accel(), 0.0f, off.comp.threshold(), off.comp.decelOver());
+        snprintf(expected, sizeof(expected), "DBG BLC 7000 %.2f 0.00 %.2f %.2f 0.00 %.2f 0.00 0.0 %.2f\n",
+                 off.comp.accel(), thrownCop.at.y, thrownCop.at.y, thrownCop.at.x, off.comp.decelOver());
         assert(messages == expected); // logged with the feature off: shift 0, y == yc
+        assert(near(off.comp.decelOver(), 2.0f, 0.03f)); // the gate does not depend on the gain
+
+        // With a threshold of 1.0 m/s² the log alone says whether the gate was
+        // open. A gentle 0.8 m/s²: closed, the last number is 0.00 and so is the
+        // shift, whatever the gain. A 2 m/s² stop: open, 1.00 above the threshold.
+        const float thresholdGain = 0.5f;
+        assert(settings::brakeLeanComp.update(reinterpret_cast<const uint8_t *>(&thresholdGain), sizeof(thresholdGain)));
+        Chair gentle(3.0f);
+        gentle.threshold = 1.0f;
+        for (int i = 0; i < 120; ++i)
+            mode.setBrakeLeanShift(gentle.tick(-0.8f, settings::brakeLeanComp.get()));
+        mode.getTargets();
+        assert(mode.getBrakeLeanShift() == 0.0f && mode.getTelemetry().speed == thrownSpeed);
+        messages.clear();
+        mode.publishBrakeLeanComp(7100, gentle.comp.accel(), 0.0f, gentle.comp.threshold(), gentle.comp.decelOver());
+        snprintf(expected, sizeof(expected), "DBG BLC 7100 %.2f 0.00 %.2f %.2f 0.00 %.2f 0.00 1.0 0.00\n",
+                 gentle.comp.accel(), thrownCop.at.y, thrownCop.at.y, thrownCop.at.x);
+        assert(messages == expected);
+        Chair hard(3.0f);
+        hard.threshold = 1.0f;
+        for (int i = 0; i < 120; ++i)
+            mode.setBrakeLeanShift(hard.tick(-2.0f, settings::brakeLeanComp.get()));
+        mode.getTargets();
+        assert(near(mode.getBrakeLeanShift(), 0.5f, 0.02f) && mode.getTelemetry().speed < thrownSpeed);
+        messages.clear();
+        mode.publishBrakeLeanComp(7200, hard.comp.accel(), 0.0f, hard.comp.threshold(), hard.comp.decelOver());
+        snprintf(expected, sizeof(expected), "DBG BLC 7200 %.2f %.2f %.2f %.2f 0.00 %.2f 0.00 1.0 %.2f\n",
+                 hard.comp.accel(), mode.getBrakeLeanShift(), thrownCop.at.y,
+                 thrownCop.at.y - mode.getBrakeLeanShift(), thrownCop.at.x, hard.comp.decelOver());
+        assert(messages == expected && near(hard.comp.decelOver(), 1.0f, 0.03f));
+        assert(messages.size() < 72);
+        settings::brakeLeanComp.reset();
+        mode.setBrakeLeanShift(0.0f);
+        mode.getTargets();
 
         // No load to locate: nan, like DBG COP.
         sensors({{427, 391, 406, 400}});
         mode.sampleSensors();
         messages.clear();
-        mode.publishBrakeLeanComp(8000, -1.0f, 0.25f);
-        assert(messages == "DBG BLC 8000 -1.00 0.00 nan nan 0.25 nan 0.00\n");
+        mode.publishBrakeLeanComp(8000, -1.0f, 0.25f, 1.5f, 0.0f);
+        assert(messages == "DBG BLC 8000 -1.00 0.00 nan nan 0.25 nan 0.00 1.5 0.00\n");
     }
 
     // ---- Braking turn fade -------------------------------------------------
@@ -820,6 +860,400 @@ namespace
         setLayout(lean::SensorLayout::Corner);
     }
 
+    // ---- Hard-braking threshold --------------------------------------------
+
+    using brakecomp::decelOverFor;
+    using brakecomp::thresholdFor;
+
+    // The shift exactly as it was before the threshold existed (commit 0c4c63f),
+    // copied here so the default can be checked against it bit for bit.
+    float shiftBeforeThreshold(float gain, float accel, float speed)
+    {
+        if (!(gain > 0.0f) || !(accel < 0.0f) || !(speed > brakecomp::FadeStartMS))
+            return 0.0f;
+        const float fade =
+            std::fmin((speed - brakecomp::FadeStartMS) / (brakecomp::FadeFullMS - brakecomp::FadeStartMS), 1.0f);
+        return std::fmin(gain * std::fmin(-accel, brakecomp::MaxBelievedDecel) * fade, brakecomp::MaxShiftIn);
+    }
+
+    bool sameBits(float a, float b) { return std::memcmp(&a, &b, sizeof(a)) == 0; }
+
+    void noThresholdIsUnchanged()
+    {
+        // The setting's default is 0, and 0 is exactly "no threshold".
+        assert(settings::brakeLeanThreshold.get() == 0);
+        const float none = thresholdFor(settings::brakeLeanThreshold.get());
+        assert(sameBits(none, 0.0f));
+
+        // Every gain, acceleration and speed, odd ones included: the same bits
+        // as the old function, with the threshold left out and with it given as 0.
+        const float gains[] = {0.0f, 0.05f, 0.3f, 0.5f, 0.73f, 1.0f, 3.0f, -1.0f, std::nanf("")};
+        const float speeds[] = {-2.0f, 0.0f, 0.2f, 0.2001f, 0.31f, 0.4999f, 0.5f, 1.7f, 4.95f, 6.0f, std::nanf("")};
+        size_t compared = 0, nonZero = 0;
+        for (float gain : gains)
+            for (float speed : speeds)
+            {
+                const auto check = [&](float accel) {
+                    const float before = shiftBeforeThreshold(gain, accel, speed);
+                    assert(sameBits(shiftFor(gain, accel, speed), before));
+                    assert(sameBits(shiftFor(gain, accel, speed, none), before));
+                    assert(sameBits(shiftFor(gain, accel, speed, 0.0f), before));
+                    ++compared;
+                    nonZero += before > 0.0f;
+                };
+                for (float accel = -12.0f; accel <= 3.0f; accel += 0.0137f)
+                    check(accel);
+                check(0.0f);
+                check(-0.0f);
+                check(std::nanf(""));
+                check(-1e-30f);
+            }
+        assert(compared > 100000 && nonZero > 20000);
+        // A negative or nan threshold is no threshold either.
+        assert(sameBits(shiftFor(0.5f, -2.0f, 2.0f, -1.0f), shiftBeforeThreshold(0.5f, -2.0f, 2.0f)));
+        assert(sameBits(shiftFor(0.5f, -2.0f, 2.0f, std::nanf("")), shiftBeforeThreshold(0.5f, -2.0f, 2.0f)));
+
+        // Through the compensator, over a ride with everything in it (cruise,
+        // gentle slowing, a hard stop to standstill, away again, a medium stop):
+        // called the old way, called with the default setting, and the old
+        // function on the same estimate give the same bits on every tick, and
+        // the brake level does not move either.
+        struct Leg
+        {
+            int ticks;
+            float accel;
+        };
+        const Leg ride[] = {{100, 0.0f}, {160, -0.6f}, {60, 0.3f}, {400, -3.0f}, {200, 0.0f},
+                            {300, 1.5f}, {100, -0.9f}, {200, -1.6f}, {100, 0.0f}};
+        for (float gain : {0.0f, 0.3f, 0.5f, 1.0f})
+        {
+            Chair oldWay(4.0f);
+            Compensator defaultSetting;
+            size_t shifted = 0;
+            for (const Leg &leg : ride)
+                for (int i = 0; i < leg.ticks; ++i)
+                {
+                    const float accel = oldWay.speed > 0.0f || leg.accel > 0.0f ? leg.accel : 0.0f;
+                    const float expected = oldWay.tick(accel, gain); // Chair's threshold is 0 unless a test sets it
+                    const float got = defaultSetting.update(oldWay.left, oldWay.right, Circumference, oldWay.now, true,
+                                                            gain, none);
+                    assert(sameBits(got, expected));
+                    assert(sameBits(got, shiftBeforeThreshold(gain, oldWay.comp.accel(), oldWay.comp.speed())));
+                    assert(sameBits(defaultSetting.level(), oldWay.comp.level()));
+                    assert(defaultSetting.threshold() == 0.0f);
+                    shifted += got > 0.0f;
+                }
+            assert(gain == 0.0f ? shifted == 0 : shifted > 600);
+        }
+    }
+
+    void thresholdCurve()
+    {
+        const float thr = 1.0f;
+        // Nothing at or below the threshold, whatever the gain or the speed.
+        for (float gain : {0.3f, 0.5f, 3.0f})
+            for (float decel = 0.0f; decel <= thr; decel += 0.001f)
+                assert(shiftFor(gain, -decel, 4.0f, thr) == 0.0f);
+        assert(shiftFor(3.0f, -thr, 4.0f, thr) == 0.0f && decelOverFor(-thr, 4.0f, thr) == 0.0f);
+        // Above it: the gain times what is above. The logged drag bursts peaked
+        // at 1.0-1.6 m/s²: at most 0.3" now, where the plain gain 0.5 gave 0.8".
+        assert(near(shiftFor(0.5f, -1.6f, 4.0f, thr), 0.3f, 1e-6f) && near(shiftFor(0.5f, -1.6f, 4.0f), 0.8f, 1e-6f));
+        assert(near(shiftFor(0.5f, -2.0f, 4.0f, thr), 0.5f, 1e-6f));
+        // A full-speed stop at 3 m/s²: gain 0.5 gives 1.0" (the old gain 0.33,
+        // about the 0.3 that felt good), gain 0.75 the old 0.5's 1.5".
+        assert(near(shiftFor(0.5f, -3.0f, 4.0f, thr), 1.0f, 1e-6f));
+        assert(near(shiftFor(0.75f, -3.0f, 4.0f, thr), shiftFor(0.5f, -3.0f, 4.0f), 1e-6f));
+        // Continuous and never steeper than the gain: no step at the threshold,
+        // none where the believed deceleration stops at MaxBelievedDecel, and no
+        // stretch where a little more deceleration buys more than gain x that.
+        for (float gain : {0.3f, 0.5f, 1.0f})
+        {
+            float previous = 0.0f, biggestStep = 0.0f;
+            for (int i = 0; i <= 6000; ++i)
+            {
+                const float shift = shiftFor(gain, -0.001f * i, 4.0f, thr);
+                assert(shift >= previous);
+                biggestStep = std::fmax(biggestStep, shift - previous);
+                previous = shift;
+            }
+            assert(biggestStep <= gain * 0.001f + 1e-5f);
+            assert(shiftFor(gain, -(thr + 0.001f), 4.0f, thr) < gain * 0.0011f);
+            // Believed up to 4 m/s² only: a skidding wheel gets gain x (4 - threshold).
+            assert(near(previous, gain * (brakecomp::MaxBelievedDecel - thr), 1e-5f));
+            assert(sameBits(shiftFor(gain, -50.0f, 4.0f, thr), previous));
+        }
+        // Still capped at MaxShiftIn, and still zero for gain 0, speeding up,
+        // reverse and standstill.
+        assert(shiftFor(3.0f, -4.0f, 4.0f, thr) == brakecomp::MaxShiftIn);
+        assert(shiftFor(0.0f, -3.0f, 4.0f, thr) == 0.0f && shiftFor(0.5f, 3.0f, 4.0f, thr) == 0.0f);
+        assert(shiftFor(0.5f, -3.0f, -4.0f, thr) == 0.0f && shiftFor(0.5f, -3.0f, 0.2f, thr) == 0.0f);
+        // The speed fade at the end of a stop is the same straight ramp.
+        const float mid = 0.5f * (brakecomp::FadeStartMS + brakecomp::FadeFullMS);
+        assert(near(shiftFor(0.5f, -3.0f, mid, thr), 0.5f, 1e-5f));
+        // A threshold at or above what is believed switches the shift off.
+        assert(shiftFor(3.0f, -50.0f, 4.0f, brakecomp::MaxBelievedDecel) == 0.0f);
+
+        // What the gate reports: the deceleration above the threshold, whatever
+        // the gain, and all of the believed deceleration with no threshold.
+        assert(near(decelOverFor(-2.5f, 4.0f, thr), 1.5f, 1e-6f) && decelOverFor(-0.99f, 4.0f, thr) == 0.0f);
+        assert(decelOverFor(-2.5f, 4.0f, 0.0f) == 2.5f && decelOverFor(-9.0f, 4.0f, 0.0f) == brakecomp::MaxBelievedDecel);
+        assert(decelOverFor(2.5f, 4.0f, thr) == 0.0f && decelOverFor(-2.5f, -4.0f, thr) == 0.0f);
+        assert(decelOverFor(-2.5f, 0.1f, thr) == 0.0f && decelOverFor(std::nanf(""), 4.0f, thr) == 0.0f);
+        // Not faded by speed (the shift is): open or shut, nothing in between.
+        assert(near(decelOverFor(-2.5f, mid, thr), 1.5f, 1e-6f));
+    }
+
+    void thresholdThroughTheCompensator()
+    {
+        // Gentle slowing (0.9 m/s², under a 1.0 threshold) for 2 s at the limit
+        // of the gain: never any shift, the gate never opens. The estimate and
+        // the turn fade's brake level run as always.
+        Chair gentle(4.0f);
+        gentle.threshold = 1.0f;
+        Chair plain(4.0f);
+        for (int i = 0; i < 400; ++i)
+        {
+            assert(gentle.tick(-0.9f, brakecomp::MaxGain) == 0.0f);
+            assert(gentle.comp.decelOver() == 0.0f);
+            assert(gentle.comp.threshold() == (gentle.comp.valid() ? 1.0f : 0.0f)); // not valid until both wheels report
+            plain.tick(-0.9f, brakecomp::MaxGain);
+            assert(sameBits(gentle.comp.accel(), plain.comp.accel()) && sameBits(gentle.comp.level(), plain.comp.level()));
+        }
+        assert(near(gentle.comp.accel(), -0.9f, 0.03f) && gentle.comp.level() > 0.1f);
+        assert(near(plain.comp.shift(), 0.9f * brakecomp::MaxGain, 0.1f)); // what it would have done
+
+        // A hard stop: cruising at 5 m/s, then 3 m/s². The gate opens once the
+        // 90 ms estimate passes 1.0 (well inside 0.15 s), the shift comes up
+        // without a step and settles at gain x (3 - 1).
+        Chair chair(5.0f);
+        chair.threshold = 1.0f;
+        chair.run(60, 0.0f, 0.5f);
+        assert(chair.comp.shift() == 0.0f && chair.comp.decelOver() == 0.0f);
+        float previous = 0.0f, biggestStep = 0.0f;
+        int opensAfterMs = -1;
+        for (int i = 0; i < 160; ++i) // 0.8 s; still at 2.6 m/s
+        {
+            const float shift = chair.tick(-3.0f, 0.5f);
+            assert(shift >= previous - 0.01f);
+            assert((shift > 0.0f) == (chair.comp.decelOver() > 0.0f)); // the logged gate is the gate
+            assert(near(shift, 0.5f * chair.comp.decelOver(), 1e-6f));
+            if (opensAfterMs < 0 && shift > 0.0f)
+                opensAfterMs = (i + 1) * TickMs;
+            biggestStep = std::fmax(biggestStep, std::fabs(shift - previous));
+            previous = shift;
+        }
+        assert(opensAfterMs > 20 && opensAfterMs <= 150);
+        assert(near(previous, 1.0f, 0.03f));
+        assert(biggestStep < 0.3f); // one status frame of the 90 ms filter on 1.5", like the ungated shift
+        // The rider lets go and rolls on: the shift is gone as soon as the
+        // estimate is back under the threshold (no slow release), and stays gone.
+        int goneAfterMs = -1;
+        for (int i = 0; i < 200; ++i)
+        {
+            const float shift = chair.tick(0.0f, 0.5f);
+            if (goneAfterMs < 0 && shift == 0.0f)
+                goneAfterMs = (i + 1) * TickMs;
+            assert(goneAfterMs < 0 || shift == 0.0f);
+        }
+        assert(goneAfterMs > 0 && goneAfterMs <= 200);
+
+        // A whole stop to standstill with the threshold on: the shift fades out
+        // with the speed as before, no step, and ends at exactly zero.
+        Chair whole(3.0f);
+        whole.threshold = 1.0f;
+        float last = 0.0f, peak = 0.0f, step = 0.0f;
+        for (int i = 0; i < 500; ++i)
+        {
+            const float shift = whole.tick(whole.speed > 0.0f ? -2.5f : 0.0f, 0.5f);
+            step = std::fmax(step, std::fabs(shift - last));
+            peak = std::fmax(peak, shift);
+            if (whole.comp.speed() <= brakecomp::FadeStartMS)
+                assert(shift == 0.0f);
+            last = shift;
+        }
+        assert(near(peak, 0.75f, 0.03f) && last == 0.0f && step < 0.2f);
+
+        // Outside LEAN and with stale wheel speeds the gate reads shut.
+        Chair remote(4.0f);
+        remote.threshold = 1.0f;
+        remote.run(120, -3.0f, 0.5f);
+        assert(remote.comp.decelOver() > 1.9f);
+        remote.tick(-3.0f, 0.5f, /*lean=*/false);
+        assert(remote.comp.decelOver() == 0.0f && remote.comp.threshold() == 0.0f && remote.comp.shift() == 0.0f);
+    }
+
+    void theThresholdSetting()
+    {
+        const auto &field = settings::brakeLeanThreshold;
+        assert(field.id == 99 && std::string(field.info.name) == "Hard braking threshold");
+        assert(std::string(field.info.group.name) == "Corner layout reach" && field.info.persistent);
+        assert(std::string(field.info.units) == "0.1 m/s²");
+        assert(field.width() == 1); // one byte: a float no longer fits a saved profile
+        assert(field.get() == 0);   // no threshold unless someone sets one
+        const auto set = [](uint8_t v) { return settings::brakeLeanThreshold.update(&v, 1); };
+        assert(brakecomp::MaxThresholdSetting == 25);
+        assert(set(25) && settings::brakeLeanThreshold.get() == 25 && !set(26) && !set(255));
+        assert(settings::brakeLeanThreshold.get() == 25);
+        // Tenths of a m/s², exactly.
+        assert(thresholdFor(25) == 2.5f && thresholdFor(10) == 1.0f && thresholdFor(15) == 1.5f && thresholdFor(0) == 0.0f);
+        assert(set(10) && thresholdFor(settings::brakeLeanThreshold.get()) == 1.0f);
+        settings::brakeLeanThreshold.reset();
+        assert(settings::brakeLeanThreshold.get() == 0);
+    }
+
+    // ---- The drag case, closed loop ----------------------------------------
+    //
+    // A deliberately simple model of rider + chair, to show the mechanism and
+    // that the threshold breaks it. It is NOT the chair: every number below is a
+    // rough reading of the 2026-12-01 court log, and the real loop also has the
+    // VESC's speed controller and a body that swings back.
+    //  - The rider holds a lean; the speed target is LeanSlope m/s per inch of
+    //    (compensated) CoP ahead of the 0.25" dead zone, up to full speed.
+    //  - The chair closes the gap to the target with time constant ChairTauS,
+    //    through a drive that takes DriveLagS to respond, braking at most
+    //    MaxBrake.
+    //  - Slowing throws the rider forward: the CoP moves Lurch inches per m/s²,
+    //    BodyLagS late (speeding up moves it back the same way).
+    //  - The real Compensator sees the wheel speeds through the Chair harness.
+    struct DragModel
+    {
+        // m/s of speed target per inch of lean: the logged command rose 0.69 of
+        // full speed per inch around mid-lean, and full speed was 4.95 m/s.
+        static constexpr float LeanSlope = 3.4f;
+        static constexpr float FullSpeed = 4.95f;
+        static constexpr float DeadZoneIn = 0.25f; // lean::DefaultDeadzone, per side of neutral
+        // Seconds. Logged pulling away at 22:53:26-28: a gap of 0.8-1.4 m/s to
+        // the target gave 1.7 m/s². The quick end of the 0.6-1 s range, which
+        // is the end that feeds back hardest.
+        static constexpr float ChairTauS = 0.6f;
+        // Seconds from a change in the target to the wheels answering (the
+        // command smoother plus the VESC's speed loop; -16 A took 0.3 s, E15).
+        static constexpr float DriveLagS = 0.15f;
+        // m/s². What the -24 A motor limit gave on the court (2.6-3.2).
+        static constexpr float MaxBrake = 3.0f;
+        static constexpr float MaxDrive = 2.0f; // m/s², pulling away (logged 1.7-1.8)
+        // Inches of CoP per m/s²: the low end of E15's 0.2-0.6. The lurch works
+        // AGAINST the feedback (it reads as "go"), so the least lurch is the
+        // worst case.
+        static constexpr float Lurch = 0.2f;
+        // Seconds for the body to get there: the logged rebound built over 0.3-0.5 s.
+        static constexpr float BodyLagS = 0.25f;
+
+        static float targetFor(float leanIn)
+        {
+            return std::fmax(0.0f, std::fmin(LeanSlope * (leanIn - DeadZoneIn), FullSpeed));
+        }
+
+        struct Result
+        {
+            float lowestSpeed = 1e9f, hardestBraking = 0.0f, biggestShift = 0.0f;
+            int shiftedMs = 0;          // time with any shift at all
+            int brakingAfterBackMs = 0; // how long the chair kept slowing once the rider was back at their lean
+            float endSpeed = 0.0f;
+            std::vector<float> speeds;  // every tick
+        };
+
+        // The rider cruises at `leanIn`, eases off by `easeIn` for 0.3 s (one
+        // second in), then holds the original lean for the rest of 8 s.
+        static Result ride(float gain, float threshold, float leanIn, float easeIn)
+        {
+            Chair chair(targetFor(leanIn));
+            chair.threshold = threshold;
+            Result r;
+            float accel = 0.0f, lurch = 0.0f, shift = 0.0f;
+            const float dt = TickMs / 1000.0f;
+            const int easeFrom = 1000 / TickMs, easeTo = 1300 / TickMs;
+            bool stillBraking = true;
+            for (int i = 0; i < 8000 / static_cast<int>(TickMs); ++i)
+            {
+                const float held = leanIn - (i >= easeFrom && i < easeTo ? easeIn : 0.0f);
+                const float wanted = (targetFor(held + lurch - shift) - chair.speed) / ChairTauS;
+                accel += dt / DriveLagS * (std::fmax(-MaxBrake, std::fmin(wanted, MaxDrive)) - accel);
+                lurch += dt / BodyLagS * (Lurch * -accel - lurch);
+                shift = chair.tick(accel, gain);
+                r.lowestSpeed = std::fmin(r.lowestSpeed, chair.speed);
+                r.hardestBraking = std::fmax(r.hardestBraking, -accel);
+                r.biggestShift = std::fmax(r.biggestShift, shift);
+                r.shiftedMs += shift > 0.0f ? TickMs : 0;
+                if (i >= easeTo)
+                {
+                    stillBraking = stillBraking && accel < 0.0f;
+                    r.brakingAfterBackMs += stillBraking ? TickMs : 0;
+                }
+                r.speeds.push_back(chair.speed);
+            }
+            r.endSpeed = chair.speed;
+            return r;
+        }
+    };
+
+    void dragCaseClosedLoop()
+    {
+        const float lean = 1.6f; // inches ahead of neutral: cruising at 4.6 m/s
+        const float cruise = DragModel::targetFor(lean);
+        assert(near(cruise, 4.59f, 0.01f));
+
+        // 1. A small ease-off (0.25" for 0.3 s), the kind that happens all the
+        // time. No compensation: the chair loses a quarter of a m/s, never slows
+        // harder than 1 m/s², and is pulling away again 0.2 s after the rider is back.
+        const auto small = DragModel::ride(0.0f, 0.0f, lean, 0.25f);
+        assert(small.hardestBraking > 0.5f && small.hardestBraking < 1.0f);
+        assert(cruise - small.lowestSpeed < 0.3f && small.brakingAfterBackMs < 300);
+        // Gain 0.5 and no threshold (the court's 22:52 set): the same ease-off
+        // now feeds itself. The slowing reads as a back lean, which slows the
+        // chair more: it brakes more than twice as hard as it was asked to, goes
+        // on slowing for half a second and more after the rider is back at full
+        // lean, and loses several times the speed.
+        const auto smallUngated = DragModel::ride(0.5f, 0.0f, lean, 0.25f);
+        assert(smallUngated.hardestBraking > 2.0f * small.hardestBraking);
+        assert(smallUngated.brakingAfterBackMs >= small.brakingAfterBackMs + 300);
+        assert(cruise - smallUngated.lowestSpeed > 3.0f * (cruise - small.lowestSpeed));
+        assert(smallUngated.shiftedMs > 500 && smallUngated.biggestShift > 0.5f);
+        // The same gain with the threshold at 1.0: the gate never opens, there
+        // is no shift on any tick, and the ride is the uncompensated one,
+        // tick for tick. So is gain 1.0: below the threshold the gain cannot matter.
+        for (float gain : {0.5f, 1.0f, brakecomp::MaxGain})
+        {
+            const auto gated = DragModel::ride(gain, 1.0f, lean, 0.25f);
+            assert(gated.shiftedMs == 0 && gated.biggestShift == 0.0f);
+            assert(gated.speeds.size() == small.speeds.size());
+            for (size_t i = 0; i < gated.speeds.size(); ++i)
+                assert(sameBits(gated.speeds[i], small.speeds[i]));
+        }
+
+        // 2. A sharper ease-off (0.5"), enough that even uncompensated the
+        // chair slows at more than the 1.0 threshold for a moment, so the gate
+        // does open.
+        const auto sharp = DragModel::ride(0.0f, 0.0f, lean, 0.5f);
+        assert(sharp.hardestBraking > 1.2f && sharp.hardestBraking < 2.0f);
+        // No threshold: it runs away into a full brake (the model's 3 m/s²
+        // limit) and takes half the chair's speed before it lets go.
+        const auto sharpUngated = DragModel::ride(0.5f, 0.0f, lean, 0.5f);
+        assert(sharpUngated.hardestBraking > 2.8f);
+        assert(cruise - sharpUngated.lowestSpeed > 2.0f && sharpUngated.shiftedMs > 1000);
+        assert(sharpUngated.brakingAfterBackMs >= 700);
+        // Threshold 1.0: the gate opens for a few tenths of a second, the shift
+        // stays small, and it dies out by itself: within a fifth of a m/s of
+        // the uncompensated dip, pulling away again nearly as soon.
+        const auto sharpGated = DragModel::ride(0.5f, 1.0f, lean, 0.5f);
+        assert(sharpGated.shiftedMs > 0 && sharpGated.shiftedMs <= 400);
+        assert(sharpGated.biggestShift < 0.5f && sharpGated.biggestShift < 0.4f * sharpUngated.biggestShift);
+        assert(sharp.lowestSpeed - sharpGated.lowestSpeed < 0.2f);
+        assert(sharpGated.hardestBraking < 2.3f);
+        assert(sharpGated.brakingAfterBackMs <= sharp.brakingAfterBackMs + 150);
+        // Every one of them is back at the rider's speed at the end: this model
+        // has no way to stay braked for ever, only to brake when nobody asked.
+        for (const auto *r : {&small, &smallUngated, &sharp, &sharpUngated, &sharpGated})
+            assert(near(r->endSpeed, cruise, 0.05f));
+
+        // 3. The threshold does not make a high gain safe ABOVE it. Gain 1.0
+        // with the threshold on runs away on the sharper ease-off just as gain
+        // 0.5 did without one. (brake_lean_comp.h: the slope above the
+        // threshold is the gain.)
+        const auto tooMuch = DragModel::ride(1.0f, 1.0f, lean, 0.5f);
+        assert(tooMuch.hardestBraking > 2.8f && cruise - tooMuch.lowestSpeed > 2.0f);
+    }
+
     void plusLayoutIgnoresIt()
     {
         const auto setLayout = [](lean::SensorLayout layout) {
@@ -836,7 +1270,7 @@ namespace
         const MotorTargets shifted = mode.getTargets();
         assert(shifted.left == plain.left && shifted.right == plain.right);
         messages.clear();
-        mode.publishBrakeLeanComp(9000, -2.0f, 0.5f);
+        mode.publishBrakeLeanComp(9000, -2.0f, 0.5f, 1.0f, 1.0f);
         assert(messages.empty()); // no DBG BLC on the plus layout
         setLayout(lean::SensorLayout::Corner);
     }
@@ -863,4 +1297,10 @@ int main()
     theTurnFadeSetting();
     turnFadeThroughLeanDriveMode();
     puts("Braking turn fade: level curve, rise and fall, reset, lateral acceleration, setting and LeanDriveMode tests passed");
+    noThresholdIsUnchanged();
+    thresholdCurve();
+    thresholdThroughTheCompensator();
+    theThresholdSetting();
+    dragCaseClosedLoop();
+    puts("Hard-braking threshold: default unchanged, curve, compensator, setting and closed-loop drag tests passed");
 }

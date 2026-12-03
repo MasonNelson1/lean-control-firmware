@@ -69,7 +69,7 @@ int main() {
             &settings::transitionPid.kd, &settings::transitionPid.filter, &settings::transitionPid.maxJerk,
             &settings::sensorLayout, &settings::cornerDeadzone,
             &settings::reachForward, &settings::reachBack, &settings::reachLeft, &settings::reachRight, &settings::passiveMargin,
-            &settings::brakeLeanComp, &settings::brakeTurnFade,
+            &settings::brakeLeanComp, &settings::brakeTurnFade, &settings::brakeLeanThreshold,
             &settings::emptyPlateF, &settings::emptyPlateB, &settings::emptyPlateL, &settings::emptyPlateR,
             &settings::cornerGainF, &settings::cornerGainB, &settings::cornerGainL, &settings::cornerGainR,
             &settings::benchTest, &settings::regenLimit
@@ -121,11 +121,18 @@ int main() {
         CHECK(!settings::persistence.dirty());
     });
     test("every setting fits one saved profile", [] {
-        // Saving a profile snapshots every field into ProfileCapacity bytes. The
-        // host's 8-byte unsigned long makes this a few bytes stricter than the Teensy.
+        // Saving a profile snapshots every field into ProfileCapacity bytes.
+        // Since 2026-12-02 no setting is an unsigned long (8 bytes on a Linux
+        // host, 4 on the Teensy), so the host's number is the chair's: 413 of
+        // 415. 2 bytes are left and the smallest record is 5, so the next
+        // setting, whatever its size, fails this test: it needs a
+        // storage-format change or a retired field (DriveSettings.cpp).
         uint8_t data[Persistence::PayloadCapacity];
         const size_t used = snapshot(settings::registry(), data, sizeof(data));
         CHECK(used != 0 && used <= Persistence::ProfileCapacity);
+        CHECK(used == 413);
+        for (auto *f = settings::registry().fields(); f; f = f->next())
+            CHECK(f->type != Type::U64 && f->type != Type::I64 && f->type != Type::F64);
     });
     test("sensor layout accepts only PLUS and CORNER and defaults to CORNER", [] {
         CHECK(settings::sensorLayout.get() == lean::SensorLayout::Corner);
@@ -288,6 +295,52 @@ int main() {
         CHECK(settings::brakeTurnFade.get() == 0.0f);
         settings::registry().defaults();
         settings::persistence.load();
+    });
+    test("hard braking threshold: id 99, one byte, 0 to 25 tenths, none by default, saved, and none for settings and profiles from before it", [] {
+        const auto &field = settings::brakeLeanThreshold;
+        CHECK(field.id == 99 && std::string(field.info.name) == "Hard braking threshold" && field.info.persistent);
+        CHECK(std::string(field.info.group.name) == "Corner layout reach" && std::string(field.info.units) == "0.1 m/s²");
+        CHECK(field.type == Type::U8 && field.width() == 1 && field.get() == 0 && brakecomp::MaxThresholdSetting == 25);
+        const auto set = [](uint8_t v) { return request(Command::Set, settings::brakeLeanThreshold.id, &v, 1); };
+        CHECK(set(25) == Status::Ok && settings::brakeLeanThreshold.get() == 25);
+        CHECK(set(26) == Status::Invalid && set(255) == Status::Invalid && settings::brakeLeanThreshold.get() == 25);
+        const float asFloat = 1.0f; // a float-sized write is not this field
+        CHECK(request(Command::Set, field.id, reinterpret_cast<const uint8_t *>(&asFloat), 4) != Status::Ok && field.get() == 25);
+        // Stored, unlike the regen limit: it comes back after a power-on, so a
+        // gain tuned with the threshold on never wakes up without it.
+        CHECK(set(10) == Status::Ok && settings::persistence.save());
+        settings::registry().defaults();
+        CHECK(settings::brakeLeanThreshold.get() == 0);
+        settings::persistence.load(); // = power-on
+        CHECK(settings::brakeLeanThreshold.get() == 10 && brakecomp::thresholdFor(settings::brakeLeanThreshold.get()) == 1.0f);
+        // Its record is 5 bytes: 4 of header and the one byte.
+        uint8_t all[Persistence::PayloadCapacity], older[Persistence::PayloadCapacity];
+        const size_t length = snapshot(settings::registry(), all, sizeof(all));
+        size_t olderLength = 0;
+        for (size_t offset = 0; offset < length; offset += 4 + all[offset + 3]) {
+            if (read<uint16_t>(all + offset) == 99) continue;
+            memcpy(older + olderLength, all + offset, 4 + all[offset + 3]);
+            olderLength += 4 + all[offset + 3];
+        }
+        CHECK(olderLength == length - 5);
+        // A profile saved with it comes back with it; settings and a profile
+        // saved by the firmware before this field (every record except 99's)
+        // load, and give no threshold: the compensation as it was.
+        uint8_t name[Persistence::ProfileNameSize] = "With threshold";
+        CHECK(length <= Persistence::ProfileCapacity && settings::persistence.writeProfile(1, name, all, length));
+        uint8_t olderName[Persistence::ProfileNameSize] = "Before threshold";
+        CHECK(settings::persistence.writeProfile(2, olderName, older, olderLength));
+        CHECK(settings::protocol.selectProfile(2) && settings::brakeLeanThreshold.get() == 0);
+        CHECK(settings::protocol.selectProfile(1) && settings::brakeLeanThreshold.get() == 10);
+        settings::registry().defaults();
+        applyTlvs(settings::registry(), older, olderLength); // what Persistence::load() does with the active bank
+        CHECK(settings::brakeLeanThreshold.get() == 0);
+        // Put the stored settings back as they were for the tests that follow.
+        settings::registry().defaults();
+        settings::persistence.refreshDirty();
+        CHECK(settings::persistence.dirty() && settings::persistence.save());
+        settings::persistence.load();
+        CHECK(settings::brakeLeanThreshold.get() == 0 && !settings::persistence.dirty());
     });
     test("regen limit is RAM only: the 8.5 A baseline at boot even after Save, never in a profile", [] {
         CHECK(!settings::regenLimit.info.persistent);

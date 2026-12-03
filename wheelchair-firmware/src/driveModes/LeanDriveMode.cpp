@@ -623,7 +623,7 @@ void LeanDriveMode::publishCentreOfPressure(uint32_t now) const
                                cop.total);
 }
 
-void LeanDriveMode::publishBrakeLeanComp(uint32_t now, float accel, float lateral) const
+void LeanDriveMode::publishBrakeLeanComp(uint32_t now, float accel, float lateral, float threshold, float over) const
 {
     if (layout() != lean::SensorLayout::Corner)
         return;
@@ -633,11 +633,16 @@ void LeanDriveMode::publishBrakeLeanComp(uint32_t now, float accel, float latera
     // the braking turn fade: the chair's lateral acceleration (m/s², positive =
     // toward the rider's left, which throws the body right, toward +x), the CoP
     // x as measured (inches, positive right; nan when not located) and the brake
-    // level (0..1). New fields go on the end: chair_sql.py reads the first four
+    // level (0..1). Then, added 2026-12-02 for the hard-braking threshold: the
+    // threshold in force (m/s², 0.0 = none) and the deceleration above it that
+    // the shift was computed from (m/s²). That last number above 0 = the gate is
+    // open; it is 0 below the threshold, when speeding up, in reverse and under
+    // 0.2 m/s, and it does not depend on the gain, so shift = gain x it x the
+    // speed fade. New fields go on the end: chair_sql.py reads the earlier ones
     // by position. Bare numbers like DBG COP: 20 Hz on a link that already clips lines.
     const bool located = cop.valid;
-    telemetry::Telemetry::logf("DBG BLC %lu %.2f %.2f %.2f %.2f %.2f %.2f %.2f\n", static_cast<unsigned long>(now),
-                               accel, brakeLeanShift, located ? cop.at.y : NAN,
+    telemetry::Telemetry::logf("DBG BLC %lu %.2f %.2f %.2f %.2f %.2f %.2f %.2f %.1f %.2f\n",
+                               static_cast<unsigned long>(now), accel, brakeLeanShift, located ? cop.at.y : NAN,
                                located ? cop.at.y - brakeLeanShift : NAN, lateral, located ? cop.at.x : NAN,
-                               brakeLevel);
+                               brakeLevel, threshold, over);
 }

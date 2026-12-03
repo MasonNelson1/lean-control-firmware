@@ -35,6 +35,10 @@ namespace settings
     // Corner layout: fraction of the turn taken away at full braking
     // (brake_lean_comp.h, braking turn fade). 0 = off.
     extern config::ConfigField<float> brakeTurnFade;
+    // Corner layout ("Hard braking threshold"): deceleration the braking lean
+    // compensation leaves alone, in tenths of a m/s² (10 = 1.0 m/s²;
+    // brakecomp::thresholdFor). 0 = no threshold.
+    extern config::ConfigField<uint8_t> brakeLeanThreshold;
     // Corner layout: per-channel empty-plate baseline (raw counts) and force gain.
     extern config::ConfigField<uint16_t> emptyPlateF, emptyPlateB, emptyPlateL, emptyPlateR;
     extern config::ConfigField<float> cornerGainF, cornerGainB, cornerGainL, cornerGainR;
@@ -44,7 +48,7 @@ namespace settings
     extern config::ProfileField<6> leanTurnMix;
     extern config::ConfigField<float> assistMaxBoostAmps, assistSlowdownRPM, assistSlowdownBoostFraction;
 
-    extern config::ConfigField<unsigned long> controllerTimeout;
+    extern config::ConfigField<uint32_t> controllerTimeout;
     extern config::ConfigField<uint32_t> controlPeriod;
     extern config::ConfigField<int> calibrationSamples, defaultFloor;
     extern config::ConfigField<uint8_t> leftVesc, rightVesc;

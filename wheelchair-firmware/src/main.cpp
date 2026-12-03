@@ -849,14 +849,16 @@ static void updateDrive()
     const float dt = period / 1000.0f;
     // Braking lean compensation: runs every drive tick so it starts over outside
     // LEAN. Ticks skipped by the calibration return above leave a gap in the
-    // status times, which it treats as stale. 0 with the setting at 0.
+    // status times, which it treats as stale. 0 with the setting at 0. With the
+    // threshold setting above 0 only braking harder than it is compensated.
     {
         const auto wheel = [](const VescStatus &m) {
             return brakecomp::WheelStatus{m.erpm / VESC_ERPM_PER_WHEEL_RPM, m.rpmFrames, m.lastRpmMs};
         };
         leanMode.setBrakeLeanShift(brakeComp.update(wheel(measuredMotors[0]), wheel(measuredMotors[1]),
                                                     settings::wheelCircumference.get(), now,
-                                                    modeState.current() == LEAN, settings::brakeLeanComp.get()));
+                                                    modeState.current() == LEAN, settings::brakeLeanComp.get(),
+                                                    brakecomp::thresholdFor(settings::brakeLeanThreshold.get())));
         // Braking turn fade: how hard the chair is braking, 0..1 (0 outside LEAN).
         leanMode.setBrakeLevel(brakeComp.level());
     }
@@ -1326,10 +1328,11 @@ static void publishTelemetry()
         telemetry::Telemetry::logf("DBG R %lu %d %d %d %d\n", static_cast<unsigned long>(now), raw[0], raw[1], raw[2], raw[3]);
         // 20 Hz centre of pressure in inches (corner layout only).
         leanMode.publishCentreOfPressure(now);
-        // 20 Hz braking lean compensation, only in LEAN while rolling (about 55
+        // 20 Hz braking lean compensation, only in LEAN while rolling (about 65
         // bytes; nothing at rest or in other modes, so the link is no busier there).
         if (modeState.current() == LEAN && brakeComp.moving())
-            leanMode.publishBrakeLeanComp(now, brakeComp.accel(), brakeComp.lateralAccel());
+            leanMode.publishBrakeLeanComp(now, brakeComp.accel(), brakeComp.lateralAccel(), brakeComp.threshold(),
+                                          brakeComp.decelOver());
     }
     publishMotorLine(now);
     telemetry::TelemetryFrame frame;

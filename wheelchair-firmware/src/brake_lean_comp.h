@@ -24,6 +24,10 @@
 // FadeStartMS or rolling backwards), but tune the gain up from small values
 // against the DBG BLC line.
 //
+// Hard-braking threshold (2026-12-02, further down): with the "Hard braking
+// threshold" setting above 0 only the deceleration ABOVE it is compensated, so
+// easing off, coasting and gentle speed changes cannot feed themselves.
+//
 // Signs: wheel RPM is forward-positive on both sides (stop_band_guard.h).
 //
 // The same deceleration estimate also drives the braking turn fade (further
@@ -65,6 +69,63 @@ constexpr float MaxSampleAccel = 10.0f;
 // the -20 A motor limit slowed at a steady 2.3-2.5 m/s^2 with no skid felt, so
 // 4 m/s^2 leaves room for a higher motor limit and still cuts off a lock-up.
 constexpr float MaxBelievedDecel = 4.0f;
+
+// ---- Hard-braking threshold (court 2026-12-01, added 2026-12-02) ------------
+//
+// What went wrong without it: gain 0.5 was right for full-speed stops, but in
+// ordinary riding ANY slowing moved the lean back, which slowed the chair more.
+// Logged 22:53:16-19 and 22:53:29-31 (logs/sessions/2026-12-01-221017.csv.gz):
+// the rider held a full forward lean at 4.9-5.2 m/s, and the chair braked by
+// itself in seven bursts of 0.2-0.4 s, each peaking at 1.0-1.6 m/s^2 (mean
+// 0.7-1.1), about 0.7 s apart, losing 1 m/s in 3 s. Each burst grew out of a
+// ripple of only 0.4-0.5 m/s^2.
+//
+// So: shift = gain x (deceleration - threshold), and nothing at or below the
+// threshold. Threshold = the "Hard braking threshold" setting; 0 = no threshold,
+// and the shift is then exactly what it was before this existed.
+//
+// Why this shape (a "dead band") and not a ramp up to the full gain x
+// deceleration: what makes the chair brake by itself is how much MORE shift a
+// little more deceleration gives (the slope, inches per m/s^2), not the shift.
+//  - The lean command is worth about 3.4 m/s of speed target per inch (logged:
+//    0.69 of full speed per inch around mid-lean, full speed 4.95 m/s on knob 4),
+//    and the chair closes a speed gap with a time constant of 0.6-1 s.
+//  - So one m/s^2 of extra deceleration, through a slope S, asks for
+//    3.4 x S / (0.6..1) m/s^2 more. Against it works the rider's own lurch
+//    (0.2-0.6 in per m/s^2 forward, E15), but that arrives 0.3-0.5 s late.
+//  - Braking feeds itself once S is above lurch + 0.18..0.3, that is 0.4-0.9 in
+//    per m/s^2, and for the first few tenths of a second (before the body has
+//    moved) already above 0.2-0.3. That matches the court: 0.3 held, 0.5 dragged.
+//  - Dead band: the slope is 0 below the threshold, so in ordinary riding the
+//    loop is open whatever the gain; above it the slope is the gain, the same as
+//    the chair has been ridden with.
+//  - A smooth ramp from 1 to 2 m/s^2 that reaches the full gain x deceleration
+//    (like the turn fade's level) is 2.75 x the gain in the middle: 1.4 in per
+//    m/s^2 at gain 0.5. Any slow-down that got past the threshold would snap
+//    into a hard brake.
+// The price: a hard stop gets less shift than before for the same gain (at
+// 3 m/s^2 with threshold 1.0: gain 0.5 gives 1.0", like the old 0.33; gain 0.75
+// gives the old 0.5's 1.5"), so the gain is retuned upward WITH the threshold on.
+// Above the threshold the old warning still holds: too high a gain feeds itself.
+//
+// It lets go as fast as the deceleration estimate falls (FilterTauS), with no
+// slow release like the turn fade's: a shift that outlived the braking would
+// hold the lean back, and the brake on, after the rider asked to go again,
+// which is the drag this is here to remove.
+//
+// Where to set it, from the same log: riding with a forward lean and no
+// compensation, the chair slowed harder than 1.0 m/s^2 for 0.15 s in 100 s and
+// never harder than 1.5; full-speed stops passed 1.0 within 0.1-0.5 s and then
+// held 2.3-2.8. So 1.0 keeps ordinary riding out and costs a hard stop almost
+// nothing; 1.5 is the next step if it still drags.
+//
+// The setting is stored in tenths of a m/s^2 in one byte (10 = 1.0 m/s^2): a
+// saved profile had 7 bytes left and a float takes 8 (DriveSettings.cpp).
+//
+// Upper limit of the setting, in tenths: 2.5 m/s^2. Braced hard stops held
+// 2.3-2.5 and unbraced ones 2.3-2.8, so anything higher would switch the
+// compensation off in the very stops it is for.
+constexpr uint8_t MaxThresholdSetting = 25;
 
 // ---- Braking turn fade (Charles/Mason on the court, 2026-12-01) -------------
 //
@@ -116,14 +177,37 @@ struct WheelStatus
     uint32_t atMs;
 };
 
-// CoP shift (inches, >= 0) for a gain, acceleration (m/s^2, negative = slowing)
-// and speed (m/s, forward positive).
-inline float shiftFor(float gain, float accel, float speed)
+// The threshold in m/s^2 for a "Hard braking threshold" setting (tenths). Divided
+// by 10, not multiplied by 0.1, so 10 is exactly 1.0 and 0 exactly 0.
+inline float thresholdFor(uint8_t setting)
+{
+    return setting / 10.0f;
+}
+
+// The deceleration the shift is computed from, m/s^2 (>= 0): what is believed
+// (at most MaxBelievedDecel) minus the threshold, and 0 at or below it. 0 too
+// when speeding up, rolling backwards or near standstill. It does not depend on
+// the gain, so DBG BLC shows whether the gate is open (> 0) before the feature
+// is switched on. A threshold of 0 (or negative, or nan) is no threshold: the
+// believed deceleration comes back untouched.
+inline float decelOverFor(float accel, float speed, float threshold)
+{
+    if (!(accel < 0.0f) || !(speed > FadeStartMS))
+        return 0.0f;
+    const float believed = std::fmin(-accel, MaxBelievedDecel);
+    if (!(threshold > 0.0f))
+        return believed;
+    return believed > threshold ? believed - threshold : 0.0f;
+}
+
+// CoP shift (inches, >= 0) for a gain, acceleration (m/s^2, negative = slowing),
+// speed (m/s, forward positive) and threshold (m/s^2, 0 = none).
+inline float shiftFor(float gain, float accel, float speed, float threshold = 0.0f)
 {
     if (!(gain > 0.0f) || !(accel < 0.0f) || !(speed > FadeStartMS))
         return 0.0f;
     const float fade = std::fmin((speed - FadeStartMS) / (FadeFullMS - FadeStartMS), 1.0f);
-    return std::fmin(gain * std::fmin(-accel, MaxBelievedDecel) * fade, MaxShiftIn);
+    return std::fmin(gain * decelOverFor(accel, speed, threshold) * fade, MaxShiftIn);
 }
 
 // Where the brake level is heading (0..1) for an acceleration (m/s^2, negative =
@@ -170,8 +254,10 @@ public:
     // older than StaleMs (or never received), returns 0 and forgets the estimate.
     // With gain 0 the shift is exactly 0 but the estimate keeps running, so
     // DBG BLC can show the acceleration before the feature is switched on.
+    // threshold: m/s^2 of deceleration that is not compensated (thresholdFor);
+    // 0 = none, the shift as it was before the threshold existed.
     float update(const WheelStatus &left, const WheelStatus &right, float circumferenceM, uint32_t nowMs, bool lean,
-                 float gain)
+                 float gain, float threshold = 0.0f)
     {
         const auto fresh = [nowMs](const WheelStatus &w) { return w.frames != 0 && nowMs - w.atMs <= StaleMs; };
         if (!lean || !fresh(left) || !fresh(right))
@@ -185,7 +271,9 @@ public:
         valid_ = true;
         speed_ = 0.5f * (left.rpm + right.rpm) * metresPerSecondPerRpm;
         accel_ = 0.5f * (wheel_[0].accel + wheel_[1].accel);
-        shift_ = shiftFor(gain, accel_, speed_);
+        threshold_ = threshold > 0.0f ? threshold : 0.0f;
+        over_ = decelOverFor(accel_, speed_, threshold_);
+        shift_ = shiftFor(gain, accel_, speed_, threshold_);
         lateral_ = lateralAccelFor(left.rpm * metresPerSecondPerRpm, right.rpm * metresPerSecondPerRpm,
                                    TrackWidthEstimateM);
         // Brake level: up at once (the target is already the filtered estimate),
@@ -210,12 +298,18 @@ public:
         wheel_[0] = wheel_[1] = {};
         valid_ = false;
         speed_ = accel_ = shift_ = level_ = lateral_ = 0.0f;
+        threshold_ = over_ = 0.0f;
     }
 
     bool valid() const { return valid_; }  // the last update() had fresh speeds in LEAN
     float accel() const { return accel_; } // filtered, m/s^2, negative = slowing
     float speed() const { return speed_; } // mean of the two wheels, m/s, forward positive
     float shift() const { return shift_; } // what the last update() returned
+    // The threshold the last update() used, m/s^2 (0 = none), and the
+    // deceleration above it that the shift was computed from (decelOverFor).
+    // decelOver() > 0 = the gate is open. Both 0 after a reset.
+    float threshold() const { return threshold_; }
+    float decelOver() const { return over_; }
     // How hard the chair is braking, 0..1, for the braking turn fade: fast up,
     // slow down. 0 after a reset (outside LEAN, stale wheel status).
     float level() const { return level_; }
@@ -269,6 +363,7 @@ private:
     bool valid_ = false;
     float speed_ = 0.0f, accel_ = 0.0f, shift_ = 0.0f;
     float level_ = 0.0f, lateral_ = 0.0f;
+    float threshold_ = 0.0f, over_ = 0.0f;
     uint32_t levelAtMs_ = 0; // when level_ was last updated (only read while it is falling)
 };
 } // namespace brakecomp

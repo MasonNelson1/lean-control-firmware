@@ -26,8 +26,11 @@ Tables (SQLite, in memory, rebuilt on every call):
          alat (lateral acceleration, m/s², forward speed x yaw rate from the wheel speeds and an
          ESTIMATED 0.60 m track width; positive = toward the rider's left, which throws the body
          right, toward +x), x (CoP x as measured, inches, positive right), level (0..1, how hard
-         the chair is braking; the turn is scaled by 1 - "Braking turn fade" x level).
-         alat/x/level are NULL on firmware before 2026-12-01 late evening
+         the chair is braking; the turn is scaled by 1 - "Braking turn fade" x level),
+         thr (hard-braking threshold in force, m/s², 0 = none), over (m/s² of deceleration above
+         thr that the shift was computed from: over > 0 = the gate was open, 0 = shut, also when
+         speeding up, in reverse and under 0.2 m/s; shift = gain x over x the speed fade).
+         alat/x/level are NULL on firmware before 2026-12-01 late evening, thr/over before 2026-12-02
   vesc   1 Hz 'DBG VESC' per VESC, from the CAN status frames: s, id, age (ms since any status
          frame, -1 never), frames, erpm, current, duty, fetC, vin, motC, iin (input current),
          ipk/iinpk (largest motor/input current since the previous line, signed), ah/ahc, wh/whc
@@ -81,7 +84,8 @@ CORNER = re.compile(r"^DBG CORNER neutral=(\S+)/(\S+) passive=(\S+)/(\S+) dead=(
                     r"full=(\S+)/(\S+)/(\S+)/(\S+) reachCal=(\d) empty=(\d+)/(\d+)/(\d+)/(\d+) auto=(\d)$")
 RAWR = re.compile(r"^DBG R (\d+) (-?\d+) (-?\d+) (-?\d+) (-?\d+)$")
 COP = re.compile(r"^DBG COP (\d+) (\S+) (\S+) (\S+) (\S+) (\S+)$")
-BLC = re.compile(r"^DBG BLC (\d+) (\S+) (\S+) (\S+) (\S+)(?: (\S+) (\S+) (\S+))?$")  # alat x level: newer firmware
+# alat x level: firmware from 2026-12-01 late evening; thr over: from 2026-12-02 (the hard-braking threshold).
+BLC = re.compile(r"^DBG BLC (\d+) (\S+) (\S+) (\S+) (\S+)(?: (\S+) (\S+) (\S+)(?: (\S+) (\S+))?)?$")
 MOTOR = re.compile(r"^DBG M (\d+)" + r" (\S+)" * 15 + r"(?: (\S+) (\S+))?$")  # vinL vinR: newer firmware
 EVT = re.compile(r"^DBG EVT (\d+) (\S+) ?(.*)$")
 
@@ -193,7 +197,7 @@ def load_lines(lines):
                "fullL, fullR, fullB, fullF, reachCal, emptyF, emptyB, emptyL, emptyR, autoZero)")
     db.execute("CREATE TABLE raw (s, host_time, time_ms, F, B, L, R)")
     db.execute("CREATE TABLE cop (s, host_time, time_ms, x, y, dx, dy, total)")
-    db.execute("CREATE TABLE blc (s, host_time, time_ms, a, shift, y, yc, alat, x, level)")
+    db.execute("CREATE TABLE blc (s, host_time, time_ms, a, shift, y, yc, alat, x, level, thr, over)")
     db.execute("CREATE TABLE motor (s, host_time, time_ms, curL, curR, dutyL, dutyR, iinL, iinR, pidL, pidR, "
                "accL, accR, rateL, rateR, intL, intR, lim, vinL, vinR)")
     db.execute("CREATE TABLE evt (s, host_time, time_ms, kind, detail)")
@@ -222,7 +226,7 @@ def load_lines(lines):
             continue
         m = BLC.match(text)
         if m:
-            db.execute("INSERT INTO blc VALUES (?,?,?,?,?,?,?,?,?,?)",
+            db.execute("INSERT INTO blc VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
                        [s, r[0]] + [None if g is None else num(g) for g in m.groups()])
             continue
         m = CORNER.match(text)

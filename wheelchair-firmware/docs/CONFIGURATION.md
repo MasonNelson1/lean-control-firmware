@@ -125,12 +125,15 @@ from the relaxed point. The relaxed posture, a hold-calibrated reach and the
 automatic empty-seat zero of the baselines live in RAM only. Sensor positions
 are compile-time constants in `lean_layout.h`. A layout change takes effect at
 the next calibration; until then LEAN stays stopped. The corner fields (IDs
-90-107, with the braking settings 97 and 98) use 125 of each profile's 415
-bytes; a stored profile is 408 bytes on the Teensy, leaving 7 (3 on a Linux
-host build), as the "every setting fits one saved profile" test checks. The
-next float needs a storage-format change or a retired field. A profile the
+90-107, with the braking settings 97, 98 and 99) use 130 of each profile's 415
+bytes; a stored profile is 413 bytes, leaving 2 (the same on a host build
+since no field is an `unsigned long` any more), as the "every setting fits one
+saved profile" test checks. The smallest record is 5 bytes, so the next
+setting of any size needs a storage-format change or a retired field. ID 99
+(the hard braking threshold of the braking lean compensation) is one byte, in tenths of a m/s², because a float
+no longer fit. A profile the
 dashboard uploads also carries the RAM-only fields and has its own limit, 480
-bytes (`config::ProfileUploadCapacity`); it is at 421. The former directional saturation fields
+bytes (`config::ProfileUploadCapacity`); it is at 426. The former directional saturation fields
 (IDs 20-23) and their group (ID 4) are retired; those IDs must not be reused.
 Older saved records for these fields are ignored when loading configuration.
 

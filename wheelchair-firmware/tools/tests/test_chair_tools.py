@@ -96,9 +96,10 @@ class ChairToolsTest(unittest.TestCase):
         # The 20 Hz motor line stays out of msg; the rest are kept as text too.
         self.assertEqual(db.execute("SELECT COUNT(*) FROM msg WHERE kind = 'DBG' AND text LIKE 'DBG M %'").fetchone(), (0,))
 
-    def test_blc_table_reads_both_line_lengths(self):
-        # DBG BLC <ms> a shift y yc [alat x level]: the last three came with the
-        # braking turn fade (2026-12-01); lines from before it give NULL there.
+    def test_blc_table_reads_every_line_length(self):
+        # DBG BLC <ms> a shift y yc [alat x level [thr over]]: alat x level came
+        # with the braking turn fade (2026-12-01), thr over with the hard-braking
+        # threshold (2026-12-02); lines from before each give NULL there.
         # Formats as LeanDriveMode::publishBrakeLeanComp prints them
         # (tests/native/brake_lean_comp_test.cpp checks the same strings).
         lines = [HEADER,
@@ -106,12 +107,25 @@ class ChairToolsTest(unittest.TestCase):
                  "12:00:00.050,DBG BLC 6050 -2.01 1.05 1.23 0.18 -0.37 -0.42 1.00",
                  "12:00:00.100,DBG BLC 6100 -1.00 0.00 nan nan 0.25 nan 0.00",
                  # Clipped on the radio part-way through the new fields: not a row.
-                 "12:00:00.150,DBG BLC 6150 -1.00 0.00 1.20 1.20 0.25"]
+                 "12:00:00.150,DBG BLC 6150 -1.00 0.00 1.20 1.20 0.25",
+                 # Threshold 1.0: a gentle 0.8 m/s² (gate shut, no shift), then a
+                 # 3 m/s² stop (2.00 above the threshold, gain 0.5: 1.00").
+                 "12:00:00.200,DBG BLC 6200 -0.80 0.00 1.20 1.20 0.00 -0.10 0.03 1.0 0.00",
+                 "12:00:00.250,DBG BLC 6250 -3.00 1.00 1.40 0.40 0.00 -0.10 1.00 1.0 2.00",
+                 # No threshold set: 0.0, and all of the deceleration counts.
+                 "12:00:00.300,DBG BLC 6300 -2.01 0.00 nan nan 0.25 nan 1.00 0.0 2.01",
+                 # Clipped between the two newest fields: not a row.
+                 "12:00:00.350,DBG BLC 6350 -3.00 1.00 1.40 0.40 0.00 -0.10 1.00 1.0"]
         db = chair_sql.load_lines(lines)
-        self.assertEqual(db.execute("SELECT time_ms, a, shift, y, yc, alat, x, level FROM blc ORDER BY s").fetchall(),
-                         [(6000, -2.01, 1.05, 1.23, 0.18, None, None, None),
-                          (6050, -2.01, 1.05, 1.23, 0.18, -0.37, -0.42, 1.0),
-                          (6100, -1.0, 0.0, None, None, 0.25, None, 0.0)])
+        self.assertEqual(db.execute("SELECT time_ms, a, shift, y, yc, alat, x, level, thr, over FROM blc ORDER BY s").fetchall(),
+                         [(6000, -2.01, 1.05, 1.23, 0.18, None, None, None, None, None),
+                          (6050, -2.01, 1.05, 1.23, 0.18, -0.37, -0.42, 1.0, None, None),
+                          (6100, -1.0, 0.0, None, None, 0.25, None, 0.0, None, None),
+                          (6200, -0.8, 0.0, 1.2, 1.2, 0.0, -0.1, 0.03, 1.0, 0.0),
+                          (6250, -3.0, 1.0, 1.4, 0.4, 0.0, -0.1, 1.0, 1.0, 2.0),
+                          (6300, -2.01, 0.0, None, None, 0.25, None, 1.0, 0.0, 2.01)])
+        # From the log alone: when was the gate open?
+        self.assertEqual(db.execute("SELECT time_ms FROM blc WHERE thr > 0 AND over > 0").fetchall(), [(6250,)])
 
     def test_summary_shows_vesc_health(self):
         chair_summary.PATH = self.path

@@ -86,14 +86,16 @@ namespace settings
 
     // Sensor layout and the corner layout's settings (IDs 90-107). The math is in
     // driveModes/lean_layout.h, which also holds the defaults and the sensor
-    // positions. These 20 fields take 125 bytes of each saved profile. Two
+    // positions. These 21 fields take 130 bytes of each saved profile. Two
     // budgets, each guarded by a test in drive_settings_test.cpp:
-    //  - stored: a saved profile holds the persistent fields only, 408 of 415
-    //    bytes on the Teensy (Persistence::ProfileCapacity; "fits one saved
-    //    profile"). 7 bytes are left, so the next float (8 bytes) does not fit:
-    //    it needs a storage-format change or a retired field.
+    //  - stored: a saved profile holds the persistent fields only, 413 of 415
+    //    bytes (Persistence::ProfileCapacity; "fits one saved profile"). 2 bytes
+    //    are left and the smallest record is 5 (4 of header, 1 of value), so
+    //    NOTHING more fits: the next setting of any size needs a storage-format
+    //    change or a retired field. ID 99 took the last room by being one byte
+    //    (5 with its header) where a float would have been 8 against the 7 left.
     //  - upload: the dashboard sends every field, the RAM-only ones (bench
-    //    trigger, regen limit: 13 bytes) included, 421 of 480 bytes
+    //    trigger, regen limit: 13 bytes) included, 426 of 480 bytes
     //    (config::ProfileUploadCapacity; "dashboard profile upload").
     EnumField<lean::SensorLayout, 2> sensorLayout(registry(), 90,
                                                   {lean, "Sensor layout", "PLUS: one sensor in front of, behind, left and right of centre, steering from front-minus-back and right-minus-left. CORNER: one sensor at each corner, steering from the rider's centre of pressure. Takes effect at the next calibration."},
@@ -124,6 +126,17 @@ namespace settings
     ConfigField<float> brakeTurnFade(registry(), 98,
                                      {corner, "Braking turn fade", "Fraction of the turn taken away while braking hard, so a sideways wobble in a hard stop doesn't swing the chair. Fades in from 0.5 to 2 m/s² of deceleration and returns over about a second. 0 = off; 0.9 leaves 10% of the turn."},
                                      0.0f, 0.0f, brakecomp::MaxTurnFade);
+    // Hard-braking threshold of the braking lean compensation (brake_lean_comp.h,
+    // 2026-12-02). 0 = no threshold: the compensation is exactly what it was
+    // before this existed. Stored, not RAM only: the gain (97) is stored and gets
+    // retuned upward with the threshold on, and a threshold that fell back to 0
+    // at the next power-on would leave that higher gain acting on every gentle
+    // slow-down. One byte, in tenths of a m/s², because a float no longer fits a
+    // saved profile (see the budgets above). Named so that the team's
+    // `chair_config.py set "braking lean" 0.3` still matches one setting only.
+    ConfigField<uint8_t> brakeLeanThreshold(registry(), 99,
+                                            {corner, "Hard braking threshold", "Deceleration the braking lean compensation leaves alone, in tenths of a m/s² (10 = 1.0 m/s²). Only harder braking shifts the centre of pressure, by the gain times the deceleration above this. 0 = no threshold. Retune the gain with it on.", "0.1 m/s²"},
+                                            0, 0, brakecomp::MaxThresholdSetting);
 
     // Channel names are the ADC pins'. Since 2026-12-01 F = front-left, B = back-left,
     // L = back-right, R = front-right (lean::CornerPositions).
@@ -179,7 +192,11 @@ namespace settings
 
     // These bounds keep the watchdog at or below its original timeout and the
     // control loop at 100 Hz or faster. Hard propulsion limits stay in drive_constants.h.
-    ConfigField<unsigned long> controllerTimeout(registry(), 40,
+    // uint32_t, not unsigned long (2026-12-02): the same 4 bytes and the same
+    // stored record on the Teensy, but unsigned long is 8 bytes on a Linux host,
+    // which made the host tests' saved profile 4 bytes bigger than the chair's
+    // and left them no room for ID 99.
+    ConfigField<uint32_t> controllerTimeout(registry(), 40,
                                                  {timing, "Controller timeout", "Maximum time since the last accepted controller packet before remote targets go to zero.", "ms"}, 100, 30, 500);
     // Field ID 41 ("Button debounce", ms) is retired (2026-12-01). It was unused
     // since buttons qualify on fixed times (button_guard.h) and its 8 bytes per

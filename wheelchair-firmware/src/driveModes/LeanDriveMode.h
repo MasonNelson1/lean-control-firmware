@@ -136,8 +136,10 @@ public:
     // 20 Hz DBG BLC line (braking lean compensation) on the corner layout; main.cpp
     // calls it only in LEAN while rolling. accel = the filtered estimate, m/s²;
     // lateral = the chair's lateral acceleration, m/s², positive toward the
-    // rider's left (brakecomp::lateralAccelFor).
-    void publishBrakeLeanComp(uint32_t now, float accel, float lateral) const;
+    // rider's left (brakecomp::lateralAccelFor); threshold = the hard-braking
+    // threshold in force, m/s² (0 = none); over = the deceleration above it that
+    // the shift was computed from (brakecomp::Compensator::decelOver).
+    void publishBrakeLeanComp(uint32_t now, float accel, float lateral, float threshold, float over) const;
     // Once-a-second DBG CORNER line (neutral zone, reach boxes, baseline) on the
     // corner layout; nothing on the plus layout.
     void publishCornerStatus() const;

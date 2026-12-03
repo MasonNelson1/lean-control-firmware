@@ -215,7 +215,8 @@ void setMotorPower(double left, double right, float dt, bool knobCapsOnly = fals
         const float forwardTarget = 0.5f * (leftTargetRPM + rightTargetRPM);
         const float forward = 0.5f * (leftRPMSetpointPID.smoothRPM(forwardTarget, dt, smootherLimitMS, MAX_ACCEL) +
                                       rightRPMSetpointPID.smoothRPM(forwardTarget, dt, smootherLimitMS, MAX_ACCEL));
-        const float turn = turnSmoother.update(0.5f * (leftTargetRPM - rightTargetRPM), dt, millis());
+        const float turn = turnSmoother.update(0.5f * (leftTargetRPM - rightTargetRPM), dt, millis(),
+                                               settings::turnResponseTime.get(), settings::turnMaxRate.get());
         leftSmoothed = forward + turn;
         rightSmoothed = forward - turn;
     }
@@ -921,6 +922,18 @@ static void updateDrive()
                                                     modeState.current() == LEAN, settings::brakeLeanComp.get()));
         // Braking turn fade: how hard the chair is braking, 0..1 (0 outside LEAN).
         leanMode.setBrakeLevel(brakeComp.level());
+        // Launch compensation (drive_constants.h LAUNCH_COMP_*): the same
+        // acceleration estimate, when the chair is speeding up forward.
+        const float launchAccel = brakeComp.valid() && brakeComp.speed() > -0.1f ? brakeComp.accel() : 0.0f;
+        leanMode.setLaunchLeanShift(
+            launchAccel > 0.0f ? fminf(settings::launchLeanComp.get() * fminf(launchAccel, common::LAUNCH_COMP_MAX_ACCEL),
+                                       common::LAUNCH_COMP_MAX_SHIFT_IN)
+                               : 0.0f);
+        // Lean filter: cleared outside LEAN, so it starts from zero on the next entry.
+        const float filterTau = settings::leanFilterTime.get();
+        leanMode.setLeanFilterAlpha(filterTau > 0.0f ? dt / (filterTau + dt) : 1.0f);
+        if (modeState.current() != LEAN)
+            leanMode.clearLeanFilter();
     }
     MotorTargets targets;
     switch (modeState.current())

@@ -222,6 +222,8 @@ MotorTargets LeanDriveMode::getTargetsFromSample()
         lean::Point steerFrom = cop.at;
         if (brakeLeanShift > 0.0f)
             steerFrom.y -= brakeLeanShift;
+        if (launchLeanShift > 0.0f)
+            steerFrom.y += launchLeanShift;
         const auto raw = lean::cornerCommand(steerFrom, neutralZone(), activeReach());
         // Shape first with no flip, then apply the reverse-turn flip with hysteresis
         // on the SHAPED speed (court 2026-11-22). A single threshold at -0.1 chattered
@@ -244,6 +246,15 @@ MotorTargets LeanDriveMode::getTargetsFromSample()
     {
         command = lean::shapeCommand(lean::plusCommand(f - b, r - l, userWeightEstimate),
                                      settings::deadband.get(), speedResponseExponent, turnResponseExponent);
+    }
+    // Lean filter (drive_constants.h LEAN_FILTER_*). With alpha at 1 (the filter
+    // off, or never set) the commands pass through bit for bit.
+    if (leanFilterAlpha < 1.0f && leanFilterAlpha > 0.0f)
+    {
+        filteredSpeed += leanFilterAlpha * (command.speed - filteredSpeed);
+        filteredTurn += leanFilterAlpha * (command.turn - filteredTurn);
+        command.speed = filteredSpeed;
+        command.turn = filteredTurn;
     }
     const float speed = command.speed, turn = command.turn;
 

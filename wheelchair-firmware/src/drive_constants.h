@@ -76,6 +76,26 @@ constexpr float STOP_GUARD_FLOOR_RPM = 8.0f;
 //    VESC current limits decide the rest. A first guess, not ridden yet.
 constexpr float LEAN_TURN_TAU_S = 0.04f;
 constexpr float LEAN_TURN_MAX_RATE_RPM_S = 400.0f;
+// Lean filter and launch compensation (Charles/Mason live, 2026-12-02, ride of
+// 20:48). The seat reads the rider's weight, and weight shifts with the chair's
+// own acceleration as well as with intent: speeding up leaves the upper body
+// behind (reads as "slow down"), slowing throws it forward (reads as "go"), and
+// the chair and the body then push each other back and forth about twice a
+// second. Logged: the lean rocked 0.27" forward-back and 0.34" sideways about
+// every 0.6 s, and the asked forward speed swung by 21 RPM while the wheels
+// moved 2.6.
+//  - LEAN_FILTER_TAU 0.06 s: a low-pass on the lean's speed and turn commands.
+//    It takes about a third off a 0.6 s rocking and costs 0.06 s of delay. More
+//    filter is smoother and less "one to one"; it is a live setting, to find the
+//    balance on the chair.
+//  - Launch compensation (default 0 = off): like the braking lean compensation
+//    but for speeding up: the centre of pressure is moved FORWARD by this many
+//    inches per m/s^2 of measured acceleration, to cancel the body being left
+//    behind. Too much feeds itself (speeding up reads as "go faster"), so raise
+//    it from 0.1 in small steps. LAUNCH_COMP_MAX_ACCEL caps what it acts on.
+constexpr float LEAN_FILTER_TAU_S = 0.06f;
+constexpr float LAUNCH_COMP_MAX_ACCEL = 4.0f;    // m/s^2, like brakecomp::MaxBelievedDecel
+constexpr float LAUNCH_COMP_MAX_SHIFT_IN = 1.0f; // never more than half the forward reach
 constexpr float LEAN_PIVOT_RPM = 52.0f;
 constexpr float LEAN_PIVOT_FADE_RPM = 25.0f;
 constexpr float STOP_GUARD_BRAKE_A_PER_RPM = 0.5f;

@@ -245,6 +245,32 @@ namespace settings
                                     "", false, /*persistent=*/false},
                                    false);
 
+    ConfigField<float> turnResponseTime(registry(), 120,
+                                        {lean, "Turn response time",
+                                         "How quickly the turn follows a side lean. Smaller is closer to one-to-one and passes "
+                                         "more of the wobble in the lean. Never saved.",
+                                         "s", false, /*persistent=*/false},
+                                        common::LEAN_TURN_TAU_S, 0.01f, 0.5f);
+    ConfigField<float> turnMaxRate(registry(), 121,
+                                   {lean, "Turn max rate",
+                                    "The fastest the commanded wheel difference may change (half difference, RPM per second). "
+                                    "Never saved.",
+                                    "RPM/s", false, /*persistent=*/false},
+                                   common::LEAN_TURN_MAX_RATE_RPM_S, 50.0f, 1000.0f);
+    ConfigField<float> leanFilterTime(registry(), 122,
+                                      {lean, "Lean filter time",
+                                       "Smoothing of the speed and turn commands from the lean, to stop the chair and the "
+                                       "rider rocking each other. 0 = off. Larger is smoother and slower. Never saved.",
+                                       "s", false, /*persistent=*/false},
+                                      common::LEAN_FILTER_TAU_S, 0.0f, 0.5f);
+    ConfigField<float> launchLeanComp(registry(), 123,
+                                      {lean, "Launch lean compensation",
+                                       "Speeding up leaves the upper body behind, which reads as a back lean. This moves "
+                                       "the centre of pressure forward by this much per m/s2 of measured acceleration. "
+                                       "0 = off. Raise in steps of 0.1: too much feeds itself. Never saved.",
+                                       "in per m/s2", false, /*persistent=*/false},
+                                      0.0f, 0.0f, 1.5f);
+
     PidProfile::PidProfile(Group &group, uint16_t firstId)
         : lowTau(registry(), firstId,
                  {group, "Low-speed time constant", "Response time near zero wheel speed. A larger value makes the command respond more gradually.", "s"}, DefaultPid.lowSpeedTauS, 0.005f, 0.5f),

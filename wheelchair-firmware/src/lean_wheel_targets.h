@@ -76,7 +76,9 @@ class TurnSmoother
 public:
     static constexpr uint32_t GapMs = 100;
 
-    float update(float target, float dt, uint32_t nowMs)
+    // tauS, maxRate: the "Turn response time" and "Turn max rate" settings.
+    float update(float target, float dt, uint32_t nowMs, float tauS = common::LEAN_TURN_TAU_S,
+                 float maxRate = common::LEAN_TURN_MAX_RATE_RPM_S)
     {
         if (!started_ || nowMs - lastMs_ > GapMs || !(dt > 0.0f) || !std::isfinite(target))
             value_ = 0.0f;
@@ -84,8 +86,8 @@ public:
         lastMs_ = nowMs;
         if (!(dt > 0.0f) || !std::isfinite(target))
             return value_;
-        float rate = (target - value_) / (common::LEAN_TURN_TAU_S + dt);
-        const float top = common::LEAN_TURN_MAX_RATE_RPM_S;
+        float rate = (target - value_) / ((tauS > 0.0f ? tauS : 0.0f) + dt);
+        const float top = maxRate > 0.0f ? maxRate : common::LEAN_TURN_MAX_RATE_RPM_S;
         rate = rate > top ? top : (rate < -top ? -top : rate);
         value_ += rate * dt;
         return value_;

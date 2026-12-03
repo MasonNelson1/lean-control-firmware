@@ -38,6 +38,13 @@ public:
     // Reverse steering factor for the corner layout's turn, +1..-1
     // (lean_layout.h reverseSteerFor). main.cpp sets it every LEAN tick.
     void setReverseSteer(float factor) { reverseSteer = factor; }
+    // Launch compensation: inches ADDED to CoP y for the corner command (>= 0).
+    void setLaunchLeanShift(float inches) { launchLeanShift = inches; }
+    // Lean filter (drive_constants.h LEAN_FILTER_*): the share of each new
+    // sample taken per tick, dt / (tau + dt); 1 = no filter, and then the
+    // commands are untouched. clearLeanFilter() when LEAN is not driving.
+    void setLeanFilterAlpha(float alpha) { leanFilterAlpha = alpha; }
+    void clearLeanFilter() { filteredSpeed = filteredTurn = 0.0f; }
     // The chair's rolling speed as a fraction of MAX_SPEED, for the turn
     // authority fade (lean_layout.h turnAuthorityFade). main.cpp sets it every
     // LEAN tick. Never set (negative): the fade goes by the lean command as it
@@ -175,5 +182,8 @@ public:
     float brakeLeanShift = 0.0f; // inches off CoP y for the corner command (setBrakeLeanShift)
     float brakeLevel = 0.0f;     // 0..1, how hard the chair is braking (setBrakeLevel)
     float reverseSteer = 1.0f;   // +1..-1, multiplies the corner turn (setReverseSteer)
+    float launchLeanShift = 0.0f; // inches added to CoP y (setLaunchLeanShift)
+    float leanFilterAlpha = 1.0f; // 1 = no lean filter (setLeanFilterAlpha)
+    float filteredSpeed = 0.0f, filteredTurn = 0.0f;
     float rollingFraction = -1.0f; // |rolling speed| / MAX_SPEED; negative = never set
 };

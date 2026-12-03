@@ -62,6 +62,9 @@ namespace settings
     extern config::ConfigField<float> wheelHoldBrake;
     // Reverse steering (lean_layout.h reverseSteerFor). RAM only, off at every boot.
     extern config::ConfigField<bool> reverseSteer;
+    // Live tuning for the lean feel (drive_constants.h LEAN_TURN_*, LEAN_FILTER_*,
+    // LAUNCH_COMP_*). RAM only: defaults at every boot.
+    extern config::ConfigField<float> turnResponseTime, turnMaxRate, leanFilterTime, launchLeanComp;
 
     // Each profile owns six consecutive stable field IDs beginning at firstId.
     // tuning() builds a controller tuning object while retaining hard acceleration caps.

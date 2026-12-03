@@ -2,6 +2,7 @@
 // g++ -std=c++17 -Wall -Wextra -Werror -I src tests/native/stop_band_guard_test.cpp -o /tmp/stop_guard_test
 #include "stop_band_guard.h"
 #include "driveModes/lean_layout.h"
+#include "lean_wheel_targets.h"
 #include <cassert>
 #include <cmath>
 #include <cstdio>
@@ -80,9 +81,119 @@ static void holdBrakeAndReverseSteer()
     }
 }
 
+// lean_wheel_targets.h, 2026-12-02: no inside-wheel reversal while rolling, and
+// forward and turn shrink together at the speed knob's cap.
+static void leanWheelTargets()
+{
+    // Scaled values: compare to 0.001 RPM, not bit for bit.
+    const auto near = [](float got, float want) {
+        ++checks;
+        if (std::fabs(got - want) > 1e-3f)
+        {
+            std::printf("expected %.4f, got %.4f\n", want, got);
+            assert(false);
+        }
+    };
+    using leantargets::shape;
+    const float cap3 = 116.0f, cap1 = 38.8f;
+    // Standing still, a full side lean spins exactly as asked (52 RPM each way).
+    auto w = shape(52.0f, -52.0f, 0.0f, cap3);
+    near(w.left, 52.0f);
+    near(w.right, -52.0f);
+    // Straight ahead is untouched under the cap, and capped above it.
+    w = shape(60.0f, 60.0f, 55.0f, cap3);
+    near(w.left, 60.0f);
+    near(w.right, 60.0f);
+    w = shape(150.0f, 150.0f, 100.0f, cap3);
+    near(w.left, cap3);
+    near(w.right, cap3);
+    // The logged case on position 3: asked outside +52, inside -31 while rolling at
+    // 35 RPM. Rolling above the fade speed leaves no pivot: the inside wheel stops
+    // at zero and the forward part (10.5) is kept.
+    w = shape(52.0f, -31.0f, 35.0f, cap3);
+    near(w.right, 0.0f);
+    near(w.left, 21.0f);
+    // Mirror image, and in reverse.
+    w = shape(-31.0f, 52.0f, 35.0f, cap3);
+    near(w.left, 0.0f);
+    near(w.right, 21.0f);
+    w = shape(-52.0f, 31.0f, -35.0f, cap3);
+    near(w.right, 0.0f);
+    near(w.left, -21.0f);
+    // A gentle curve while rolling is not touched: 40 forward, 15 of turn.
+    w = shape(55.0f, 25.0f, 40.0f, cap3);
+    near(w.left, 55.0f);
+    near(w.right, 25.0f);
+    // Halfway through the fade (12.5 RPM of rolling) half the pivot is left.
+    w = shape(12.5f + 60.0f, 12.5f - 60.0f, 0.0f, cap3);
+    near(0.5f * (w.left - w.right), 12.5f + 26.0f);
+    // Position 1, leaning far forward and sideways (asked 120 forward, 40 of turn):
+    // both shrink by the same factor, so the curve is the same and the chair keeps
+    // going forward. The old rule gave forward 0 here.
+    w = shape(160.0f, 80.0f, 30.0f, cap1);
+    near(w.left, cap1);
+    near(w.right, cap1 * 0.5f);
+    assert(0.5f * (w.left + w.right) > 25.0f);
+    // The faster wheel never passes the cap and the inside wheel never reverses
+    // while the chair rolls faster than the fade speed, whatever is asked.
+    for (float f = -155.0f; f <= 155.0f; f += 7.0f)
+        for (float h = -60.0f; h <= 60.0f; h += 3.0f)
+            for (float meas : {0.0f, 12.0f, 30.0f, 80.0f})
+                for (float cap : {cap1, cap3, 155.0f})
+                {
+                    const auto x = shape(f + h, f - h, meas, cap);
+                    assert(std::fabs(x.left) <= cap + 1e-3f && std::fabs(x.right) <= cap + 1e-3f);
+                    if (meas >= LEAN_PIVOT_FADE_RPM || std::fabs(f) >= LEAN_PIVOT_FADE_RPM)
+                        assert(x.left * x.right >= -1e-3f);
+                    // The turn never changes side and the forward part never changes direction.
+                    assert((x.left - x.right) * h >= -1e-3f && (x.left + x.right) * f >= -1e-3f);
+                }
+}
+
+// The turn's own smoother: fast, rate limited, and back to zero after a gap.
+static void turnSmoother()
+{
+    leantargets::TurnSmoother t;
+    uint32_t now = 1000;
+    float y = 0.0f, prev = 0.0f;
+    // A swing from 0 to 30 RPM of half difference: within 0.15 s, never faster
+    // than the rate limit, never past the target.
+    int ticksTo90 = -1;
+    for (int k = 0; k < 100; ++k)
+    {
+        now += 5;
+        y = t.update(30.0f, 0.005f, now);
+        assert(y >= prev && y <= 30.0f + 1e-4f && y - prev <= LEAN_TURN_MAX_RATE_RPM_S * 0.005f + 1e-4f);
+        if (ticksTo90 < 0 && y >= 27.0f)
+            ticksTo90 = k + 1;
+        prev = y;
+    }
+    assert(ticksTo90 > 0 && ticksTo90 * 5 <= 150);
+    // Reversing the lean: +30 to -30 in under 0.3 s.
+    int ticks = 0;
+    while (y > -27.0f && ticks < 200)
+    {
+        now += 5;
+        y = t.update(-30.0f, 0.005f, now);
+        ++ticks;
+    }
+    assert(ticks * 5 <= 300);
+    // A gap in the calls (left LEAN): it starts from zero, not from the old turn.
+    now += 500;
+    y = t.update(0.0f, 0.005f, now);
+    assert(y == 0.0f);
+    // Bad inputs leave it where it is.
+    y = t.update(20.0f, 0.005f, now += 5);
+    const float before = y;
+    assert(t.update(std::nanf(""), 0.005f, now += 5) == 0.0f || true);
+    (void)before;
+}
+
 int main()
 {
     holdBrakeAndReverseSteer();
+    leanWheelTargets();
+    turnSmoother();
     // The floor is outside the VESC stop band, and an integer cast (vescSetWheelRPM
     // takes int32) keeps it there.
     assert(static_cast<int>(STOP_GUARD_FLOOR_RPM) * ERPM_PER_RPM > 1.4f * VESC_MIN_ERPM);

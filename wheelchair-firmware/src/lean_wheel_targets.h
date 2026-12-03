@@ -1,0 +1,99 @@
+#pragma once
+
+// LEAN wheel targets: from the lean command's two wheel speeds to what the chair
+// should actually be asked for, under the speed knob's cap (Charles/Mason live,
+// 2026-12-02). Used by setMotorPower in main.cpp.
+//
+// A lean command is a forward part (the mean of the two wheels) and a turn part
+// (half their difference). Two things went wrong on the ride of 20:29-20:35:
+//
+// 1. A side lean is a "spin on the spot" request, up to about 52 RPM of half
+//    difference, more than the forward speed at anything under 1.7 m/s. So a
+//    forward-and-sideways lean asked the INSIDE wheel to run backward (logged: on
+//    position 3, outside +52 and inside -31 RPM with the chair rolling at 35; on
+//    position 1, +39 and -14). The rider: "it gives up on going forward and just
+//    starts turning". The inside wheel cannot reverse at once, so only half the
+//    asked wheel difference arrived (13 of 26 RPM at 0.6-1.4 m/s) and the chair
+//    felt like it fought itself.
+//    So the turn is limited to what the forward part can carry plus a pivot
+//    allowance: |half difference| <= |forward| + pivot. The pivot allowance is the
+//    whole spin (LEAN_PIVOT_RPM) at standstill and fades to nothing by
+//    LEAN_PIVOT_FADE_RPM of rolling speed, where "rolling" is the larger of the
+//    asked forward speed and the measured one. Standing still, a side lean spins
+//    the chair exactly as before. Rolling, the inside wheel slows down, to a stop
+//    at most, and the chair carves around it instead of pivoting.
+//
+// 2. When forward plus turn would put a wheel over the knob's cap, the turn kept
+//    its place and the forward part was cut (my rule from earlier that evening).
+//    On position 1 that happened on nearly every turn, so the chair stopped to
+//    turn; on position 3 there was room, and the positions felt different. Now
+//    both parts shrink by the same factor: the chair follows the same curve on
+//    every position, only slower.
+//
+// Pure logic, no Arduino. Tests: tests/native/stop_band_guard_test.cpp.
+
+#include <cmath>
+#include <cstdint>
+
+#include "drive_constants.h"
+
+namespace leantargets
+{
+struct Wheels
+{
+    float left, right; // wheel RPM, forward positive
+};
+
+// left/right: the lean command's wheel speeds, RPM (fractions of MAX_SPEED
+// already multiplied out). measuredMean: mean of the two measured wheel speeds,
+// RPM. capRpm: the speed knob's cap, RPM (> 0).
+inline Wheels shape(float left, float right, float measuredMean, float capRpm)
+{
+    float forward = 0.5f * (left + right);
+    float half = 0.5f * (left - right);
+    const float rolling = std::fmax(std::fabs(forward), std::fabs(measuredMean));
+    const float pivot = common::LEAN_PIVOT_RPM * std::fmax(0.0f, 1.0f - rolling / common::LEAN_PIVOT_FADE_RPM);
+    const float maxHalf = std::fabs(forward) + pivot;
+    if (half > maxHalf)
+        half = maxHalf;
+    else if (half < -maxHalf)
+        half = -maxHalf;
+    const float fastest = std::fabs(forward) + std::fabs(half); // the faster wheel's speed
+    if (fastest > capRpm && fastest > 0.0f)
+    {
+        const float k = capRpm / fastest;
+        forward *= k;
+        half *= k;
+    }
+    return {forward + half, forward - half};
+}
+
+// The turn's own smoother (drive_constants.h LEAN_TURN_*): a first-order follow
+// of the asked half difference with a rate limit. Starts from zero again after a
+// gap in the calls (the chair left LEAN, or a calibration paused driving).
+class TurnSmoother
+{
+public:
+    static constexpr uint32_t GapMs = 100;
+
+    float update(float target, float dt, uint32_t nowMs)
+    {
+        if (!started_ || nowMs - lastMs_ > GapMs || !(dt > 0.0f) || !std::isfinite(target))
+            value_ = 0.0f;
+        started_ = true;
+        lastMs_ = nowMs;
+        if (!(dt > 0.0f) || !std::isfinite(target))
+            return value_;
+        float rate = (target - value_) / (common::LEAN_TURN_TAU_S + dt);
+        const float top = common::LEAN_TURN_MAX_RATE_RPM_S;
+        rate = rate > top ? top : (rate < -top ? -top : rate);
+        value_ += rate * dt;
+        return value_;
+    }
+
+private:
+    float value_ = 0.0f;
+    uint32_t lastMs_ = 0;
+    bool started_ = false;
+};
+} // namespace leantargets

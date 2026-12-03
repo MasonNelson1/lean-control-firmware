@@ -51,6 +51,33 @@ constexpr float STOP_GUARD_FLOOR_RPM = 8.0f;
 //    about 58 RPM with a 50 RPM gap, where the speed loop was already at that
 //    limit, so full-speed stops should brake as hard as before in their last 2 m/s.
 //    UNTESTED on the chair as of this commit.
+// LEAN pivot allowance (lean_wheel_targets.h): how far past zero the inside wheel
+// may be asked to go, i.e. how much of a turn may come from spinning on the spot.
+//  - PIVOT 52 RPM: the half difference a full side lean asks for at standstill
+//    (turn authority 0.45 x reference 0.75 x 155 RPM), so a spin from rest is
+//    never limited by this.
+//  - FADE 25 RPM (0.8 m/s): by this rolling speed no pivot is left and the inside
+//    wheel stops at zero. Halfway (12.5 RPM, a slow walk) half the spin remains.
+//    A first guess; not ridden as of this commit.
+// LEAN turn channel (lean_wheel_targets.h TurnSmoother). Until 2026-12-02 each
+// wheel's command went through the same smoother as a sprint start, whose
+// acceleration limit (MAX_ACCEL, about 116 wheel RPM/s) is there so the chair
+// does not throw the rider forward or back. A turn is the two wheels moving
+// apart, so the same limit applied to it: swinging from a 30 RPM turn one way
+// to 30 the other is 60 RPM per wheel, half a second at that limit. Charles,
+// watching S-turns: "he leans to the right and then like a second later the
+// chair is turning ... it should be one to one".
+// The turn (half the wheel difference) now has its own smoother, and only the
+// forward part (the mean) keeps the sprint limits.
+//  - TAU 0.04 s: just enough to take single-sample steps out of the lean signal
+//    (the control tick is 5 ms; the lean reading is a median of 3 ticks).
+//  - MAX_RATE 400 RPM/s of half difference: that S-turn swing in 0.15 s. The
+//    motors may not manage it; this is how fast the COMMAND may move, and the
+//    VESC current limits decide the rest. A first guess, not ridden yet.
+constexpr float LEAN_TURN_TAU_S = 0.04f;
+constexpr float LEAN_TURN_MAX_RATE_RPM_S = 400.0f;
+constexpr float LEAN_PIVOT_RPM = 52.0f;
+constexpr float LEAN_PIVOT_FADE_RPM = 25.0f;
 constexpr float STOP_GUARD_BRAKE_A_PER_RPM = 0.5f;
 constexpr float STOP_GUARD_BRAKE_MAX_A = 24.0f;
 constexpr float STOP_GUARD_RELEASE_RPM = 11.0f;

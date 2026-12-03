@@ -6,6 +6,7 @@
 #include "regen_limit.h"
 #include "rpm_setpoint_pid.h"
 #include "stop_band_guard.h"
+#include "lean_wheel_targets.h"
 #include "turn_brake_hold.h"
 #include "brake_lean_comp.h"
 #include "button_guard.h"
@@ -183,15 +184,15 @@ void setMotorPower(double left, double right, float dt, bool knobCapsOnly = fals
     {
         const float fullRPM = MAX_SPEED * LINEAR_TO_RPM;
         const float capRPM = speedLimitMS * LINEAR_TO_RPM;
-        const float l = constrain(left, -1.0f, 1.0f) * fullRPM, r = constrain(right, -1.0f, 1.0f) * fullRPM;
-        // At the cap the turn keeps its place and the forward part gives way:
-        // capping each wheel on its own would pin both at the cap and erase
-        // the steering whenever the rider leans past it.
-        const float halfTurn = constrain(0.5f * (l - r), -capRPM, capRPM);
-        const float room = capRPM - fabsf(halfTurn);
-        const float forward = constrain(0.5f * (l + r), -room, room);
-        leftTargetRPM = forward + halfTurn;
-        rightTargetRPM = forward - halfTurn;
+        // lean_wheel_targets.h: the inside wheel is not asked to reverse while
+        // the chair rolls, and at the cap forward and turn shrink together.
+        const float measuredMeanRPM =
+            0.5f * (measuredMotors[0].erpm + measuredMotors[1].erpm) / VESC_ERPM_PER_WHEEL_RPM;
+        const leantargets::Wheels w = leantargets::shape(constrain(left, -1.0f, 1.0f) * fullRPM,
+                                                         constrain(right, -1.0f, 1.0f) * fullRPM, measuredMeanRPM,
+                                                         fmaxf(capRPM, 1.0f));
+        leftTargetRPM = w.left;
+        rightTargetRPM = w.right;
     }
     else
     {
@@ -203,8 +204,26 @@ void setMotorPower(double left, double right, float dt, bool knobCapsOnly = fals
     // The smoother blends its low- and high-speed tuning by speed / this limit,
     // so in LEAN it gets MAX_SPEED: the same response on every knob position.
     const float smootherLimitMS = knobCapsOnly ? MAX_SPEED : speedLimitMS;
-    const float leftSmoothed = leftRPMSetpointPID.smoothRPM(leftTargetRPM, dt, smootherLimitMS, MAX_ACCEL);
-    const float rightSmoothed = rightRPMSetpointPID.smoothRPM(rightTargetRPM, dt, smootherLimitMS, MAX_ACCEL);
+    float leftSmoothed, rightSmoothed;
+    if (knobCapsOnly)
+    {
+        // The forward part (the mean) keeps the sprint smoother and its
+        // acceleration limits; the turn (half the difference) has its own fast
+        // one (drive_constants.h LEAN_TURN_*). Both wheel smoothers are fed the
+        // same forward target, so their states and the DBG M line stay alike.
+        static leantargets::TurnSmoother turnSmoother;
+        const float forwardTarget = 0.5f * (leftTargetRPM + rightTargetRPM);
+        const float forward = 0.5f * (leftRPMSetpointPID.smoothRPM(forwardTarget, dt, smootherLimitMS, MAX_ACCEL) +
+                                      rightRPMSetpointPID.smoothRPM(forwardTarget, dt, smootherLimitMS, MAX_ACCEL));
+        const float turn = turnSmoother.update(0.5f * (leftTargetRPM - rightTargetRPM), dt, millis());
+        leftSmoothed = forward + turn;
+        rightSmoothed = forward - turn;
+    }
+    else
+    {
+        leftSmoothed = leftRPMSetpointPID.smoothRPM(leftTargetRPM, dt, smootherLimitMS, MAX_ACCEL);
+        rightSmoothed = rightRPMSetpointPID.smoothRPM(rightTargetRPM, dt, smootherLimitMS, MAX_ACCEL);
+    }
     // Steering while braking (court 2026-11-22): clamping each wheel to its own
     // measured RPM +- MAX_RPM_COMMAND_DIFF pinned both wheels at "measured - 50"
     // while slowing down and erased the turn. Clamp only the forward (mean) part

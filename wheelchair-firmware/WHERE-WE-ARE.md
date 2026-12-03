@@ -14,7 +14,7 @@ session.
 
 | Thing | State |
 |---|---|
-| Branch | `charles/dev-setup`. Not pushed: about 50 commits ahead of `origin`. Pushing from this laptop is not set up; ask Charles. |
+| Branch | `charles/dev-setup`, pushed to `origin` (MasonNelson1/lean-control-firmware) on 2026-12-03. Pushes from this laptop go out as FriChaFri through the Windows credential manager (set in this clone's git config); the `gh` login is the Alturas account, which GitHub blocks here. |
 | Firmware on the chair | Build `4f2416b7` (commit `40a67c0`). |
 | Firmware on the branch | One commit newer in behaviour: the defaults below. **Not flashed.** Check the stamp with `pio run`, then `src/build_stamp.h`. |
 | VESC flash, both sides | `s_pid_kp` 0.012, `s_pid_ki` 0.006, `s_pid_min_erpm` 150, `l_current_min` −24 A. Last snapshot `logs/vesc-snapshots/2026-12-02-201057.json` was taken before ki went 0.012 → 0.006. |
@@ -75,14 +75,28 @@ Then no reach calibration (a plain calibrate press for neutral is fine), and
 read everything back before saying "ready".
 
 ## Plan, in order
+**Next test (Charles, 12/03): the latest configuration, which never got a clean
+ride.** That is the branch as it stands: the defaults in the table above. The
+drivetrain failed minutes after it was set.
+
 1. Get the drivetrain answers, and a chair that drives.
-2. Flash the branch (chair off, USB in), so the defaults hold.
-3. Rebuild the ride Mason liked (above) and confirm it still feels good. If it
-   does not, the reach was not the whole story; stop and look.
-4. One change per ride from there, each judged before the next:
-   forward smoothing 0.15 → 0.07; launch compensation 0.2 → 0.3; braking
-   compensation with a clamp (below).
-5. Reverse steering in its own run, with the rider told it is on.
+2. Flash the branch (chair off, USB in). Nothing to send afterwards except the
+   reach.
+3. Pin the reach before the ride, in DISARM: forward 1.88, back 1.59, left and
+   right 1.90 (settings 92–95, the commands above). Those are the values of the
+   ride Mason liked, the only reach known to feel good. The reach the latest
+   configuration happened to have (side 1.57, forward 1.27) came from a
+   calibration, and the side value is the one that "threw him". No reach
+   calibration afterwards; read it back; say it.
+4. Ride it. What is new against the ride Mason liked, all at once: forward
+   smoothing 0.07 s (was 0.15), launch compensation 0.3 (was 0.2), braking
+   compensation 0.1 (was 0.2). Ask specifically: side to side at speed (the
+   second lean used to be ignored), forward and back, slow turns, S-turns.
+5. If it is better than the ride he liked, it is the new baseline. If it is
+   worse, go back to that ride's values (above) and bring the three changes in
+   one per ride. If forward feels slow to him, forward reach 1.88 → 1.27 is the
+   next single change: "forward-back feels much better" was said with 1.27.
+6. Reverse steering in its own run, with the rider told it is on.
 
 ## To build
 - **Braking compensation clamp:** it may take away a false "go" but must never

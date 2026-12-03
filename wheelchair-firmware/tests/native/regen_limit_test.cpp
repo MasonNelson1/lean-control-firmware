@@ -291,6 +291,51 @@ static void controller()
         CHECK(has(r.lines, "DBG REGEN read id=26 readback=3.0 max=30.0"));
         CHECK(r.resets == 0);
     });
+    // main.cpp (updateRegen) mirrors this: the setting starts at the 8.5 A
+    // baseline, and a raise is passed on only once ready() says it will be taken.
+    test("boot at the 8.5 A baseline: held until both VESCs are read, then raised with no refusal", [] {
+        Rig r;
+        r.field = 3.0f;
+        CHECK(!r.c.ready() && !r.c.atOrBelow(8.5f)); // nothing known yet
+        while (!r.c.ready() && r.now < 3000) r.tick(); // the setting is held at what is in force
+        CHECK(r.c.ready() && r.sends[0] == 0 && r.sends[1] == 0 && r.c.atOrBelow(3.0f));
+        r.field = 8.5f;
+        r.tick();
+        CHECK(!r.c.ready()); // read-backs outstanding
+        r.run(1000);
+        CHECK(r.vMin[0] == -8.5f && r.vMin[1] == -8.5f && r.c.target() == 8.5f && r.field == 8.5f && r.resets == 0);
+        CHECK(!has(r.lines, "refused") && has(r.lines, "DBG REGEN set=8.5 id=26 readback=8.5 ok=1"));
+        CHECK(r.c.ready() && r.c.atOrBelow(8.5f) && !r.c.atOrBelow(3.0f) && !r.c.atDefault());
+    });
+    test("a VESC write is allowed at the baseline and below, refused above it or with a VESC unread", [] {
+        Rig r;
+        r.boot();
+        CHECK(r.c.atOrBelow(8.5f) && r.c.atDefault());
+        r.field = 10.0f;
+        r.run(1000);
+        CHECK(!r.c.atOrBelow(8.5f));
+        r.field = 8.5f;
+        r.run(1000);
+        CHECK(r.c.atOrBelow(8.5f));
+        r.silent[1] = true; // it may come back holding anything
+        r.run(1000);
+        CHECK(!r.c.atOrBelow(8.5f));
+    });
+    test("VESCs that already hold -8.5 A in flash: read, then the baseline goes through with nothing to send", [] {
+        Rig r;
+        r.vMin[0] = r.vMin[1] = -8.5f;
+        r.field = 8.5f; // what main.cpp asks for from the first loop where both are read
+        while (!r.c.ready() && r.now < 3000)
+        {
+            const float asked = r.field;
+            r.field = r.c.target(); // held
+            r.tick();
+            r.field = asked;
+        }
+        r.run(1000);
+        CHECK(r.vMin[0] == -8.5f && r.vMin[1] == -8.5f && r.c.target() == 8.5f && r.resets == 0);
+        CHECK(!has(r.lines, "refused"));
+    });
     test("raise to 5 A: both VESCs get -5/+30, read back ok", [] {
         Rig r;
         r.boot();

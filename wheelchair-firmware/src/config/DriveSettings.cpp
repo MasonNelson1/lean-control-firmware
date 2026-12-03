@@ -215,17 +215,18 @@ namespace settings
                                             "", false, /*persistent=*/false},
                                            bench::Request::Off, BenchChoices);
 
-    // Regen limit test (regen_limit.h). RAM only like the bench trigger: 3 A at
-    // every power-on even after Save, never in a profile. main.cpp sends it to both
-    // VESCs (not stored there either) and sets it back to 3 A itself on a suspected
-    // battery protection trip, a VESC going silent, or a read-back mismatch.
+    // Regen limit (regen_limit.h). RAM only like the bench trigger: it starts at
+    // the 8.5 A baseline (drive_constants.h REGEN_LIMIT_BASELINE_A) at every
+    // power-on even after Save, and is never in a profile. main.cpp sends it to
+    // both VESCs once a raise is allowed and sets it back to 3 A itself on a
+    // suspected battery protection trip, a VESC going silent, or a read-back mismatch.
     RaiseLimitedField regenLimit(registry(), 111,
                                  {regenGroup, "Regen limit per side",
                                   "Battery charge current each VESC may push back during braking (l_in_current_min, "
-                                  "sent live, never stored on the VESC). Raise by at most 2.5 A per set; lowering is "
-                                  "unlimited. Falls back to 3 A by itself on a suspected battery trip. Never saved.",
+                                  "sent live). Starts at 8.5 A at every power-on. Raise by at most 2.5 A per set; lowering "
+                                  "is unlimited. Falls back to 3 A by itself on a suspected battery trip. Never saved.",
                                   "A", false, /*persistent=*/false},
-                                 common::REGEN_LIMIT_DEFAULT_A, common::REGEN_LIMIT_DEFAULT_A,
+                                 common::REGEN_LIMIT_BASELINE_A, common::REGEN_LIMIT_DEFAULT_A,
                                  common::REGEN_LIMIT_MAX_A, common::REGEN_LIMIT_MAX_RAISE_A);
 
     PidProfile::PidProfile(Group &group, uint16_t firstId)

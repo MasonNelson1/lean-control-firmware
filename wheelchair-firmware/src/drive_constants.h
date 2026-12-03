@@ -54,6 +54,25 @@ constexpr bool SENSOR_FAULTS_LOG_ONLY = true;
 constexpr float REGEN_LIMIT_DEFAULT_A = 3.0f;
 constexpr float REGEN_LIMIT_MAX_A = 10.0f;
 constexpr float REGEN_LIMIT_MAX_RAISE_A = 2.5f;
+// BASELINE 8.5 A per side (Charles/Mason, court 2026-12-01, experiments E15): the
+// limit the team settled on, together with the -24 A motor limit and s_pid_kp
+// 0.006 that are stored on the VESCs. With regen left at 3 A the -24 A motor
+// limit makes the motor current surge to -28..-33 A in a hard stop, and one set
+// of stops was ridden that way by accident after a restart. So the setting now
+// STARTS at 8.5 A at every power-on (and after Revert / a profile change), and
+// main.cpp (updateRegen) sends it to the VESCs as soon as a raise is allowed.
+//  - DEFAULT 3 A is still what the chair falls back to on a suspected battery
+//    trip, a silent VESC or a read-back mismatch, and it then stays at 3 A until
+//    the next power-on or someone raises it.
+//  - Only tested on a mid-charge pack: 17.0 A total into the pack, 54.5 V peak
+//    from 53.3 V at rest. A freshly charged pack has less room under the VESCs'
+//    57 V limit, and the protection board's trip current is still unknown.
+//  - A Bluetooth VESC settings write stores the whole live motor config, so the
+//    first one after this will also store -8.5 A on that VESC. That is intended:
+//    the write gate (main.cpp vescPatchGate) only refuses limits ABOVE this.
+constexpr float REGEN_LIMIT_BASELINE_A = 8.5f;
+static_assert(REGEN_LIMIT_DEFAULT_A <= REGEN_LIMIT_BASELINE_A && REGEN_LIMIT_BASELINE_A <= REGEN_LIMIT_MAX_A,
+              "the baseline must be a value the setting accepts");
 
 // Protection-board trip detection. When the board blocks charging, regen current
 // has nowhere to go: the bus capacitors charge up, the VESCs taper regen from

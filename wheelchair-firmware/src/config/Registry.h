@@ -292,6 +292,12 @@ public:
 
     float maxRaise() const { return maxRaise_; }
 
+    // The firmware's own set (main.cpp: back to 3 A after a suspected battery
+    // trip). Same bounds as a Set from the dashboard, without the raise limit.
+    bool set(float value) {
+        return ConfigField<float>::update(reinterpret_cast<const uint8_t *>(&value), sizeof(value));
+    }
+
 private:
     const float maxRaise_;
 };

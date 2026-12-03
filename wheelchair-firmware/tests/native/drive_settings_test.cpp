@@ -254,7 +254,7 @@ int main() {
         CHECK(settings::brakeTurnFade.get() == 0.0f);
         CHECK(settings::protocol.selectProfile(3));
         CHECK(settings::brakeTurnFade.get() == fade && settings::brakeLeanComp.get() == gain);
-        CHECK(settings::benchTest.get() == bench::Request::Off && settings::regenLimit.get() == 3.0f);
+        CHECK(settings::benchTest.get() == bench::Request::Off && settings::regenLimit.get() == 8.5f);
         settings::registry().defaults();
         settings::persistence.load();
     });
@@ -289,9 +289,9 @@ int main() {
         settings::registry().defaults();
         settings::persistence.load();
     });
-    test("regen limit is RAM only: 3 A at boot even after Save, never in a profile", [] {
+    test("regen limit is RAM only: the 8.5 A baseline at boot even after Save, never in a profile", [] {
         CHECK(!settings::regenLimit.info.persistent);
-        CHECK(settings::regenLimit.get() == 3.0f);
+        CHECK(common::REGEN_LIMIT_BASELINE_A == 8.5f && settings::regenLimit.get() == 8.5f);
         const float five = 5.0f;
         CHECK(request(Command::Set, settings::regenLimit.id, reinterpret_cast<const uint8_t *>(&five), 4) == Status::Ok);
         CHECK(settings::regenLimit.get() == 5.0f);
@@ -302,13 +302,13 @@ int main() {
             CHECK(read<uint16_t>(payload + offset) != settings::regenLimit.id);
         CHECK(settings::persistence.save());
         settings::persistence.load(); // = power-on
-        CHECK(settings::regenLimit.get() == 3.0f);
+        CHECK(settings::regenLimit.get() == 8.5f);
     });
     test("regen limit: raises of at most 2.5 A per set, lowering unlimited, 3-10 A", [] {
         const auto set = [](float a) {
             return request(Command::Set, settings::regenLimit.id, reinterpret_cast<const uint8_t *>(&a), 4);
         };
-        settings::regenLimit.reset();
+        CHECK(set(3.0f) == Status::Ok); // from the 8.5 A start value straight down
         CHECK(set(6.0f) == Status::Invalid && settings::regenLimit.get() == 3.0f); // +3 in one go
         CHECK(set(5.0f) == Status::Ok);
         CHECK(set(7.5f) == Status::Ok); // exactly +2.5
@@ -321,18 +321,25 @@ int main() {
         CHECK(set(nan) == Status::Invalid);
         settings::regenLimit.reset();
     });
-    test("regen limit: Revert, profile selection and Defaults all put it back to 3 A", [] {
+    test("regen limit: the firmware's own set (trip fallback) has the same bounds and no raise limit", [] {
+        CHECK(settings::regenLimit.set(common::REGEN_LIMIT_DEFAULT_A) && settings::regenLimit.get() == 3.0f);
+        CHECK(settings::regenLimit.set(8.5f) && settings::regenLimit.get() == 8.5f); // +5.5 in one go
+        CHECK(!settings::regenLimit.set(2.9f) && !settings::regenLimit.set(10.1f) && !settings::regenLimit.set(std::nanf("")));
+        CHECK(settings::regenLimit.get() == 8.5f);
+        settings::regenLimit.reset();
+    });
+    test("regen limit: Revert, profile selection and Defaults all put it back to the 8.5 A baseline", [] {
         const float five = 5.0f;
         CHECK(settings::regenLimit.update(reinterpret_cast<const uint8_t *>(&five), 4));
         settings::persistence.load(); // what Revert runs
 
-        CHECK(settings::regenLimit.get() == 3.0f);
+        CHECK(settings::regenLimit.get() == 8.5f);
         CHECK(settings::regenLimit.update(reinterpret_cast<const uint8_t *>(&five), 4));
         uint8_t payload[Persistence::ProfileCapacity], name[Persistence::ProfileNameSize] = "Regen";
         const size_t length = snapshot(settings::registry(), payload, sizeof(payload));
         CHECK(settings::persistence.writeProfile(4, name, payload, length));
         CHECK(settings::protocol.selectProfile(4));
-        CHECK(settings::regenLimit.get() == 3.0f);
+        CHECK(settings::regenLimit.get() == 8.5f);
     });
     test("regen limit refused outside DISARM", [] {
         uint8_t data[MaxRequestSize], response[MaxResponseSize];
@@ -345,7 +352,7 @@ int main() {
         CHECK(settings::protocol.queue(data, out.size()));
         CHECK(settings::protocol.reply(response, /*disarmed=*/false) >= 8);
         CHECK(static_cast<Status>(response[4]) == Status::NotDisarmed);
-        CHECK(settings::regenLimit.get() == 3.0f);
+        CHECK(settings::regenLimit.get() == 8.5f);
     });
     test("actual settings fit EEPROM and survive reload", [] {
         CHECK(settings::persistence.save());

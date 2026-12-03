@@ -985,7 +985,6 @@ static void updateRegen(uint32_t now)
 {
     regen::Inputs in;
     in.nowMs = now;
-    in.requestedA = settings::regenLimit.get();
     in.disarmed = modeState.current() == DISARM;
     // ...and never while a Bluetooth VESC write runs: it stores the whole live mcconf.
     in.applyDone = (!vescapply::VESC_APPLY_ENABLED || vescApplier.finished()) && !vescPatcher.active();
@@ -1007,6 +1006,19 @@ static void updateRegen(uint32_t now)
         if (values)
             in.fault[i] = v.values.fault;
     }
+    // The setting starts at the 8.5 A baseline at power-on (drive_constants.h),
+    // before either VESC has been heard from, and the controller refuses a raise
+    // it can't make yet and resets the setting to 3 A. So a raise is only passed
+    // on once it would be accepted (DISARM, no VESC write running, both VESCs
+    // talking, their limits known and no read-back outstanding); until then the
+    // controller is asked for what is already in force. Logged once per raise.
+    const float asked = settings::regenLimit.get();
+    const bool raiseAllowed = in.disarmed && in.applyDone && in.fresh[0] && in.fresh[1] && regenControl.ready();
+    const bool raise = asked > regenControl.target() + regen::MatchA;
+    in.requestedA = (raise && !raiseAllowed) ? regenControl.target() : asked;
+    if (raise && raiseAllowed)
+        telemetry::Telemetry::logf("DBG EVT %lu regen-raise from=%.1f to=%.1f\n", static_cast<unsigned long>(now),
+                                   regenControl.target(), asked);
     const regen::Output out = regenControl.update(in);
     for (int i = 0; i < 2; ++i)
     {
@@ -1019,7 +1031,10 @@ static void updateRegen(uint32_t now)
     if (out.read >= 0)
         vescMonitor.queueUrgent(in.ids[out.read], vescprobe::COMM_GET_MCCONF);
     if (out.resetField)
-        settings::regenLimit.reset(); // RAM only; the dashboard shows 3 A on its next read
+        // To the 3 A fallback, not to the setting's 8.5 A start value: after a
+        // suspected battery trip it stays low until the next power-on or a
+        // deliberate raise. RAM only; the dashboard shows 3 A on its next read.
+        settings::regenLimit.set(common::REGEN_LIMIT_DEFAULT_A);
     // DBG REGEN / regen-trip lines: queued, never dropped by a busy link.
     while (regenControl.hasLine() && telemetry::Telemetry::hasRoom(strlen(regenControl.line())))
     {
@@ -1037,7 +1052,9 @@ static vescpatch::Gate vescPatchGate()
     g.safetyBrake = safetyBrake;
     g.benchActive = benchRoutine.active();
     g.writerBusy = vescJobActive();
-    g.regenRaised = !regenControl.atDefault();
+    // Above the 8.5 A baseline only: a write stores the live limit on the VESC,
+    // and the baseline is what the team wants stored (REGEN_LIMIT_BASELINE_A).
+    g.regenRaised = !regenControl.atOrBelow(common::REGEN_LIMIT_BASELINE_A);
     for (int i = 0; i < 2; ++i)
         g.fresh[i] = measuredMotors[i].rpmFrames != 0 && now - measuredMotors[i].lastRpmMs <= vescpatch::FreshMs;
     g.rpmLeft = measuredMotors[0].erpm / VESC_ERPM_PER_WHEEL_RPM;

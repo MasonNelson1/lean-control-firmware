@@ -478,6 +478,25 @@ public:
   }
   uint32_t trips() const { return trips_; }
 
+  // True when nothing is above `a`: the target is at or below it and every VESC
+  // is known to hold at or below it. The Bluetooth VESC write gate asks this with
+  // the 8.5 A baseline: a write stores the live limit, and the baseline is a
+  // value the team wants stored, anything above it is not.
+  bool atOrBelow(float a) const
+  {
+    if (target_ > a + MatchA)
+      return false;
+    for (const Side &s : s_)
+      if (!s.sentKnown || s.sentA > a + MatchA)
+        return false;
+    return true;
+  }
+
+  // True when a raise asked now goes through at once: both VESCs' limits are
+  // known and no read-back is outstanding. main.cpp holds a raise back until
+  // then, so the boot value is never refused (and reset) for being early.
+  bool ready() const { return readyToRaise(); }
+
   // Queued log lines (main.cpp writes them when Bluetooth has room).
   bool hasLine() const { return count_ != 0; }
   const char *line() const { return lines_[head_]; }

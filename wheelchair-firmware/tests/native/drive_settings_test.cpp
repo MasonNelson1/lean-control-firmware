@@ -73,7 +73,8 @@ int main() {
             &settings::emptyPlateF, &settings::emptyPlateB, &settings::emptyPlateL, &settings::emptyPlateR,
             &settings::cornerGainF, &settings::cornerGainB, &settings::cornerGainL, &settings::cornerGainR,
             &settings::benchTest, &settings::regenLimit, &settings::wheelHoldBrake, &settings::reverseSteer,
-            &settings::turnResponseTime, &settings::turnMaxRate, &settings::leanFilterTime, &settings::launchLeanComp
+            &settings::turnResponseTime, &settings::turnMaxRate, &settings::leanFilterTime, &settings::launchLeanComp,
+            &settings::wheelHoldBrakeGain
         };
         CHECK(exported.size() == settings::registry().fieldCount());
         for (const auto *field : exported) CHECK(settings::registry().find(field->id) == field);

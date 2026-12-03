@@ -94,7 +94,7 @@ constexpr float LEAN_TURN_MAX_RATE_RPM_S = 120.0f; // 400 at first; 120 is where
 //    behind. Too much feeds itself (speeding up reads as "go faster"), so raise
 //    it from 0.1 in small steps. LAUNCH_COMP_MAX_ACCEL caps what it acts on.
 constexpr float LEAN_FILTER_TAU_S = 0.0f; // off: 0.06 made the rocking bigger (0.34 -> 0.80 in, ride of 20:57)
-constexpr float LAUNCH_COMP_DEFAULT = 0.2f; // in per m/s^2, ridden from 21:32 with no surge
+constexpr float LAUNCH_COMP_DEFAULT = 0.3f; // in per m/s^2: 0.2 ridden from 21:32 with no surge, 0.3 from 21:52
 constexpr float LAUNCH_COMP_MAX_ACCEL = 4.0f;    // m/s^2, like brakecomp::MaxBelievedDecel
 constexpr float LAUNCH_COMP_MAX_SHIFT_IN = 1.0f; // never more than half the forward reach
 constexpr float LEAN_PIVOT_RPM = 52.0f;
@@ -104,7 +104,14 @@ constexpr float LEAN_PIVOT_RPM = 52.0f;
 // through the turn the way a coasting chair does. A first guess.
 constexpr float LEAN_COAST_KEEP = 0.8f;
 constexpr float LEAN_PIVOT_FADE_RPM = 25.0f;
+//  - 2026-12-02 21:42 ride: in rolling turns the inside wheel was asked for 0 RPM
+//    and rolled at about 15, because 0.5 A/RPM x 15 RPM is only 7.5 A against a
+//    chair that is being driven round by the outside wheel; the rider got about
+//    80% of the turn asked. The gain is now the live "Wheel hold brake gain"
+//    setting, starting at 1.0 A/RPM (15 A at that gap). 0.5 is kept here as the
+//    value the earlier rides used.
 constexpr float STOP_GUARD_BRAKE_A_PER_RPM = 0.5f;
+constexpr float STOP_GUARD_BRAKE_A_PER_RPM_DEFAULT = 1.0f;
 constexpr float STOP_GUARD_BRAKE_MAX_A = 24.0f;
 constexpr float STOP_GUARD_RELEASE_RPM = 11.0f;
 constexpr float STOP_GUARD_ENGAGE_RPM = 14.0f;

@@ -277,7 +277,7 @@ void setMotorPower(double left, double right, float dt, bool knobCapsOnly = fals
     const float holdMaxA = settings::wheelHoldBrake.get();
     const auto sendWheel = [holdMaxA](int side, uint8_t id, float guarded, float wanted, float measured) {
         const float amps = stopGuard[side].engaged()
-                               ? stopguard::holdBrakeAmps(wanted, measured, common::STOP_GUARD_BRAKE_A_PER_RPM, holdMaxA)
+                               ? stopguard::holdBrakeAmps(wanted, measured, settings::wheelHoldBrakeGain.get(), holdMaxA)
                                : 0.0f;
         if (amps > 0.0f)
             vescSetBrakeCurrent(can1, id, amps);

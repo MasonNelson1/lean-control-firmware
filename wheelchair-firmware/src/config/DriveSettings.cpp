@@ -243,7 +243,7 @@ namespace settings
                                     "the chair to the left. It follows the measured wheel speed and fades through zero, "
                                     "never a jump. OFF: a side lean always turns the same way. Never saved.",
                                     "", false, /*persistent=*/false},
-                                   false);
+                                   true);
 
     ConfigField<float> turnResponseTime(registry(), 120,
                                         {lean, "Turn response time",
@@ -270,6 +270,14 @@ namespace settings
                                        "0 = off. Raise in steps of 0.1: too much feeds itself. Never saved.",
                                        "in per m/s2", false, /*persistent=*/false},
                                       common::LAUNCH_COMP_DEFAULT, 0.0f, 1.5f);
+
+    ConfigField<float> wheelHoldBrakeGain(registry(), 124,
+                                          {drive, "Wheel hold brake gain",
+                                           "How hard a held wheel is braked per RPM it is away from what the rider asked "
+                                           "for, up to the Wheel hold brake limit. Higher stops the inside wheel sooner in a "
+                                           "turn. Never saved.",
+                                           "A/RPM", false, /*persistent=*/false},
+                                          common::STOP_GUARD_BRAKE_A_PER_RPM_DEFAULT, 0.1f, 3.0f);
 
     PidProfile::PidProfile(Group &group, uint16_t firstId)
         : lowTau(registry(), firstId,

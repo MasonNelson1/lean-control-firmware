@@ -276,14 +276,14 @@ namespace
         const auto &field = settings::brakeLeanComp;
         assert(field.id == 97 && std::string(field.info.name) == "Braking lean compensation");
         assert(std::string(field.info.group.name) == "Corner layout reach" && field.info.persistent);
-        assert(field.get() == 0.0f); // off unless someone turns it on
+        assert(field.get() == common::BRAKE_LEAN_COMP_DEFAULT); // 0.1 since 2026-12-03 (drive_constants.h)
         const auto set = [](float v) {
             return settings::brakeLeanComp.update(reinterpret_cast<const uint8_t *>(&v), sizeof(v));
         };
         assert(set(3.0f) && settings::brakeLeanComp.get() == 3.0f && brakecomp::MaxGain == 3.0f);
         assert(!set(3.01f) && !set(-0.01f) && settings::brakeLeanComp.get() == 3.0f);
         assert(set(0.0f));
-        settings::brakeLeanComp.reset();
+        // left at 0 (off) for the tests that follow
     }
 
     // Corner readings in today's channel order (F = front-left, B = back-left,
@@ -411,7 +411,7 @@ namespace
         mode.setBrakeLevel(0.0f);
 
         // With the setting back at 0 the same stop changes nothing at all.
-        settings::brakeLeanComp.reset();
+        { const float none = 0.0f; assert(settings::brakeLeanComp.update(reinterpret_cast<const uint8_t *>(&none), sizeof(none))); }
         Chair off(3.0f);
         for (int i = 0; i < 120; ++i)
         {

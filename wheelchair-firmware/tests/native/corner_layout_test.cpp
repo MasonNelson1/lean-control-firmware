@@ -4,6 +4,7 @@
 #include "driveModes/LeanDriveMode.h"
 #include "driveModes/lean_layout.h"
 #include "config/DriveSettings.h"
+#include "old_forward_curve.h"
 #include "telemetry/Telemetry.h"
 #include <Arduino.h>
 #include <cassert>
@@ -597,6 +598,7 @@ namespace
 
 int main()
 {
+    useOldForwardCurve();
     assert(settings::sensorLayout.get() == SensorLayout::Corner); // the chair's layout since 2026-11-22
     centreOfPressureMath();
     mappingMath();

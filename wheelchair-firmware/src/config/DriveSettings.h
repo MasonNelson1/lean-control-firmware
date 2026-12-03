@@ -73,7 +73,7 @@ namespace settings
     // tuning() builds a controller tuning object while retaining hard acceleration caps.
     struct PidProfile
     {
-        PidProfile(config::Group &group, uint16_t firstId);
+        PidProfile(config::Group &group, uint16_t firstId, float lowTauDefault);
         RPMSetpointPID::Tuning tuning() const;
 
         config::ConfigField<float> lowTau, highTau, ki, kd, filter, maxJerk;

@@ -13,6 +13,7 @@
 // plus_golden_expected.h was generated from commit 8712aef, the last commit
 // before the layout abstraction, so a pass means the plus layout still behaves
 // exactly as it did there. Never regenerate it from code you are trying to verify.
+#include "old_forward_curve.h"
 #include "driveModes/LeanDriveMode.h"
 #include "config/DriveSettings.h"
 #include "telemetry/Telemetry.h"
@@ -246,6 +247,7 @@ namespace
 
 int main(int argc, char **argv)
 {
+    useOldForwardCurve(); // the hashes were made with the 0.21,0.09 default (old_forward_curve.h)
     const Run runs[] = {uncalibrated(), calibratedDefaults(), dynamicGains(), changedSettings()};
     const char *names[] = {"uncalibrated", "calibratedDefaults", "dynamicGains", "changedSettings"};
     if (argc > 1 && std::strcmp(argv[1], "--generate") == 0)

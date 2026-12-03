@@ -38,7 +38,11 @@ namespace settings
                                            {static_cast<uint8_t>(bench::Request::Run), "RUN"}};
         constexpr Choice Layouts[] = {{static_cast<uint8_t>(lean::SensorLayout::Plus), "PLUS"},
                                       {static_cast<uint8_t>(lean::SensorLayout::Corner), "CORNER"}};
-        constexpr float DefaultForewardBackKnee[] = {0.21f, 0.09f};
+        // 0.5,0.25 is a square law (speed = lean^2): fine control near
+        // standstill, full speed at full lean. Set on the chair 2026-12-02
+        // 19:57 and ridden for the rest of that session (E16); 0.21,0.09
+        // before that.
+        constexpr float DefaultForewardBackKnee[] = {0.5f, 0.25f};
         constexpr float DefaultAssistKnee[] = {0.44f, 0.61f};
         constexpr float DefaultLeftRightKnee[] = {0.35f, 0.20f};
         // Fit two segments to (speed + 0.1)^0.47 over positive speed.
@@ -119,7 +123,7 @@ namespace settings
     // Braking lean compensation (brake_lean_comp.h, 2026-12-01). 0 = off.
     ConfigField<float> brakeLeanComp(registry(), 97,
                                      {corner, "Braking lean compensation", "Slowing down throws the rider's upper body forward, which reads as a forward lean and eases off the brake. This moves the centre of pressure back by this much per m/s² of measured deceleration while rolling forward. 0 = off. Raise in small steps.", "in per m/s²"},
-                                     0.0f, 0.0f, brakecomp::MaxGain);
+                                     common::BRAKE_LEAN_COMP_DEFAULT, 0.0f, brakecomp::MaxGain);
     // Braking turn fade (brake_lean_comp.h, 2026-12-01). 0 = off: the turn is untouched.
     ConfigField<float> brakeTurnFade(registry(), 98,
                                      {corner, "Braking turn fade", "Fraction of the turn taken away while braking hard, so a sideways wobble in a hard stop doesn't swing the chair. Fades in from 0.5 to 2 m/s² of deceleration and returns over about a second. 0 = off; 0.9 leaves 10% of the turn."},
@@ -243,7 +247,10 @@ namespace settings
                                     "the chair to the left. It follows the measured wheel speed and fades through zero, "
                                     "never a jump. OFF: a side lean always turns the same way. Never saved.",
                                     "", false, /*persistent=*/false},
-                                   true);
+                                   // Off: ON was live for 21:58-22:00, 22:03-22:12 and 22:34-22:51 on
+                                   // 2026-12-02 and nobody was asked how reversing felt (E16). It
+                                   // gets its own run, with the rider told it is on.
+                                   false);
 
     ConfigField<float> turnResponseTime(registry(), 120,
                                         {lean, "Turn response time",
@@ -279,9 +286,9 @@ namespace settings
                                            "A/RPM", false, /*persistent=*/false},
                                           common::STOP_GUARD_BRAKE_A_PER_RPM_DEFAULT, 0.1f, 3.0f);
 
-    PidProfile::PidProfile(Group &group, uint16_t firstId)
+    PidProfile::PidProfile(Group &group, uint16_t firstId, float lowTauDefault)
         : lowTau(registry(), firstId,
-                 {group, "Low-speed time constant", "Response time near zero wheel speed. A larger value makes the command respond more gradually.", "s"}, DefaultPid.lowSpeedTauS, 0.005f, 0.5f),
+                 {group, "Low-speed time constant", "Response time near zero wheel speed. A larger value makes the command respond more gradually.", "s"}, lowTauDefault, 0.005f, 0.5f),
           highTau(registry(), firstId + 1,
                   {group, "High-speed time constant", "Response time near the wheel speed limit. The smoother blends between the two time constants.", "s"}, DefaultPid.highSpeedTauS, 0.03f, 1.50f),
           ki(registry(), firstId + 2,
@@ -307,8 +314,8 @@ namespace settings
                 common::MAX_ACCEL, common::MAX_ACCEL, maxJerk.get()};
     }
 
-    PidProfile normalPid(normal, 70);
-    PidProfile transitionPid(transition, 80);
+    PidProfile normalPid(normal, 70, common::LEAN_FORWARD_LOW_TAU_DEFAULT_S);
+    PidProfile transitionPid(transition, 80, DefaultPid.lowSpeedTauS);
 
     static bool validDriveSettings() { return leftVesc.get() != rightVesc.get(); }
 

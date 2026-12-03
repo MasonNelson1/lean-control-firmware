@@ -95,6 +95,17 @@ constexpr float LEAN_TURN_MAX_RATE_RPM_S = 120.0f; // 400 at first; 120 is where
 //    it from 0.1 in small steps. LAUNCH_COMP_MAX_ACCEL caps what it acts on.
 constexpr float LEAN_FILTER_TAU_S = 0.0f; // off: 0.06 made the rocking bigger (0.34 -> 0.80 in, ride of 20:57)
 constexpr float LAUNCH_COMP_DEFAULT = 0.3f; // in per m/s^2: 0.2 ridden from 21:32 with no surge, 0.3 from 21:52
+// Defaults of two saved settings, as the chair stood at the end of 2026-12-02
+// (E16), so that a fresh Teensy or a "restore defaults" gives the same chair:
+//  - Braking lean compensation 0.1 in per m/s^2. 0.3 braked the chair to a stop
+//    by itself on side-to-side swings (slowing reads as a back lean, which slows
+//    it more; 47 times in the 22:17 ride). 0.1 was set at 22:27 and has had no
+//    clean ride yet.
+//  - Forward smoothing near standstill ("Low-speed time constant", NORMAL
+//    profile) 0.07 s. 0.03 was the old default, 0.15 the ride Mason liked at
+//    21:42, 0.3 "took forever to go forward"; 0.07 from 21:58 on.
+constexpr float BRAKE_LEAN_COMP_DEFAULT = 0.1f;
+constexpr float LEAN_FORWARD_LOW_TAU_DEFAULT_S = 0.07f;
 constexpr float LAUNCH_COMP_MAX_ACCEL = 4.0f;    // m/s^2, like brakecomp::MaxBelievedDecel
 constexpr float LAUNCH_COMP_MAX_SHIFT_IN = 1.0f; // never more than half the forward reach
 constexpr float LEAN_PIVOT_RPM = 52.0f;
@@ -108,10 +119,13 @@ constexpr float LEAN_PIVOT_FADE_RPM = 25.0f;
 //    and rolled at about 15, because 0.5 A/RPM x 15 RPM is only 7.5 A against a
 //    chair that is being driven round by the outside wheel; the rider got about
 //    80% of the turn asked. The gain is now the live "Wheel hold brake gain"
-//    setting, starting at 1.0 A/RPM (15 A at that gap). 0.5 is kept here as the
-//    value the earlier rides used.
+//    setting. 1.0 A/RPM (15 A at that gap) was ridden at 22:03-22:11 together
+//    with a wider side reach and felt "objectively worse, losing control"; it
+//    went back to 0.5 at 22:16 and stayed there. 1.0 has not been ridden on its
+//    own (experiments/README.md E16), so the default is 0.5, where the session
+//    ended.
 constexpr float STOP_GUARD_BRAKE_A_PER_RPM = 0.5f;
-constexpr float STOP_GUARD_BRAKE_A_PER_RPM_DEFAULT = 1.0f;
+constexpr float STOP_GUARD_BRAKE_A_PER_RPM_DEFAULT = 0.5f;
 constexpr float STOP_GUARD_BRAKE_MAX_A = 24.0f;
 constexpr float STOP_GUARD_RELEASE_RPM = 11.0f;
 constexpr float STOP_GUARD_ENGAGE_RPM = 14.0f;

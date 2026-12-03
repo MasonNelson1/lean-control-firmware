@@ -5,6 +5,7 @@
 #include "driveModes/LeanDriveMode.h"
 #include "driveModes/lean_layout.h"
 #include "config/DriveSettings.h"
+#include "old_forward_curve.h"
 #include "telemetry/Telemetry.h"
 #include <Arduino.h>
 #include <cassert>
@@ -87,6 +88,7 @@ namespace
     {
         setLayout(SensorLayout::Corner);
         settings::registry().defaults();
+        useOldForwardCurve(); // the numbers below were worked out with it (old_forward_curve.h)
         LeanDriveMode mode;
         mode.updateResponseCurve();
         mode.resetDynamicGains();

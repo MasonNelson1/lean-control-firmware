@@ -29,6 +29,30 @@ constexpr float MAX_RPM_COMMAND_DIFF = 50;//the furthest that the rpm setpoint c
 //  - ENGAGE 14 RPM (0.45 m/s, ~17 A short): the guard arms above this and disarms
 //    below RELEASE, so it doesn't chatter at the threshold.
 constexpr float STOP_GUARD_FLOOR_RPM = 8.0f;
+// Wheel hold brake (Charles/Mason live, 2026-12-02). While the guard holds a
+// wheel, the floor setpoint only asks the VESC's speed loop to bring the wheel
+// from its speed down to 8 RPM, and that loop's push is proportional to the gap
+// (about 0.57 A per RPM at s_pid_kp 0.006), which shrinks to 3 RPM by the time
+// the wheel reaches the 11 RPM release. Logged 19:40-19:48: held wheels braked
+// with 2-5 A and slowed at 12-16 RPM/s; 87 holds in 189 s, median 0.6 s, longest
+// 1.7 s, a third of the ride. The rider felt it as a delay going from a turn to
+// straight, and as a slow turn-in when already rolling (the inside wheel has to
+// slow or reverse).
+// So a held wheel is braked with a current sized from how far it is from what
+// the RIDER asked for (not from the floor): A_PER_RPM x |measured - wanted|,
+// up to the "Wheel hold brake" setting. A brake current never shorts the motor,
+// which is all the guard is there to prevent.
+//  - A_PER_RPM 0.5: about what the speed loop gives per RPM of error today, so a
+//    small ask (wheel at 16, rider wants 2) brakes like before at first (7 A) but
+//    no longer fades away, and a reversal (wheel at 25, rider wants -35) gets the
+//    full limit.
+//  - MAX 24 A = the motor current limit stored on the VESCs (l_current_min -24 A,
+//    court 2026-12-01). In a straight hard stop both wheels reach the floor at
+//    about 58 RPM with a 50 RPM gap, where the speed loop was already at that
+//    limit, so full-speed stops should brake as hard as before in their last 2 m/s.
+//    UNTESTED on the chair as of this commit.
+constexpr float STOP_GUARD_BRAKE_A_PER_RPM = 0.5f;
+constexpr float STOP_GUARD_BRAKE_MAX_A = 24.0f;
 constexpr float STOP_GUARD_RELEASE_RPM = 11.0f;
 constexpr float STOP_GUARD_ENGAGE_RPM = 14.0f;
 static_assert(STOP_GUARD_FLOOR_RPM + 2.0f <= STOP_GUARD_RELEASE_RPM, "the speed loop must be able to pull the wheel under RELEASE");

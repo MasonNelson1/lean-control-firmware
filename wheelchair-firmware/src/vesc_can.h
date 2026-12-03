@@ -69,7 +69,9 @@ inline void vescSetDuty(VescBus &bus, uint8_t id, float duty)
   vescSend(bus, id, VESC_SET_DUTY, (int32_t)lroundf(duty * 100000.0f));
 }
 
-inline void vescSetWheelRPM(VescBus &bus, uint8_t id, int32_t rpm)
+// rpm is a float (2026-12-02): it was an int32_t, which cut every command down
+// to a whole wheel RPM (0.03 m/s steps, and anything under 1 RPM became 0).
+inline void vescSetWheelRPM(VescBus &bus, uint8_t id, float rpm)
 {
   // 14 is the gear and belt reduction and 8 is because its an 8 pole motor and for some reason you need to do half that
   //  and the vesc takes erpm so you have to account for that.

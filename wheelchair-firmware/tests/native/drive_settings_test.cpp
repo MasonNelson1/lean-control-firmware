@@ -72,7 +72,7 @@ int main() {
             &settings::brakeLeanComp, &settings::brakeTurnFade,
             &settings::emptyPlateF, &settings::emptyPlateB, &settings::emptyPlateL, &settings::emptyPlateR,
             &settings::cornerGainF, &settings::cornerGainB, &settings::cornerGainL, &settings::cornerGainR,
-            &settings::benchTest, &settings::regenLimit
+            &settings::benchTest, &settings::regenLimit, &settings::wheelHoldBrake, &settings::reverseSteer
         };
         CHECK(exported.size() == settings::registry().fieldCount());
         for (const auto *field : exported) CHECK(settings::registry().find(field->id) == field);

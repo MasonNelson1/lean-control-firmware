@@ -72,6 +72,18 @@ private:
     uint32_t engagements_ = 0;
 };
 
+// Brake current (amps, >= 0) for a wheel the guard holds: perRpm x how far the
+// wheel is from the rider's own command, up to maxA. 0 with maxA at 0 (off), and
+// for anything that isn't a finite number. Reasons: drive_constants.h
+// STOP_GUARD_BRAKE_*.
+inline float holdBrakeAmps(float wanted, float measured, float perRpm, float maxA)
+{
+    const float amps = perRpm * std::fabs(measured - wanted);
+    if (!(maxA > 0.0f) || !(amps > 0.0f))
+        return 0.0f;
+    return amps < maxA ? amps : maxA;
+}
+
 // Rate limit for the DBG EVT stop-guard lines: one line per change of the engaged
 // state, at most one per MinGapMs. A change inside the gap is reported once the gap
 // has passed if the state still differs from the last line, so the log always ends

@@ -35,6 +35,9 @@ public:
     // (brakecomp::Compensator::level). The corner layout's turn is multiplied by
     // 1 - "Braking turn fade" x this; with that setting at 0 it changes nothing.
     void setBrakeLevel(float level) { brakeLevel = level; }
+    // Reverse steering factor for the corner layout's turn, +1..-1
+    // (lean_layout.h reverseSteerFor). main.cpp sets it every LEAN tick.
+    void setReverseSteer(float factor) { reverseSteer = factor; }
     float getBrakeLevel() const { return brakeLevel; }
     // True once after a hold calibration wrote new reach settings (main.cpp saves them to the active profile).
     bool takeReachSave() { const bool p = reachSavePending; reachSavePending = false; return p; }
@@ -166,4 +169,5 @@ public:
     float turnKnobScale = 1.0f;
     float brakeLeanShift = 0.0f; // inches off CoP y for the corner command (setBrakeLeanShift)
     float brakeLevel = 0.0f;     // 0..1, how hard the chair is braking (setBrakeLevel)
+    float reverseSteer = 1.0f;   // +1..-1, multiplies the corner turn (setReverseSteer)
 };

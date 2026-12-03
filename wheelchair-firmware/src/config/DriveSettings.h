@@ -55,6 +55,13 @@ namespace settings
     // Regen limit test (regen_limit.h): battery regen current per VESC, amps, as a
     // positive magnitude. RAM only, 3 A at every boot; raises of at most 2.5 A per set.
     extern config::RaiseLimitedField regenLimit;
+    // Wheel hold brake (drive_constants.h STOP_GUARD_BRAKE_*): the most brake
+    // current a wheel held by the stop-band guard gets, amps. 0 = off (the old
+    // floor setpoint). RAM only: its default at every boot (no room left in a
+    // stored profile for another saved setting).
+    extern config::ConfigField<float> wheelHoldBrake;
+    // Reverse steering (lean_layout.h reverseSteerFor). RAM only, off at every boot.
+    extern config::ConfigField<bool> reverseSteer;
 
     // Each profile owns six consecutive stable field IDs beginning at firstId.
     // tuning() builds a controller tuning object while retaining hard acceleration caps.

@@ -229,6 +229,22 @@ namespace settings
                                  common::REGEN_LIMIT_BASELINE_A, common::REGEN_LIMIT_DEFAULT_A,
                                  common::REGEN_LIMIT_MAX_A, common::REGEN_LIMIT_MAX_RAISE_A);
 
+    ConfigField<float> wheelHoldBrake(registry(), 112,
+                                      {drive, "Wheel hold brake",
+                                       "A wheel still rolling one way while the rider asks for a stop or the other way is "
+                                       "braked with up to this much current, more the further it is from the ask. 0 = off "
+                                       "(the wheel coasts down under the speed loop, slowly). Never saved.",
+                                       "A", false, /*persistent=*/false},
+                                      common::STOP_GUARD_BRAKE_MAX_A, 0.0f, common::STOP_GUARD_BRAKE_MAX_A);
+
+    ConfigField<bool> reverseSteer(registry(), 113,
+                                   {lean, "Reverse steering flip",
+                                    "ON: while the chair rolls backward the turn is reversed, so leaning back-left backs "
+                                    "the chair to the left. It follows the measured wheel speed and fades through zero, "
+                                    "never a jump. OFF: a side lean always turns the same way. Never saved.",
+                                    "", false, /*persistent=*/false},
+                                   false);
+
     PidProfile::PidProfile(Group &group, uint16_t firstId)
         : lowTau(registry(), firstId,
                  {group, "Low-speed time constant", "Response time near zero wheel speed. A larger value makes the command respond more gradually.", "s"}, DefaultPid.lowSpeedTauS, 0.005f, 0.5f),

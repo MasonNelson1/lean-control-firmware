@@ -249,8 +249,23 @@ void setMotorPower(double left, double right, float dt, bool knobCapsOnly = fals
     rightRpms = stopGuard[1].apply(rightRpms, rightMeasuredRPM, fresh(measuredMotors[1]));
     logStopGuard(0, leftMeasuredRPM, leftWanted, now);
     logStopGuard(1, rightMeasuredRPM, rightWanted, now);
-    vescSetWheelRPM(can1, motors.leftId, leftRpms);
-    vescSetWheelRPM(can1, motors.rightId, rightRpms);
+    // Wheel hold brake (drive_constants.h STOP_GUARD_BRAKE_*): a wheel the guard is
+    // holding is braked by current, sized from how far it is from what the rider
+    // asked for, instead of being sent the floor setpoint. Everything else in this
+    // function (lastSent, the telemetry, the guard's own state) still sees the
+    // floor command, so with the setting at 0 nothing changes.
+    const float holdMaxA = settings::wheelHoldBrake.get();
+    const auto sendWheel = [holdMaxA](int side, uint8_t id, float guarded, float wanted, float measured) {
+        const float amps = stopGuard[side].engaged()
+                               ? stopguard::holdBrakeAmps(wanted, measured, common::STOP_GUARD_BRAKE_A_PER_RPM, holdMaxA)
+                               : 0.0f;
+        if (amps > 0.0f)
+            vescSetBrakeCurrent(can1, id, amps);
+        else
+            vescSetWheelRPM(can1, id, guarded);
+    };
+    sendWheel(0, motors.leftId, leftRpms, leftWanted, leftMeasuredRPM);
+    sendWheel(1, motors.rightId, rightRpms, rightWanted, rightMeasuredRPM);
     lastSent[0] = leftRpms;
     lastSent[1] = rightRpms;
     motorTelemetry = {leftTargetRPM, rightTargetRPM, leftRpms, rightRpms};
@@ -895,6 +910,11 @@ static void updateDrive()
         // LEAN targets are fractions of MAX_SPEED (setMotorPower knobCapsOnly), so
         // the turn's reference speed is a constant, not divided by the knob's speed.
         leanMode.setTurnKnobScale(lean::TurnReferenceKnobFraction);
+        // Reverse steering (lean_layout.h reverseSteerFor): from the chair's real
+        // rolling speed, the mean of the two wheels. Exactly 1 with the setting off.
+        leanMode.setReverseSteer(lean::reverseSteerFor(
+            0.5f * (measuredMotors[0].erpm + measuredMotors[1].erpm) / VESC_ERPM_PER_WHEEL_RPM / LINEAR_TO_RPM,
+            settings::reverseSteer.get()));
         targets = leanMode.getTargetsFromSample();
         // Corner layout: a CoP step no body can make in one tick is a sensor
         // dropping out (lean::MaxCopStep). getTargetsFromSample already returned

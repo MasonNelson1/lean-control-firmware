@@ -275,6 +275,10 @@ MotorTargets LeanDriveMode::getTargetsFromSample()
         // turn counts for less the harder the chair is braking. The scale is
         // exactly 1 with the setting at 0 (the default) or when not braking, and
         // then the turn is left alone, bit for bit.
+        // Reverse steering (lean_layout.h reverseSteerFor): 1 unless the setting is
+        // on and the chair is rolling backward, and then the turn is left alone.
+        if (reverseSteer != 1.0f)
+            mixedTurn *= reverseSteer;
         const float brakeTurnScale = brakecomp::turnScaleFor(settings::brakeTurnFade.get(), brakeLevel);
         if (brakeTurnScale < 1.0f)
             mixedTurn *= brakeTurnScale;

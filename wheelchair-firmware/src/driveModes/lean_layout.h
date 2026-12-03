@@ -160,6 +160,37 @@ namespace lean
     // kept surprising the rider mid-manoeuvre. Leaning left always turns the chair
     // the same way, forward or backward. Set true to bring the latched flip back.
     constexpr bool CornerReverseFlipEnabled = false;
+
+    // Reverse steering, second try (Charles/Mason, 2026-12-02). Without a flip,
+    // leaning back-left backs the chair to the right, which nobody expects. The
+    // latched flip above went by the rider's LEAN, and a lean is exactly what a
+    // lurch changes: backing left, the chair jerked, the body was thrown, the lean
+    // crossed the threshold, the turn reversed, and that threw the body again (the
+    // "death spiral"). So this one goes by how the chair is actually ROLLING (the
+    // mean of the two measured wheel speeds), which a body lurch cannot change in an
+    // instant, and it has no step: the turn is multiplied by a factor that goes
+    // smoothly from +1 to -1 as the chair backs up faster.
+    //  - +1 (turn as when going forward) at standstill and down to 0.10 m/s
+    //    backward (about 3 wheel RPM): spinning on the spot and tiny roll-backs
+    //    steer exactly as they do now.
+    //  - -1 (flipped) from 0.40 m/s backward (about 12.5 wheel RPM), a clear,
+    //    deliberate reverse.
+    //  - Between them a straight line through 0 at 0.25 m/s: for a moment while
+    //    speeding up backward there is little steering, in exchange for never
+    //    having the turn jump from one side to the other.
+    // Both speeds are first guesses, not yet ridden.
+    constexpr float ReverseSteerStartMS = 0.10f;
+    constexpr float ReverseSteerFullMS = 0.40f;
+    // What the turn is multiplied by for a rolling speed (m/s, forward positive).
+    // Exactly 1 when the setting is off or the speed isn't a number.
+    inline float reverseSteerFor(float speedMS, bool enabled)
+    {
+        if (!enabled || !(speedMS < -ReverseSteerStartMS))
+            return 1.0f;
+        if (speedMS <= -ReverseSteerFullMS)
+            return -1.0f;
+        return 1.0f - 2.0f * (-speedMS - ReverseSteerStartMS) / (ReverseSteerFullMS - ReverseSteerStartMS);
+    }
     constexpr float CornerReverseEngage = -0.15f;     // flip reverse turning below this speed
     constexpr float CornerReverseRelease = -0.02f;    // un-flip only above this speed...
     constexpr float CornerReverseReleaseTurn = 0.15f; // ...and with |turn| below this

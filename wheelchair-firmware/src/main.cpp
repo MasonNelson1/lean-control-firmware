@@ -420,7 +420,7 @@ static uint32_t tuningChangedAt = 0;
 // to win over what the chair has stored, raise this number in the same commit:
 // a store written under another number is ignored (and overwritten at the next
 // change), so the chair starts from the code's defaults.
-constexpr uint8_t TUNING_GENERATION = 1;
+constexpr uint8_t TUNING_GENERATION = 2;
 
 static bool tuningField(const config::Field &f)
 {

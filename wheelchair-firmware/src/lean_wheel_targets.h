@@ -241,7 +241,20 @@ inline Wheels balancePivot(float left, float right, float leftMeasured, float ri
             return std::fmin(command, std::fmax(mirror + lead, mean));
         return std::fmax(command, std::fmin(mirror - lead, mean));
     };
-    return {bound(left, 2.0f * mean - rightMeasured), bound(right, 2.0f * mean - leftMeasured)};
+    // Only the wheel that is AHEAD is held back (16:15). Until then both were
+    // bound to each other's mirror, so the wheel that had to reverse was itself
+    // only ever asked for `lead` RPM more than it was doing: a small error, a
+    // small current (11-14 A logged where 24 were available), a slow reversal,
+    // and the forward wheel waiting on it. With a back-off asked for as well the
+    // two crept up on each other and the spin fell from 158 to 36-56 deg/s. Now
+    // the wheel that is behind gets its whole command, so it reverses as fast as
+    // the motor can, and the other follows its mirror.
+    // "Ahead" = further from the commanded middle, in its own direction.
+    const float aheadLeft = (left > 0.0f ? 1.0f : -1.0f) * (leftMeasured - mean);
+    const float aheadRight = (right > 0.0f ? 1.0f : -1.0f) * (rightMeasured - mean);
+    if (aheadLeft >= aheadRight)
+        return {bound(left, 2.0f * mean - rightMeasured), right};
+    return {left, bound(right, 2.0f * mean - leftMeasured)};
 }
 
 // The turn's own smoother (drive_constants.h LEAN_TURN_*): a first-order follow

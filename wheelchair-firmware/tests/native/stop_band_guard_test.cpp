@@ -196,11 +196,15 @@ static void leanWheelTargets()
         using leantargets::balancePivot;
         auto p = balancePivot(62.0f, -62.0f, 30.0f, 5.0f, 20.0f);
         near(p.left, 15.0f);   // mirror of +5 is -5, plus the lead
-        near(p.right, -50.0f); // mirror of +30 is -30, plus the lead
+        near(p.right, -62.0f); // the wheel that is behind gets its whole command
         // The right wheel has got to -30: the left may do 30 + 20.
         p = balancePivot(62.0f, -62.0f, 40.0f, -30.0f, 20.0f);
         near(p.left, 50.0f);
-        near(p.right, -60.0f);
+        near(p.right, -62.0f);
+        // The other way round (the right ahead, the left still rolling forward): the right waits.
+        p = balancePivot(-62.0f, 62.0f, 5.0f, 30.0f, 20.0f);
+        near(p.left, -62.0f);
+        near(p.right, 15.0f);
         // Both there: the commands pass.
         p = balancePivot(62.0f, -62.0f, 60.0f, -60.0f, 20.0f);
         near(p.left, 62.0f);

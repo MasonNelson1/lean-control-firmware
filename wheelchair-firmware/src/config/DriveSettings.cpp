@@ -338,10 +338,11 @@ namespace settings
                                        "In a slow far-over turn, how fast the chair backs off (or creeps forward) per "
                                        "inch of back (or forward) lean. 0 = off. Never saved.",
                                        "RPM/in", false, /*persistent=*/false},
-                                      // 0 = off since 16:00: three versions of the back-off each made the pivot worse
-                                      // (the last cut the spin from 158 to 36-56 deg/s). The code stays for a
-                                      // calmer day; see experiments E17.
-                                      0.0f, 0.0f, 120.0f);
+                                      // Off from 16:00 to 16:15: three versions of the back-off each made the
+                                      // pivot worse (the last cut the spin from 158 to 36-56 deg/s).
+                                      // 25 from 16:15, with the one-sided lead limit (lean_wheel_targets.h):
+                                      // a flick straight to the side backs off at about 12 RPM (0.4 m/s).
+                                      25.0f, 0.0f, 120.0f);
     ConfigField<float> pivotDriftSetPoint(registry(), 132,
                                           {lean, "Pivot drift set point",
                                            "Forward lean, inches from neutral, at which a slow far-over turn stays on "

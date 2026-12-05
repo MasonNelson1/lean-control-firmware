@@ -148,6 +148,9 @@ constexpr float LEAN_PIVOT_SPIN_DEFAULT_RPM = 62.0f;
 //    -16 RPM, about what the lean command itself asked for and never got.
 constexpr float LEAN_PIVOT_DRIFT_OFFSET_IN = 0.5f; // 0.1 until 15:50: see the set point note in lean_wheel_targets.h
 constexpr float LEAN_PIVOT_DRIFT_MAX_RPM = 25.0f;
+// Forward lean, inches above the set point, over which the carried forward
+// speed comes back in a slow far-over turn (lean_wheel_targets.h).
+constexpr float LEAN_PIVOT_CARRY_BAND_IN = 0.4f;
 constexpr float LEAN_PIVOT_DRIFT_GAIN_DEFAULT = 40.0f;
 constexpr float LEAN_PIVOT_RATE_DEFAULT_RPM_S = 300.0f;
 constexpr float LEAN_PIVOT_FADE_RPM = 25.0f;

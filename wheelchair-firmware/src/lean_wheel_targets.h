@@ -42,6 +42,7 @@ namespace leantargets
 struct Wheels
 {
     float left, right; // wheel RPM, forward positive
+    float pivot = 0.0f; // 0..1: how far the command has gone over to a pivot turn (shape())
 };
 
 // left/right: the lean command's wheel speeds, RPM (fractions of MAX_SPEED
@@ -49,12 +50,14 @@ struct Wheels
 // RPM. capRpm: the speed knob's cap, RPM (> 0). carryFraction: the "Turn carry
 // speed" setting, 0 = the rule as it was on 2026-12-02. pivotHoldRpm: the "Crawl
 // pivot speed" setting, 0 = the pivot allowance fades from standstill as before.
+// pivotSpinRpm: the "Pivot spin speed" setting, each wheel's speed in a full pivot.
 inline Wheels shape(float left, float right, float measuredMean, float capRpm, float carryFraction = 0.0f,
-                    float pivotHoldRpm = 0.0f)
+                    float pivotHoldRpm = 0.0f, float pivotSpinRpm = common::LEAN_PIVOT_RPM)
 {
     float forward = 0.5f * (left + right);
     float half = 0.5f * (left - right);
     const float askedForward = forward, askedHalf = half; // the lean command, before the rules below
+    float pivotWeight = 0.0f;
     // Carry the turn on the chair's own momentum (ride of 21:32): leaning
     // sideways, the rider's forward lean drops to almost nothing (median 0.05 of
     // full in turns, against 0.37 rolling straight), so the forward part asked
@@ -140,9 +143,14 @@ inline Wheels shape(float left, float right, float measuredMean, float capRpm, f
         const float noForward = ramp(std::fabs(askedForward), common::LEAN_PIVOT_FWD_NONE_RPM, common::LEAN_PIVOT_FWD_FULL_RPM);
         const float farOver = ramp(std::fabs(askedHalf) / common::LEAN_PIVOT_RPM, common::LEAN_PIVOT_SIDE_START,
                                    common::LEAN_PIVOT_SIDE_FULL);
-        const float w = slow * noForward * farOver;
-        forward *= 1.0f - w;
-        half += w * (askedHalf - half);
+        pivotWeight = slow * noForward * farOver;
+        // The spin a pivot goes to: the asked half difference, scaled so that a
+        // full side lean gives pivotSpinRpm per wheel. At LEAN_PIVOT_RPM that is
+        // the asked spin itself; above it a flick is faster than a spin from a
+        // moderate lean at standstill, which was liked as it is.
+        const float pivotHalf = askedHalf * (std::fmax(pivotSpinRpm, 0.0f) / common::LEAN_PIVOT_RPM);
+        forward *= 1.0f - pivotWeight;
+        half += pivotWeight * (pivotHalf - half);
     }
     const float fastest = std::fabs(forward) + std::fabs(half); // the faster wheel's speed
     if (fastest > capRpm && fastest > 0.0f)
@@ -151,7 +159,7 @@ inline Wheels shape(float left, float right, float measuredMean, float capRpm, f
         forward *= k;
         half *= k;
     }
-    return {forward + half, forward - half};
+    return {forward + half, forward - half, pivotWeight};
 }
 
 // The turn's own smoother (drive_constants.h LEAN_TURN_*): a first-order follow

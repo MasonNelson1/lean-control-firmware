@@ -304,6 +304,18 @@ namespace settings
                                         "chair, wheels going opposite ways. 0 = as before. Never saved.",
                                         "RPM", false, /*persistent=*/false},
                                        0.0f, 0.0f, common::LEAN_PIVOT_HOLD_MAX_RPM);
+    ConfigField<float> pivotSpinSpeed(registry(), 128,
+                                      {lean, "Pivot spin speed",
+                                       "Each wheel's speed in a pivot turn at full side lean. 52 = the same as a spin "
+                                       "from standstill. Only used while Crawl pivot speed is above 0. Never saved.",
+                                       "RPM", false, /*persistent=*/false},
+                                      common::LEAN_PIVOT_SPIN_DEFAULT_RPM, 30.0f, 90.0f);
+    ConfigField<float> pivotTurnRate(registry(), 129,
+                                     {lean, "Pivot turn rate",
+                                      "The fastest the wheel difference may change in a pivot turn (half difference). "
+                                      "Never below Turn max rate. Never saved.",
+                                      "RPM/s", false, /*persistent=*/false},
+                                     common::LEAN_PIVOT_RATE_DEFAULT_RPM_S, 50.0f, 1000.0f);
 
     ConfigField<float> wheelHoldBrakeGain(registry(), 124,
                                           {drive, "Wheel hold brake gain",

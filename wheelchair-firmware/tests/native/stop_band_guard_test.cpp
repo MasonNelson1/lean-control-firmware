@@ -137,6 +137,13 @@ static void leanWheelTargets()
     w = shape(20.0f + 52.0f, 20.0f - 52.0f, 20.0f, cap3, 0.8f, 20.0f);
     near(w.left, 52.0f);
     near(w.right, -52.0f);
+    assert(w.pivot == 1.0f);
+    // Pivot spin speed 70: the same lean gives 70 each way; half a side lean is not a pivot.
+    w = shape(20.0f + 52.0f, 20.0f - 52.0f, 20.0f, cap3, 0.8f, 20.0f, 70.0f);
+    near(w.left, 70.0f);
+    near(w.right, -70.0f);
+    assert(shape(10.0f + 26.0f, 10.0f - 26.0f, 20.0f, cap3, 0.8f, 20.0f, 70.0f).pivot == 0.0f);
+    assert(shape(90.0f, 30.0f, 85.0f, cap3, 0.8f, 20.0f, 70.0f).pivot == 0.0f); // a turn at speed
     // The same lean with the setting at 0: one wheel drives, the other nearly stands.
     w = shape(20.0f + 52.0f, 20.0f - 52.0f, 20.0f, cap3, 0.8f);
     assert(w.right > -15.0f && w.left > 40.0f);

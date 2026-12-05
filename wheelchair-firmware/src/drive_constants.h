@@ -133,6 +133,14 @@ constexpr float LEAN_PIVOT_FWD_FULL_RPM = 31.0f;
 constexpr float LEAN_PIVOT_FWD_NONE_RPM = 70.0f;
 constexpr float LEAN_PIVOT_SIDE_START = 0.6f;
 constexpr float LEAN_PIVOT_SIDE_FULL = 0.85f;
+// Pivot spin speed and turn rate (2026-12-05 14:02): in a pivot the inside wheel
+// was asked for -34 RPM, the command took 0.15 s to get to -16 behind the 120
+// RPM/s turn rate limit, and the wheel sat between 0 and -7 RPM for 0.4 s.
+// "Not reversing like it should." So a pivot has its own spin speed and its own
+// rate limit; both are only reached as the command goes over to a pivot
+// (Wheels::pivot), so no other turning sees them. First values, not ridden.
+constexpr float LEAN_PIVOT_SPIN_DEFAULT_RPM = 65.0f;
+constexpr float LEAN_PIVOT_RATE_DEFAULT_RPM_S = 300.0f;
 constexpr float LEAN_PIVOT_FADE_RPM = 25.0f;
 //  - 2026-12-02 21:42 ride: in rolling turns the inside wheel was asked for 0 RPM
 //    and rolled at about 15, because 0.5 A/RPM x 15 RPM is only 7.5 A against a

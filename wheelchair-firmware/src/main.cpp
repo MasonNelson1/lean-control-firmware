@@ -179,8 +179,10 @@ static gyroyaw::Estimator gyroYaw[2]; // 0 = left VESC's IMU, 1 = right
 // blend with it, and the chair felt different on every position. Now every
 // position drives exactly like position 4 until the cap is reached.
 // false (REMOTE): as before, fractions of the knob's speed.
+static float leanPivotWeight = 0.0f; // 0..1 from leantargets::shape, this tick (0 outside LEAN)
 void setMotorPower(double left, double right, float dt, bool knobCapsOnly = false)
 {
+    leanPivotWeight = 0.0f;
     // Turning the speed knob up takes effect at once (the PID still limits
     // acceleration). Turning it down lowers the cap no faster than the design
     // braking rate, so the smoother never sees a step drop in its speed limit.
@@ -198,7 +200,8 @@ void setMotorPower(double left, double right, float dt, bool knobCapsOnly = fals
         const leantargets::Wheels w = leantargets::shape(constrain(left, -1.0f, 1.0f) * fullRPM,
                                                          constrain(right, -1.0f, 1.0f) * fullRPM, measuredMeanRPM,
                                                          fmaxf(capRPM, 1.0f), settings::turnCarrySpeed.get(),
-                                                         settings::crawlPivotSpeed.get());
+                                                         settings::crawlPivotSpeed.get(), settings::pivotSpinSpeed.get());
+        leanPivotWeight = w.pivot;
         leftTargetRPM = w.left;
         rightTargetRPM = w.right;
     }
@@ -223,8 +226,11 @@ void setMotorPower(double left, double right, float dt, bool knobCapsOnly = fals
         const float forwardTarget = 0.5f * (leftTargetRPM + rightTargetRPM);
         const float forward = 0.5f * (leftRPMSetpointPID.smoothRPM(forwardTarget, dt, smootherLimitMS, MAX_ACCEL) +
                                       rightRPMSetpointPID.smoothRPM(forwardTarget, dt, smootherLimitMS, MAX_ACCEL));
+        // In a pivot turn the rate limit goes over to the pivot's own (faster) one.
+        const float turnRate = settings::turnMaxRate.get() +
+                               leanPivotWeight * fmaxf(settings::pivotTurnRate.get() - settings::turnMaxRate.get(), 0.0f);
         const float turn = turnSmoother.update(0.5f * (leftTargetRPM - rightTargetRPM), dt, millis(),
-                                               settings::turnResponseTime.get(), settings::turnMaxRate.get());
+                                               settings::turnResponseTime.get(), turnRate);
         leftSmoothed = forward + turn;
         rightSmoothed = forward - turn;
     }

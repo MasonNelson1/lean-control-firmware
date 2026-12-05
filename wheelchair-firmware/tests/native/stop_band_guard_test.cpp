@@ -153,15 +153,23 @@ static void leanWheelTargets()
     assert(w.pivot == 0.0f);
     // Pivot drift (2026-12-05 15:25). Creeping forward at 20 RPM, full side lean,
     // the forward curve giving no command at all (inside its dead zone).
-    // Weight 0.3 in back of neutral: the middle is asked to back off, 40 x (-0.3 - 0.1) = -16.
-    w = shape(52.0f, -52.0f, 20.0f, cap3, 0.8f, 45.0f, 62.0f, -0.3f, 40.0f);
+    // Set point 0.1 in. Weight 0.3 in back of neutral: 40 x (-0.3 - 0.1) = -16.
+    w = shape(52.0f, -52.0f, 20.0f, cap3, 0.8f, 45.0f, 62.0f, -0.3f, 40.0f, 0.1f);
     near(0.5f * (w.left + w.right), -16.0f);
     // Sitting neutral: backs off a touch (-4), does not creep forward.
-    w = shape(52.0f, -52.0f, 20.0f, cap3, 0.8f, 45.0f, 62.0f, 0.0f, 40.0f);
+    w = shape(52.0f, -52.0f, 20.0f, cap3, 0.8f, 45.0f, 62.0f, 0.0f, 40.0f, 0.1f);
     near(0.5f * (w.left + w.right), -4.0f);
     // Weight 0.4 in forward: the carry keeps him creeping forward (0.8 x 20).
-    w = shape(52.0f, -52.0f, 20.0f, cap3, 0.8f, 45.0f, 62.0f, 0.4f, 40.0f);
+    w = shape(52.0f, -52.0f, 20.0f, cap3, 0.8f, 45.0f, 62.0f, 0.4f, 40.0f, 0.1f);
     near(0.5f * (w.left + w.right), 16.0f);
+    // Set point 0.5 in (the default): a flick straight to the side backs off at 20,
+    // and 0.4 in forward now backs off a little too.
+    w = shape(52.0f, -52.0f, 20.0f, cap3, 0.8f, 45.0f, 62.0f, 0.0f, 40.0f);
+    near(0.5f * (w.left + w.right), -20.0f);
+    w = shape(52.0f, -52.0f, 20.0f, cap3, 0.8f, 45.0f, 62.0f, 0.4f, 40.0f);
+    near(0.5f * (w.left + w.right), -4.0f);
+    w = shape(52.0f, -52.0f, 20.0f, cap3, 0.8f, 45.0f, 62.0f, 0.7f, 40.0f);
+    near(0.5f * (w.left + w.right), 16.0f); // clearly forward: creeps in as before
     // Far back: no more than 25 RPM of it.
     w = shape(52.0f, -52.0f, 20.0f, cap3, 0.8f, 45.0f, 62.0f, -2.0f, 40.0f);
     near(0.5f * (w.left + w.right), -25.0f);
@@ -176,7 +184,7 @@ static void leanWheelTargets()
     {
         using leantargets::balancePivot;
         auto p = balancePivot(62.0f, -62.0f, 30.0f, 5.0f, 20.0f);
-        near(p.left, 20.0f);   // mirror of +5 is -5: no further than the lead
+        near(p.left, 15.0f);   // mirror of +5 is -5, plus the lead
         near(p.right, -50.0f); // mirror of +30 is -30, plus the lead
         // The right wheel has got to -30: the left may do 30 + 20.
         p = balancePivot(62.0f, -62.0f, 40.0f, -30.0f, 20.0f);
@@ -188,7 +196,7 @@ static void leanWheelTargets()
         near(p.right, -62.0f);
         // A backing pivot (middle asked for -17): the forward wheel is held further back.
         p = balancePivot(45.0f, -79.0f, 30.0f, 5.0f, 20.0f);
-        near(p.left, 20.0f);
+        near(p.left, -19.0f); // 2 x -17 - 5 + 20: slowed past zero while the right still rolls forward
         near(p.right, -79.0f); // mirror of +30 about -17 is -64, plus the lead: no limit
         // Off, and outside a pivot: untouched.
         p = balancePivot(62.0f, -62.0f, 30.0f, 5.0f, 0.0f);

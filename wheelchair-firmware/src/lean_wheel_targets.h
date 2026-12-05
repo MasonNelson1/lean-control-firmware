@@ -55,7 +55,7 @@ struct Wheels
 // inches (negative = back). driftGain: the "Pivot drift gain" setting, 0 = off.
 inline Wheels shape(float left, float right, float measuredMean, float capRpm, float carryFraction = 0.0f,
                     float pivotHoldRpm = 0.0f, float pivotSpinRpm = common::LEAN_PIVOT_RPM, float leanForwardIn = 0.0f,
-                    float driftGain = 0.0f)
+                    float driftGain = 0.0f, float driftSetPointIn = common::LEAN_PIVOT_DRIFT_OFFSET_IN)
 {
     float forward = 0.5f * (left + right);
     float half = 0.5f * (left - right);
@@ -95,7 +95,12 @@ inline Wheels shape(float left, float right, float measuredMean, float capRpm, f
         // Backward only. Charles, 15:35: until then he had mostly been leaning
         // forward and flicking to the side, and that already creeps forward
         // (+11 to +14 RPM logged). Adding to it would push him into the defender.
-        const float drift = driftGain * (leanForwardIn - common::LEAN_PIVOT_DRIFT_OFFSET_IN);
+        // The set point is a setting since 15:50: against a defender a deliberate
+        // back lean "feels unnatural" (Mason). A flick straight to the side should
+        // back the chair off, and a forward lean is what keeps it creeping in. So
+        // the line between the two sits forward of neutral: less forward than
+        // the set point backs off, in proportion.
+        const float drift = driftGain * (leanForwardIn - driftSetPointIn);
         forward += pivotWeight * std::fmax(-common::LEAN_PIVOT_DRIFT_MAX_RPM, std::fmin(drift, 0.0f));
     }
     // Carry the turn on the chair's own momentum (ride of 21:32): leaning
@@ -211,11 +216,16 @@ inline Wheels balancePivot(float left, float right, float leftMeasured, float ri
         return {left, right};
     const float mean = 0.5f * (left + right);
     const auto bound = [lead](float command, float mirror) {
-        // The command may not be further from zero than the mirror of the other
-        // wheel plus the lead, on its own side of zero.
+        // The command may not be more than the lead past the mirror of the other
+        // wheel. The mirror may be on the other side of zero: until 15:50 it was
+        // floored at zero, so the forward wheel could always be driven at the
+        // lead, and a backing pivot never backed (ride of 15:41: the middle asked
+        // for -27 and -48 RPM did +5 and +9). To move the middle backward while
+        // the other wheel still rolls forward, the forward wheel has to be
+        // slowed past zero too.
         if (command > 0.0f)
-            return std::fmin(command, std::fmax(mirror, 0.0f) + lead);
-        return std::fmax(command, std::fmin(mirror, 0.0f) - lead);
+            return std::fmin(command, mirror + lead);
+        return std::fmax(command, mirror - lead);
     };
     return {bound(left, 2.0f * mean - rightMeasured), bound(right, 2.0f * mean - leftMeasured)};
 }

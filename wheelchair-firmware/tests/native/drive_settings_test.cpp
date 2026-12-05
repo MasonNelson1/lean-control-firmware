@@ -75,7 +75,7 @@ int main() {
             &settings::benchTest, &settings::regenLimit, &settings::wheelHoldBrake, &settings::reverseSteer,
             &settings::turnResponseTime, &settings::turnMaxRate, &settings::leanFilterTime, &settings::launchLeanComp,
             &settings::wheelHoldBrakeGain, &settings::turnLeanComp, &settings::turnCarrySpeed, &settings::crawlPivotSpeed,
-            &settings::pivotSpinSpeed, &settings::pivotTurnRate, &settings::pivotLeadLimit, &settings::pivotDriftGain
+            &settings::pivotSpinSpeed, &settings::pivotTurnRate, &settings::pivotLeadLimit, &settings::pivotDriftGain, &settings::pivotDriftSetPoint
         };
         CHECK(exported.size() == settings::registry().fieldCount());
         for (const auto *field : exported) CHECK(settings::registry().find(field->id) == field);

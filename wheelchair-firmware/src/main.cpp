@@ -202,7 +202,8 @@ void setMotorPower(double left, double right, float dt, bool knobCapsOnly = fals
                                                          constrain(right, -1.0f, 1.0f) * fullRPM, measuredMeanRPM,
                                                          fmaxf(capRPM, 1.0f), settings::turnCarrySpeed.get(),
                                                          settings::crawlPivotSpeed.get(), settings::pivotSpinSpeed.get(),
-                                                         leanForwardInches, settings::pivotDriftGain.get());
+                                                         leanForwardInches, settings::pivotDriftGain.get(),
+                                                         settings::pivotDriftSetPoint.get());
         leanPivotWeight = w.pivot;
         leftTargetRPM = w.left;
         rightTargetRPM = w.right;

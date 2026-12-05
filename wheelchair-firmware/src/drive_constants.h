@@ -146,7 +146,7 @@ constexpr float LEAN_PIVOT_SPIN_DEFAULT_RPM = 62.0f;
 //  - MAX 25 RPM (0.8 m/s): the most the chair's middle is moved by it.
 //  - Gain default 40 RPM per inch: the 0.3 in of back lean seen in a pivot gives
 //    -16 RPM, about what the lean command itself asked for and never got.
-constexpr float LEAN_PIVOT_DRIFT_OFFSET_IN = 0.1f;
+constexpr float LEAN_PIVOT_DRIFT_OFFSET_IN = 0.5f; // 0.1 until 15:50: see the set point note in lean_wheel_targets.h
 constexpr float LEAN_PIVOT_DRIFT_MAX_RPM = 25.0f;
 constexpr float LEAN_PIVOT_DRIFT_GAIN_DEFAULT = 40.0f;
 constexpr float LEAN_PIVOT_RATE_DEFAULT_RPM_S = 300.0f;

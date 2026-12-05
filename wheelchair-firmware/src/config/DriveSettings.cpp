@@ -336,6 +336,12 @@ namespace settings
                                        "inch of back (or forward) lean. 0 = off. Never saved.",
                                        "RPM/in", false, /*persistent=*/false},
                                       common::LEAN_PIVOT_DRIFT_GAIN_DEFAULT, 0.0f, 120.0f);
+    ConfigField<float> pivotDriftSetPoint(registry(), 132,
+                                          {lean, "Pivot drift set point",
+                                           "Forward lean, inches from neutral, at which a slow far-over turn stays on "
+                                           "the spot. Less forward than this backs off. Never saved.",
+                                           "in", false, /*persistent=*/false},
+                                          common::LEAN_PIVOT_DRIFT_OFFSET_IN, -1.0f, 1.5f);
 
     ConfigField<float> wheelHoldBrakeGain(registry(), 124,
                                           {drive, "Wheel hold brake gain",

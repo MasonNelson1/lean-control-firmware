@@ -132,6 +132,22 @@ static void leanWheelTargets()
     const auto before = shape(52.0f, -52.0f, 35.0f, cap3, 0.8f);
     near(w.left, before.left);
     near(w.right, before.right);
+    // Pivot turn: crawling at 20 RPM with a little forward lean (20 RPM asked)
+    // and a full side lean: the wheels go opposite ways at the same speed.
+    w = shape(20.0f + 52.0f, 20.0f - 52.0f, 20.0f, cap3, 0.8f, 20.0f);
+    near(w.left, 52.0f);
+    near(w.right, -52.0f);
+    // The same lean with the setting at 0: one wheel drives, the other nearly stands.
+    w = shape(20.0f + 52.0f, 20.0f - 52.0f, 20.0f, cap3, 0.8f);
+    assert(w.right > -15.0f && w.left > 40.0f);
+    // A moderate side lean (half a spin) while crawling: not a pivot, as before.
+    w = shape(10.0f + 26.0f, 10.0f - 26.0f, 20.0f, cap3, 0.8f, 20.0f);
+    const auto mild = shape(10.0f + 26.0f, 10.0f - 26.0f, 20.0f, cap3, 0.8f);
+    near(0.5f * (w.left + w.right), 0.5f * (mild.left + mild.right));
+    // Leaning well forward (80 RPM asked) with a full side lean: not a pivot.
+    w = shape(80.0f + 52.0f, 80.0f - 52.0f, 20.0f, cap3, 0.8f, 20.0f);
+    near(0.5f * (w.left + w.right), 0.5f * (shape(80.0f + 52.0f, 80.0f - 52.0f, 20.0f, cap3, 0.8f).left +
+                                            shape(80.0f + 52.0f, 80.0f - 52.0f, 20.0f, cap3, 0.8f).right));
     w = shape(90.0f, 30.0f, 85.0f, cap3, 0.8f, 20.0f); // a turn at speed: the same as with it at 0
     const auto fast = shape(90.0f, 30.0f, 85.0f, cap3, 0.8f);
     near(w.left, fast.left);

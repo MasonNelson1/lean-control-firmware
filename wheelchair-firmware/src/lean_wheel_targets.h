@@ -54,6 +54,7 @@ inline Wheels shape(float left, float right, float measuredMean, float capRpm, f
 {
     float forward = 0.5f * (left + right);
     float half = 0.5f * (left - right);
+    const float askedForward = forward, askedHalf = half; // the lean command, before the rules below
     // Carry the turn on the chair's own momentum (ride of 21:32): leaning
     // sideways, the rider's forward lean drops to almost nothing (median 0.05 of
     // full in turns, against 0.37 rolling straight), so the forward part asked
@@ -111,6 +112,38 @@ inline Wheels shape(float left, float right, float measuredMean, float capRpm, f
         half = maxHalf;
     else if (half < -maxHalf)
         half = -maxHalf;
+    // Pivot turn (Caleb, court 2026-12-05 13:55). Keeping the allowance alone
+    // changed nothing on the chair: crawling at 17-32 RPM with a full side lean
+    // the inside wheel was still asked for -3 RPM and did +5 (before: -5 and +3),
+    // because the rules above keep a forward part under the turn, and outside
+    // plus-and-minus that is one wheel driving and the other standing. A flick
+    // needs the two wheels going opposite ways at about the same speed. So with
+    // the setting above 0, and all three of these true, the command goes over
+    // (smoothly, by the product of the three) to the pure spin the side lean
+    // asks for: forward part to zero, the whole asked half difference.
+    //  - the chair is slow: MEASURED speed under the setting, fading out by
+    //    fadeEnd (the asked forward speed is not used: he leans forward a little
+    //    while crawling, 0.23 of full in that ride);
+    //  - the rider is not asking for much forward: under LEAN_PIVOT_FWD_FULL of
+    //    the top speed, gone by LEAN_PIVOT_FWD_NONE;
+    //  - the side lean is far over: above LEAN_PIVOT_SIDE_START of a full spin
+    //    ask, complete at LEAN_PIVOT_SIDE_FULL.
+    // Standing still the command is already that spin, so nothing changes there;
+    // above fadeEnd, with a forward lean, or with a moderate side lean, nothing
+    // changes either.
+    if (hold > 0.0f)
+    {
+        const auto ramp = [](float x, float zeroAt, float oneAt) {
+            return std::fmax(0.0f, std::fmin(1.0f, (x - zeroAt) / (oneAt - zeroAt)));
+        };
+        const float slow = ramp(std::fabs(measuredMean), fadeEnd, hold);
+        const float noForward = ramp(std::fabs(askedForward), common::LEAN_PIVOT_FWD_NONE_RPM, common::LEAN_PIVOT_FWD_FULL_RPM);
+        const float farOver = ramp(std::fabs(askedHalf) / common::LEAN_PIVOT_RPM, common::LEAN_PIVOT_SIDE_START,
+                                   common::LEAN_PIVOT_SIDE_FULL);
+        const float w = slow * noForward * farOver;
+        forward *= 1.0f - w;
+        half += w * (askedHalf - half);
+    }
     const float fastest = std::fabs(forward) + std::fabs(half); // the faster wheel's speed
     if (fastest > capRpm && fastest > 0.0f)
     {

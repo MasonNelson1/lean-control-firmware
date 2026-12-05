@@ -124,6 +124,15 @@ constexpr float LEAN_CARRY_FULL_HALF_RPM = 10.0f;
 // 32 RPM is 1.0 m/s, below everything that was tuned at speed.
 constexpr float LEAN_PIVOT_HOLD_MAX_RPM = 30.0f;
 constexpr float LEAN_PIVOT_HOLD_FADE_RPM = 15.0f;
+// Pivot turn (lean_wheel_targets.h, 2026-12-05). First values, not ridden.
+//  - FWD: asked forward speed, RPM. 31 = 0.2 of full, just under the 0.23 he
+//    held while crawling into a flick; 70 = 0.45 of full, a clear "go forward".
+//  - SIDE: fraction of a full spin ask (LEAN_PIVOT_RPM). 0.6-0.85 is a side
+//    lean of roughly 70-90% of the reach on the turn curve.
+constexpr float LEAN_PIVOT_FWD_FULL_RPM = 31.0f;
+constexpr float LEAN_PIVOT_FWD_NONE_RPM = 70.0f;
+constexpr float LEAN_PIVOT_SIDE_START = 0.6f;
+constexpr float LEAN_PIVOT_SIDE_FULL = 0.85f;
 constexpr float LEAN_PIVOT_FADE_RPM = 25.0f;
 //  - 2026-12-02 21:42 ride: in rolling turns the inside wheel was asked for 0 RPM
 //    and rolled at about 15, because 0.5 A/RPM x 15 RPM is only 7.5 A against a

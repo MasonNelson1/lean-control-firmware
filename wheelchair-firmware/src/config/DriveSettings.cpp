@@ -300,8 +300,8 @@ namespace settings
     // Crawl pivot speed (lean_wheel_targets.h, 2026-12-05). 0 = as before.
     ConfigField<float> crawlPivotSpeed(registry(), 127,
                                        {lean, "Crawl pivot speed",
-                                        "Rolling speed up to which a side lean may still spin the chair as hard as at "
-                                        "standstill. 0 = as before: the spin fades as soon as the chair rolls. Never saved.",
+                                        "Rolling speed up to which a far side lean with little forward lean pivots the "
+                                        "chair, wheels going opposite ways. 0 = as before. Never saved.",
                                         "RPM", false, /*persistent=*/false},
                                        0.0f, 0.0f, common::LEAN_PIVOT_HOLD_MAX_RPM);
 

@@ -213,6 +213,13 @@ static void leanWheelTargets()
         p = balancePivot(45.0f, -79.0f, 30.0f, 5.0f, 20.0f);
         near(p.left, -17.0f); // 2 x -17 - 5 + 20 = -19, but never past the commanded middle, -17
         near(p.right, -79.0f); // mirror of +30 about -17 is -64, plus the lead: no limit
+        // The asked targets decide, not the smoothed commands (16:30): flicking at
+        // speed, both commands still forward (74 / 12) and both wheels rolling
+        // (60 / 24), the lean asking for +53 / -56. The forward wheel's command
+        // drops to the asked middle at once; the other keeps its command.
+        p = balancePivot(74.0f, 12.0f, 60.0f, 24.0f, 10.0f, 53.0f, -56.0f);
+        near(p.left, -1.5f);
+        near(p.right, 12.0f);
         // Off, and outside a pivot: untouched.
         p = balancePivot(62.0f, -62.0f, 30.0f, 5.0f, 0.0f);
         near(p.left, 62.0f);

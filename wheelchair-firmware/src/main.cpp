@@ -260,7 +260,8 @@ void setMotorPower(double left, double right, float dt, bool knobCapsOnly = fals
     if (knobCapsOnly)
     {
         const leantargets::Wheels b = leantargets::balancePivot(leftRpms, rightRpms, leftMeasuredRPM, rightMeasuredRPM,
-                                                                settings::pivotLeadLimit.get());
+                                                                settings::pivotLeadLimit.get(), leftTargetRPM,
+                                                                rightTargetRPM);
         leftRpms = b.left;
         rightRpms = b.right;
     }
@@ -420,7 +421,7 @@ static uint32_t tuningChangedAt = 0;
 // to win over what the chair has stored, raise this number in the same commit:
 // a store written under another number is ignored (and overwritten at the next
 // change), so the chair starts from the code's defaults.
-constexpr uint8_t TUNING_GENERATION = 2;
+constexpr uint8_t TUNING_GENERATION = 3;
 
 static bool tuningField(const config::Field &f)
 {

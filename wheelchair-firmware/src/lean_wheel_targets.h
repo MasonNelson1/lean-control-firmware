@@ -220,41 +220,50 @@ inline Wheels shape(float left, float right, float measuredMean, float capRpm, f
 // the one that is behind, and the middle goes where the lean says, backward
 // included. A larger lead spins up sooner and creeps more; 0 switches it off.
 // Outside a pivot (both commands the same way) nothing is touched.
-inline Wheels balancePivot(float left, float right, float leftMeasured, float rightMeasured, float lead)
+// targetLeft / targetRight: what shape() asked for this tick, before the
+// smoothers. Since 16:30 they decide whether this is a pivot and where its
+// middle is. Until then the smoothed commands did, and the smoothed middle only
+// came down as fast as the forward smoother lets it: flicking at 1.3 m/s
+// (16:15:08) the chair took 0.8 s to shed its speed at about 1.2 m/s^2, the
+// inside wheel sitting at 12-17 RPM under the stop guard the whole time, before
+// anything turned. "It's not cutting in anymore but there is a delay." With the
+// asked middle used at once, the forward wheel's command drops to it at once,
+// the stop guard brakes that wheel by current as it does the other, and the
+// chair sheds the speed about twice as fast. Left out, the commands are used.
+inline Wheels balancePivot(float left, float right, float leftMeasured, float rightMeasured, float lead,
+                           float targetLeft = NAN, float targetRight = NAN)
 {
-    if (!(lead > 0.0f) || !(left * right < 0.0f))
+    if (std::isnan(targetLeft) || std::isnan(targetRight))
+    {
+        targetLeft = left;
+        targetRight = right;
+    }
+    if (!(lead > 0.0f) || !(targetLeft * targetRight < 0.0f))
         return {left, right};
-    const float mean = 0.5f * (left + right);
-    const auto bound = [lead, mean](float command, float mirror) {
+    const float mean = 0.5f * (targetLeft + targetRight);
+    const auto bound = [lead, mean](float command, bool forwardWheel, float mirror) {
         // The command may not be more than the lead past the mirror of the other
-        // wheel. The mirror may be on the other side of zero: until 15:50 it was
-        // floored at zero, so the forward wheel could always be driven at the
-        // lead, and a backing pivot never backed (ride of 15:41: the middle asked
-        // for -27 and -48 RPM did +5 and +9). To move the middle backward while
-        // the other wheel still rolls forward, the forward wheel has to be
-        // slowed past zero too.
-        // But never past the commanded middle itself (16:00): with the other wheel
-        // still rolling forward at 30 the mirror put the forward wheel at -50 for
-        // a middle of -20, both wheels were braked to a stop before anything
-        // turned, and the flick felt delayed.
-        if (command > 0.0f)
+        // wheel. The mirror may be on the other side of zero: while it was
+        // floored at zero the forward wheel could always be driven at the lead,
+        // and a backing pivot never backed (15:41: the middle asked for -27 and
+        // -48 RPM did +5 and +9). But never past the asked middle itself: that
+        // put the forward wheel at -50 for a middle of -20.
+        if (forwardWheel)
             return std::fmin(command, std::fmax(mirror + lead, mean));
         return std::fmax(command, std::fmin(mirror - lead, mean));
     };
-    // Only the wheel that is AHEAD is held back (16:15). Until then both were
-    // bound to each other's mirror, so the wheel that had to reverse was itself
-    // only ever asked for `lead` RPM more than it was doing: a small error, a
-    // small current (11-14 A logged where 24 were available), a slow reversal,
-    // and the forward wheel waiting on it. With a back-off asked for as well the
-    // two crept up on each other and the spin fell from 158 to 36-56 deg/s. Now
-    // the wheel that is behind gets its whole command, so it reverses as fast as
-    // the motor can, and the other follows its mirror.
-    // "Ahead" = further from the commanded middle, in its own direction.
-    const float aheadLeft = (left > 0.0f ? 1.0f : -1.0f) * (leftMeasured - mean);
-    const float aheadRight = (right > 0.0f ? 1.0f : -1.0f) * (rightMeasured - mean);
+    // Only the wheel that is AHEAD is held back (16:15). While both were bound to
+    // each other's mirror, the wheel that had to reverse was only ever asked for
+    // `lead` RPM more than it was doing: a small error, a small current (11-14 A
+    // where 24 were available), a slow reversal, and the forward wheel waiting
+    // on it. The wheel that is behind gets its whole command.
+    // "Ahead" = further from the asked middle, in the direction it is asked to go.
+    const bool leftForward = targetLeft > 0.0f;
+    const float aheadLeft = (leftForward ? 1.0f : -1.0f) * (leftMeasured - mean);
+    const float aheadRight = (leftForward ? -1.0f : 1.0f) * (rightMeasured - mean);
     if (aheadLeft >= aheadRight)
-        return {bound(left, 2.0f * mean - rightMeasured), right};
-    return {left, bound(right, 2.0f * mean - leftMeasured)};
+        return {bound(left, leftForward, 2.0f * mean - rightMeasured), right};
+    return {left, bound(right, !leftForward, 2.0f * mean - leftMeasured)};
 }
 
 // The turn's own smoother (drive_constants.h LEAN_TURN_*): a first-order follow

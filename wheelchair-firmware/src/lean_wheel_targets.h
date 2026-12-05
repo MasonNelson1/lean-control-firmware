@@ -159,6 +159,37 @@ inline Wheels shape(float left, float right, float measuredMean, float capRpm, f
     return {forward + half, forward - half, pivotWeight};
 }
 
+// Pivot lead limit (Charles, court 2026-12-05 15:05). In a pivot one wheel is
+// driven forward and the other backward. The forward one answers at once; the
+// other has to be braked, pass through zero and get going the other way, and
+// the right one takes about twice as long over that as the left. Until it has,
+// the chair's middle moves FORWARD whatever the rider asked: logged 14:56-15:02,
+// leaning back in a pivot asked the middle of the chair for -17 RPM and got -2,
+// neutral asked +3 and got +5. Against a defender that pushes the chair into
+// him, where a player wants it to stay put or back off a little.
+//
+// So in a pivot (the two commands of opposite sign) neither wheel may run more
+// than `lead` RPM ahead of where the other one's MEASURED speed puts it: for
+// the middle of the chair to move at the commanded mean m, a wheel whose
+// partner is doing p should be doing 2m - p. The wheel that is ahead waits for
+// the one that is behind, and the middle goes where the lean says, backward
+// included. A larger lead spins up sooner and creeps more; 0 switches it off.
+// Outside a pivot (both commands the same way) nothing is touched.
+inline Wheels balancePivot(float left, float right, float leftMeasured, float rightMeasured, float lead)
+{
+    if (!(lead > 0.0f) || !(left * right < 0.0f))
+        return {left, right};
+    const float mean = 0.5f * (left + right);
+    const auto bound = [lead](float command, float mirror) {
+        // The command may not be further from zero than the mirror of the other
+        // wheel plus the lead, on its own side of zero.
+        if (command > 0.0f)
+            return std::fmin(command, std::fmax(mirror, 0.0f) + lead);
+        return std::fmax(command, std::fmin(mirror, 0.0f) - lead);
+    };
+    return {bound(left, 2.0f * mean - rightMeasured), bound(right, 2.0f * mean - leftMeasured)};
+}
+
 // The turn's own smoother (drive_constants.h LEAN_TURN_*): a first-order follow
 // of the asked half difference with a rate limit. Starts from zero again after a
 // gap in the calls (the chair left LEAN, or a calibration paused driving).

@@ -251,6 +251,16 @@ void setMotorPower(double left, double right, float dt, bool knobCapsOnly = fals
     const float maxRPM = speedLimitMS * LINEAR_TO_RPM;
     float leftRpms = constrain(mean + halfDiff, -maxRPM, maxRPM);
     float rightRpms = constrain(mean - halfDiff, -maxRPM, maxRPM);
+    // Pivot lead limit (lean_wheel_targets.h): in a pivot the wheel that is ahead
+    // waits for the one that is behind, so the chair's middle goes where the
+    // lean says. LEAN only; 0 = off.
+    if (knobCapsOnly)
+    {
+        const leantargets::Wheels b = leantargets::balancePivot(leftRpms, rightRpms, leftMeasuredRPM, rightMeasuredRPM,
+                                                                settings::pivotLeadLimit.get());
+        leftRpms = b.left;
+        rightRpms = b.right;
+    }
     // Court 2026-11-22 18:03: (1) slowing from speed, both wheels sit on the
     // battery's regen limit, so commanding the inside wheel even lower can't make
     // it slow more: the chair just went straight. While turning and slowing, the

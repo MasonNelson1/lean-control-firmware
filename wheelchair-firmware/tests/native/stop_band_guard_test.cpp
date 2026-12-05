@@ -151,6 +151,32 @@ static void leanWheelTargets()
     near(w.left, fast.left);
     near(w.right, fast.right);
     assert(w.pivot == 0.0f);
+    // Pivot lead limit (2026-12-05 15:05). A pivot asked on the spot (+62 / -62)
+    // with the right wheel still rolling forward at 5: the left waits for it.
+    {
+        using leantargets::balancePivot;
+        auto p = balancePivot(62.0f, -62.0f, 30.0f, 5.0f, 20.0f);
+        near(p.left, 20.0f);   // mirror of +5 is -5: no further than the lead
+        near(p.right, -50.0f); // mirror of +30 is -30, plus the lead
+        // The right wheel has got to -30: the left may do 30 + 20.
+        p = balancePivot(62.0f, -62.0f, 40.0f, -30.0f, 20.0f);
+        near(p.left, 50.0f);
+        near(p.right, -60.0f);
+        // Both there: the commands pass.
+        p = balancePivot(62.0f, -62.0f, 60.0f, -60.0f, 20.0f);
+        near(p.left, 62.0f);
+        near(p.right, -62.0f);
+        // A backing pivot (middle asked for -17): the forward wheel is held further back.
+        p = balancePivot(45.0f, -79.0f, 30.0f, 5.0f, 20.0f);
+        near(p.left, 20.0f);
+        near(p.right, -79.0f); // mirror of +30 about -17 is -64, plus the lead: no limit
+        // Off, and outside a pivot: untouched.
+        p = balancePivot(62.0f, -62.0f, 30.0f, 5.0f, 0.0f);
+        near(p.left, 62.0f);
+        p = balancePivot(90.0f, 30.0f, 10.0f, 10.0f, 20.0f);
+        near(p.left, 90.0f);
+        near(p.right, 30.0f);
+    }
     // Straight ahead is untouched under the cap, and capped above it.
     w = shape(60.0f, 60.0f, 55.0f, cap3);
     near(w.left, 60.0f);

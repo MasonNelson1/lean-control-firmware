@@ -323,6 +323,12 @@ namespace settings
                                       "Never below Turn max rate. Never saved.",
                                       "RPM/s", false, /*persistent=*/false},
                                      common::LEAN_PIVOT_RATE_DEFAULT_RPM_S, 50.0f, 1000.0f);
+    ConfigField<float> pivotLeadLimit(registry(), 130,
+                                      {lean, "Pivot lead limit",
+                                       "In a pivot, how far one wheel may run ahead of the other. Smaller keeps the "
+                                       "chair on the spot (or backing, if leaning back) and spins up later. 0 = off.",
+                                       "RPM", false, /*persistent=*/false},
+                                      0.0f, 0.0f, 80.0f);
 
     ConfigField<float> wheelHoldBrakeGain(registry(), 124,
                                           {drive, "Wheel hold brake gain",

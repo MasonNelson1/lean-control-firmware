@@ -51,13 +51,51 @@ struct Wheels
 // speed" setting, 0 = the rule as it was on 2026-12-02. pivotHoldRpm: the "Crawl
 // pivot speed" setting, 0 = the pivot allowance fades from standstill as before.
 // pivotSpinRpm: the "Pivot spin speed" setting, each wheel's speed in a full pivot.
+// leanForwardIn: how far forward of the calibrated neutral the rider's weight is,
+// inches (negative = back). driftGain: the "Pivot drift gain" setting, 0 = off.
 inline Wheels shape(float left, float right, float measuredMean, float capRpm, float carryFraction = 0.0f,
-                    float pivotHoldRpm = 0.0f, float pivotSpinRpm = common::LEAN_PIVOT_RPM)
+                    float pivotHoldRpm = 0.0f, float pivotSpinRpm = common::LEAN_PIVOT_RPM, float leanForwardIn = 0.0f,
+                    float driftGain = 0.0f)
 {
     float forward = 0.5f * (left + right);
     float half = 0.5f * (left - right);
     const float askedHalf = half; // the lean command, before the rules below
-    float pivotWeight = 0.0f;
+    const float hold = std::fmax(0.0f, pivotHoldRpm);
+    const float fadeEnd = std::fmax(common::LEAN_PIVOT_FADE_RPM, hold + common::LEAN_PIVOT_HOLD_FADE_RPM);
+    const auto smooth = [](float x, float zeroAt, float oneAt) {
+        const float t = std::fmax(0.0f, std::fmin(1.0f, (x - zeroAt) / (oneAt - zeroAt)));
+        return t * t * (3.0f - 2.0f * t);
+    };
+    // How much of a slow, far-over turn this is, 0..1 (smooth in both; see the
+    // long note further down). Used for the drift here and the spin speed below.
+    const float pivotWeight =
+        hold > 0.0f ? smooth(std::fabs(measuredMean), fadeEnd, hold) *
+                          smooth(std::fabs(askedHalf) / common::LEAN_PIVOT_RPM, common::LEAN_PIVOT_SIDE_START,
+                                 common::LEAN_PIVOT_SIDE_FULL)
+                    : 0.0f;
+    // Pivot drift (Charles, court 2026-12-05 15:25). Facing a defender side on,
+    // a player turning through 180 backs off a little as he comes round, and
+    // leans slightly back to do it. The chair could not: leaning back hard in a
+    // pivot asked its middle for -39 RPM and it did +8; leaning back a little
+    // asked -14 and did +4. Two reasons. A back lean in a far side lean barely
+    // registers (the weight came 0.3 in back of neutral at most), and the
+    // forward curve is a square law with a dead zone, so 0.3 in is no command at
+    // all. And with no backward command the carry rule below kept the chair
+    // rolling forward.
+    // So in a slow far-over turn the forward part also gets a straight-line term
+    // in the lean itself, with no dead zone: driftGain RPM per inch, measured
+    // from LEAN_PIVOT_DRIFT_OFFSET_IN forward of neutral so that sitting neutral
+    // counts as "back off a touch", up to LEAN_PIVOT_DRIFT_MAX_RPM either way.
+    // A slight back lean then makes the forward part negative, which also stops
+    // the carry rule (it only carries a forward part of the same sign as the
+    // rolling); a slight forward lean leaves it carrying, so he can still creep
+    // forward through the turn when he means to.
+    if (pivotWeight > 0.0f && driftGain > 0.0f)
+    {
+        const float drift = driftGain * (leanForwardIn - common::LEAN_PIVOT_DRIFT_OFFSET_IN);
+        forward += pivotWeight *
+                   std::fmax(-common::LEAN_PIVOT_DRIFT_MAX_RPM, std::fmin(drift, common::LEAN_PIVOT_DRIFT_MAX_RPM));
+    }
     // Carry the turn on the chair's own momentum (ride of 21:32): leaning
     // sideways, the rider's forward lean drops to almost nothing (median 0.05 of
     // full in turns, against 0.37 rolling straight), so the forward part asked
@@ -106,8 +144,6 @@ inline Wheels shape(float left, float right, float measuredMean, float capRpm, f
     // LEAN_PIVOT_HOLD_FADE_RPM, never ending below LEAN_PIVOT_FADE_RPM. At and
     // above that end speed nothing changes: the turning tuned at speed on
     // 12/02 and 12/05 keeps the rule it was tuned with.
-    const float hold = std::fmax(0.0f, pivotHoldRpm);
-    const float fadeEnd = std::fmax(common::LEAN_PIVOT_FADE_RPM, hold + common::LEAN_PIVOT_HOLD_FADE_RPM);
     const float pivot = common::LEAN_PIVOT_RPM *
                         std::fmax(0.0f, std::fmin(1.0f, (fadeEnd - rolling) / (fadeEnd - hold)));
     const float maxHalf = std::fabs(forward) + pivot;
@@ -138,14 +174,6 @@ inline Wheels shape(float left, float right, float measuredMean, float capRpm, f
     // A small or moderate lean is not touched, so fine turns stay as fine.
     if (hold > 0.0f)
     {
-        const auto smooth = [](float x, float zeroAt, float oneAt) {
-            const float t = std::fmax(0.0f, std::fmin(1.0f, (x - zeroAt) / (oneAt - zeroAt)));
-            return t * t * (3.0f - 2.0f * t);
-        };
-        const float slow = smooth(std::fabs(measuredMean), fadeEnd, hold);
-        const float farOver = smooth(std::fabs(askedHalf) / common::LEAN_PIVOT_RPM, common::LEAN_PIVOT_SIDE_START,
-                                     common::LEAN_PIVOT_SIDE_FULL);
-        pivotWeight = slow * farOver;
         const float boost = std::fmax(pivotSpinRpm, common::LEAN_PIVOT_RPM) / common::LEAN_PIVOT_RPM - 1.0f;
         half *= 1.0f + pivotWeight * boost;
     }

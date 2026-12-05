@@ -140,6 +140,15 @@ constexpr float LEAN_PIVOT_SIDE_FULL = 1.0f; // 0.85 while it was a mode; the wh
 // rate limit; both are only reached as the command goes over to a pivot
 // (Wheels::pivot), so no other turning sees them. First values, not ridden.
 constexpr float LEAN_PIVOT_SPIN_DEFAULT_RPM = 62.0f;
+// Pivot drift (lean_wheel_targets.h, 2026-12-05 15:25). First values, not ridden.
+//  - OFFSET 0.1 in: where "neither forward nor back" sits, a touch forward of
+//    the calibrated neutral, so a neutral 180 backs off slightly, not creeps in.
+//  - MAX 25 RPM (0.8 m/s): the most the chair's middle is moved by it.
+//  - Gain default 40 RPM per inch: the 0.3 in of back lean seen in a pivot gives
+//    -16 RPM, about what the lean command itself asked for and never got.
+constexpr float LEAN_PIVOT_DRIFT_OFFSET_IN = 0.1f;
+constexpr float LEAN_PIVOT_DRIFT_MAX_RPM = 25.0f;
+constexpr float LEAN_PIVOT_DRIFT_GAIN_DEFAULT = 40.0f;
 constexpr float LEAN_PIVOT_RATE_DEFAULT_RPM_S = 300.0f;
 constexpr float LEAN_PIVOT_FADE_RPM = 25.0f;
 //  - 2026-12-02 21:42 ride: in rolling turns the inside wheel was asked for 0 RPM

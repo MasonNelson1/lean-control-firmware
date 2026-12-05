@@ -180,6 +180,7 @@ static gyroyaw::Estimator gyroYaw[2]; // 0 = left VESC's IMU, 1 = right
 // position drives exactly like position 4 until the cap is reached.
 // false (REMOTE): as before, fractions of the knob's speed.
 static float leanPivotWeight = 0.0f; // 0..1 from leantargets::shape, this tick (0 outside LEAN)
+static float leanForwardInches = 0.0f; // LeanDriveMode::getForwardLeanInches(), from the last LEAN tick
 void setMotorPower(double left, double right, float dt, bool knobCapsOnly = false)
 {
     leanPivotWeight = 0.0f;
@@ -200,7 +201,8 @@ void setMotorPower(double left, double right, float dt, bool knobCapsOnly = fals
         const leantargets::Wheels w = leantargets::shape(constrain(left, -1.0f, 1.0f) * fullRPM,
                                                          constrain(right, -1.0f, 1.0f) * fullRPM, measuredMeanRPM,
                                                          fmaxf(capRPM, 1.0f), settings::turnCarrySpeed.get(),
-                                                         settings::crawlPivotSpeed.get(), settings::pivotSpinSpeed.get());
+                                                         settings::crawlPivotSpeed.get(), settings::pivotSpinSpeed.get(),
+                                                         leanForwardInches, settings::pivotDriftGain.get());
         leanPivotWeight = w.pivot;
         leftTargetRPM = w.left;
         rightTargetRPM = w.right;
@@ -1072,6 +1074,8 @@ static void updateDrive()
             leanMode.setLateralLeanShift(yawCount ? brakeComp.lateralShiftFromYaw(gain, yawSum / yawCount)
                                                   : brakeComp.lateralShift(gain));
         }
+        // For the pivot drift (lean_wheel_targets.h): the lean in inches, as of the last tick.
+        leanForwardInches = modeState.current() == LEAN ? leanMode.getForwardLeanInches() : 0.0f;
         // Lean filter: cleared outside LEAN, so it starts from zero on the next entry.
         const float filterTau = settings::leanFilterTime.get();
         leanMode.setLeanFilterAlpha(filterTau > 0.0f ? dt / (filterTau + dt) : 1.0f);

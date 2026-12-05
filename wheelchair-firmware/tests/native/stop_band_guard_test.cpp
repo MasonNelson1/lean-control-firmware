@@ -151,6 +151,26 @@ static void leanWheelTargets()
     near(w.left, fast.left);
     near(w.right, fast.right);
     assert(w.pivot == 0.0f);
+    // Pivot drift (2026-12-05 15:25). Creeping forward at 20 RPM, full side lean,
+    // the forward curve giving no command at all (inside its dead zone).
+    // Weight 0.3 in back of neutral: the middle is asked to back off, 40 x (-0.3 - 0.1) = -16.
+    w = shape(52.0f, -52.0f, 20.0f, cap3, 0.8f, 45.0f, 62.0f, -0.3f, 40.0f);
+    near(0.5f * (w.left + w.right), -16.0f);
+    // Sitting neutral: backs off a touch (-4), does not creep forward.
+    w = shape(52.0f, -52.0f, 20.0f, cap3, 0.8f, 45.0f, 62.0f, 0.0f, 40.0f);
+    near(0.5f * (w.left + w.right), -4.0f);
+    // Weight 0.4 in forward: the carry keeps him creeping forward (0.8 x 20).
+    w = shape(52.0f, -52.0f, 20.0f, cap3, 0.8f, 45.0f, 62.0f, 0.4f, 40.0f);
+    near(0.5f * (w.left + w.right), 16.0f);
+    // Far back: no more than 25 RPM of it.
+    w = shape(52.0f, -52.0f, 20.0f, cap3, 0.8f, 45.0f, 62.0f, -2.0f, 40.0f);
+    near(0.5f * (w.left + w.right), -25.0f);
+    // A small side lean, or a turn at speed: the lean in inches changes nothing.
+    w = shape(10.0f + 12.0f, 10.0f - 12.0f, 20.0f, cap3, 0.8f, 45.0f, 62.0f, -0.5f, 40.0f);
+    near(0.5f * (w.left + w.right), 16.0f);
+    w = shape(90.0f, 30.0f, 85.0f, cap3, 0.8f, 45.0f, 62.0f, -0.5f, 40.0f);
+    near(w.left, fast.left);
+    near(w.right, fast.right);
     // Pivot lead limit (2026-12-05 15:05). A pivot asked on the spot (+62 / -62)
     // with the right wheel still rolling forward at 5: the left waits for it.
     {

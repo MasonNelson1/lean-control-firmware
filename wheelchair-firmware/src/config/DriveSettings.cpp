@@ -328,7 +328,14 @@ namespace settings
                                        "In a pivot, how far one wheel may run ahead of the other. Smaller keeps the "
                                        "chair on the spot (or backing, if leaning back) and spins up later. 0 = off.",
                                        "RPM", false, /*persistent=*/false},
-                                      0.0f, 0.0f, 80.0f);
+                                      // 20: ridden 2026-12-05 15:21, "much, much better".
+                                      20.0f, 0.0f, 80.0f);
+    ConfigField<float> pivotDriftGain(registry(), 131,
+                                      {lean, "Pivot drift gain",
+                                       "In a slow far-over turn, how fast the chair backs off (or creeps forward) per "
+                                       "inch of back (or forward) lean. 0 = off. Never saved.",
+                                       "RPM/in", false, /*persistent=*/false},
+                                      common::LEAN_PIVOT_DRIFT_GAIN_DEFAULT, 0.0f, 120.0f);
 
     ConfigField<float> wheelHoldBrakeGain(registry(), 124,
                                           {drive, "Wheel hold brake gain",

@@ -204,6 +204,7 @@ MotorTargets LeanDriveMode::getTargetsFromSample()
     {
         // A sensor dropping out moves the CoP further in one tick than a body
         // can (lean::MaxCopStep). main.cpp disarms on copJumped.
+        forwardLeanIn = 0.0f;
         copJumped = cop.valid && lastDrivenCop.valid &&
                     hypotf(cop.at.x - lastDrivenCop.at.x, cop.at.y - lastDrivenCop.at.y) > lean::MaxCopStep;
         lastDrivenCop = cop;
@@ -226,6 +227,7 @@ MotorTargets LeanDriveMode::getTargetsFromSample()
         if (launchLeanShift > 0.0f)
             steerFrom.y += launchLeanShift;
         const auto zone = neutralZone();
+        forwardLeanIn = steerFrom.y - neutral.at.y;
         // Turn lean compensation: only toward the side the rider is leaning.
         steerFrom.x += brakecomp::lateralShiftApplied(lateralLeanShift, cop.at.x - zone.x0);
         const auto raw = lean::cornerCommand(steerFrom, zone, activeReach());

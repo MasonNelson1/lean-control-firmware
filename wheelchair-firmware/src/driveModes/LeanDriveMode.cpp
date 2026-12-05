@@ -3,6 +3,7 @@
 #include "common.h"
 #include "../config/DriveSettings.h"
 #include "../telemetry/Telemetry.h"
+#include "../brake_lean_comp.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -224,7 +225,10 @@ MotorTargets LeanDriveMode::getTargetsFromSample()
             steerFrom.y -= brakeLeanShift;
         if (launchLeanShift > 0.0f)
             steerFrom.y += launchLeanShift;
-        const auto raw = lean::cornerCommand(steerFrom, neutralZone(), activeReach());
+        const auto zone = neutralZone();
+        // Turn lean compensation: only toward the side the rider is leaning.
+        steerFrom.x += brakecomp::lateralShiftApplied(lateralLeanShift, cop.at.x - zone.x0);
+        const auto raw = lean::cornerCommand(steerFrom, zone, activeReach());
         // Shape first with no flip, then apply the reverse-turn flip with hysteresis
         // on the SHAPED speed (court 2026-11-22). A single threshold at -0.1 chattered
         // while turning on the spot with a slight back lean; and the raw speed is the

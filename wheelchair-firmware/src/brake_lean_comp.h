@@ -162,6 +162,57 @@ inline float lateralAccelFor(float leftMS, float rightMS, float trackM)
     return 0.5f * (leftMS + rightMS) * (rightMS - leftMS) / trackM;
 }
 
+// ---- Turn lean compensation (Charles on the court, 2026-12-05, E17) ---------
+//
+// The sideways twin of the launch and braking compensation. In a circle at
+// about 3 m/s the chair's own turning throws the rider's upper body outward,
+// the CoP's x moves out with it, the lean math reads "stop turning", the turn
+// eases, the body falls back in and it starts again: logged 11:34:22-31, the
+// turn command went from 1.0 to near 0 and back every 0.6 s, the inside wheel
+// from 85 to 40 RPM and back, the outside wheel steady. So the expected outward
+// shift (gain x lateral acceleration, inches) is put back on x before the
+// corner lean math sees it. Gain = the "Turn lean compensation" setting, inches
+// per m/s^2; 0 = off, and the shift is then exactly 0.
+//
+// Unlike the braking shift this one feeds itself: more turn gives more lateral
+// acceleration gives more shift toward the turn. What bounds it:
+//  - MaxLateralShiftIn, well under the side reach (1.9 in on the baseline);
+//  - MaxBelievedLateral: a braked inside wheel reads as 10 m/s^2 on the 0.60 m
+//    track estimate, more than the tyres hold;
+//  - LeanDriveMode applies it only while the rider's measured lean is on the
+//    inside of the turn, fading to nothing as the lean nears neutral
+//    (LateralFullLeanIn). Sitting up or leaning out ends the turn as before: it
+//    can keep a turn the rider is holding, never start or hold one for them;
+//  - only rolling forward, with the same speed fade as the braking shift.
+constexpr float MaxLateralShiftIn = 0.75f;
+constexpr float MaxBelievedLateral = 6.0f;
+constexpr float LateralFullLeanIn = 0.5f;
+// Upper limit of the setting, inches per m/s^2. First estimate from the logged
+// circle: x swung about 1.7 in while the lateral acceleration swung about 8.
+constexpr float MaxLateralGain = 0.4f;
+
+// Inches to ADD to the CoP's x (positive = toward the rider's right) for a gain,
+// a lateral acceleration (m/s^2, positive = toward the rider's left, body thrown
+// right; lateralAccelFor) and a forward speed (m/s).
+inline float lateralShiftFor(float gain, float lateral, float speed)
+{
+    if (!(gain > 0.0f) || !(speed > FadeStartMS))
+        return 0.0f;
+    const float fade = std::fmin((speed - FadeStartMS) / (FadeFullMS - FadeStartMS), 1.0f);
+    const float believed = std::fmax(-MaxBelievedLateral, std::fmin(lateral, MaxBelievedLateral));
+    const float shift = -std::fmin(gain, MaxLateralGain) * believed * fade;
+    return std::fmax(-MaxLateralShiftIn, std::fmin(shift, MaxLateralShiftIn));
+}
+
+// What LeanDriveMode adds to x: the shift, only while the measured lean (inches
+// right of neutral) is on the same side, scaled up over LateralFullLeanIn.
+inline float lateralShiftApplied(float shift, float leanFromNeutral)
+{
+    if (shift == 0.0f || !(shift * leanFromNeutral > 0.0f))
+        return 0.0f;
+    return shift * std::fmin(std::fabs(leanFromNeutral) / LateralFullLeanIn, 1.0f);
+}
+
 class Compensator
 {
 public:
@@ -188,6 +239,15 @@ public:
         shift_ = shiftFor(gain, accel_, speed_);
         lateral_ = lateralAccelFor(left.rpm * metresPerSecondPerRpm, right.rpm * metresPerSecondPerRpm,
                                    TrackWidthEstimateM);
+        // The same 90 ms low-pass as the acceleration, for the turn lean
+        // compensation: the raw value jumps with every status frame.
+        {
+            const float dt = (nowMs - lateralAtMs_) / 1000.0f;
+            lateralFiltered_ = lateralSeeded_ ? lateralFiltered_ + dt / (FilterTauS + dt) * (lateral_ - lateralFiltered_)
+                                              : lateral_;
+            lateralSeeded_ = true;
+            lateralAtMs_ = nowMs;
+        }
         // Brake level: up at once (the target is already the filtered estimate),
         // down with TurnFadeReleaseTauS. It runs whatever the settings are, so
         // DBG BLC shows it before the turn fade is switched on.
@@ -209,8 +269,14 @@ public:
     {
         wheel_[0] = wheel_[1] = {};
         valid_ = false;
-        speed_ = accel_ = shift_ = level_ = lateral_ = 0.0f;
+        speed_ = accel_ = shift_ = level_ = lateral_ = lateralFiltered_ = 0.0f;
+        lateralSeeded_ = false;
     }
+
+    // Inches to add to the CoP's x for the "Turn lean compensation" setting
+    // (lateralShiftFor on the filtered lateral acceleration). 0 after a reset.
+    float lateralShift(float gain) const { return valid_ ? lateralShiftFor(gain, lateralFiltered_, speed_) : 0.0f; }
+    float lateralAccelFiltered() const { return lateralFiltered_; }
 
     bool valid() const { return valid_; }  // the last update() had fresh speeds in LEAN
     float accel() const { return accel_; } // filtered, m/s^2, negative = slowing
@@ -270,5 +336,8 @@ private:
     float speed_ = 0.0f, accel_ = 0.0f, shift_ = 0.0f;
     float level_ = 0.0f, lateral_ = 0.0f;
     uint32_t levelAtMs_ = 0; // when level_ was last updated (only read while it is falling)
+    float lateralFiltered_ = 0.0f;
+    bool lateralSeeded_ = false;
+    uint32_t lateralAtMs_ = 0;
 };
 } // namespace brakecomp

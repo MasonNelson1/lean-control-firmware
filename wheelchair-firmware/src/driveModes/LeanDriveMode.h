@@ -40,6 +40,10 @@ public:
     void setReverseSteer(float factor) { reverseSteer = factor; }
     // Launch compensation: inches ADDED to CoP y for the corner command (>= 0).
     void setLaunchLeanShift(float inches) { launchLeanShift = inches; }
+    // Turn lean compensation: inches to add to the CoP's x for the corner lean
+    // command only (brakecomp::lateralShiftFor). Applied only while the measured
+    // lean is on the same side (brakecomp::lateralShiftApplied). 0 = none.
+    void setLateralLeanShift(float inches) { lateralLeanShift = inches; }
     // Lean filter (drive_constants.h LEAN_FILTER_*): the share of each new
     // sample taken per tick, dt / (tau + dt); 1 = no filter, and then the
     // commands are untouched. clearLeanFilter() when LEAN is not driving.
@@ -183,6 +187,7 @@ public:
     float brakeLevel = 0.0f;     // 0..1, how hard the chair is braking (setBrakeLevel)
     float reverseSteer = 1.0f;   // +1..-1, multiplies the corner turn (setReverseSteer)
     float launchLeanShift = 0.0f; // inches added to CoP y (setLaunchLeanShift)
+    float lateralLeanShift = 0.0f; // inches added to CoP x while leaning that way (setLateralLeanShift)
     float leanFilterAlpha = 1.0f; // 1 = no lean filter (setLeanFilterAlpha)
     float filteredSpeed = 0.0f, filteredTurn = 0.0f;
     float rollingFraction = -1.0f; // |rolling speed| / MAX_SPEED; negative = never set

@@ -20,7 +20,9 @@ constexpr size_t MaxResponseSize = 400;
 // refused an upload 2 bytes over although its stored part fitted with room to
 // spare. RAM only: the EEPROM layout and stored profiles are untouched.
 // debugViewer/configuration.js holds the same number (ProfileUploadCapacity).
-constexpr size_t ProfileUploadCapacity = 480;
+// 560 since 2026-12-05: the RAM-only live settings (112, 113, 120-125) had the
+// upload near 480 bytes and the next one (125) went over.
+constexpr size_t ProfileUploadCapacity = 560;
 static_assert(ProfileUploadCapacity >= Persistence::ProfileCapacity, "An upload must be able to fill a slot");
 
 // Preserve numeric values because config-protocol.js uses the same identifiers.

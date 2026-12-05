@@ -465,7 +465,7 @@ static void protocolTests() {
     static_assert(Persistence::ProfileCapacity == 415 && Persistence::ProfileSlotSize == 447 &&
                   Persistence::SlotSize == 1024 && Persistence::StorageSize == 4153,
                   "Changing the EEPROM layout orphans the settings and profiles saved on the chair");
-    static_assert(ProfileUploadCapacity == 480, "debugViewer/configuration.js holds the same number");
+    static_assert(ProfileUploadCapacity == 560, "debugViewer/configuration.js holds the same number");
     // a and b (6 bytes each) plus `stored` persistent and `ramOnly` RAM-only
     // 64-bit fields (12 bytes a record), IDs from 100 and 200.
     struct Big : Fixture {
@@ -503,7 +503,7 @@ static void protocolTests() {
         }
     };
     test("a profile upload larger than a slot is stored when its RAM-only records make the difference", [] {
-        Big f(33, 5); // stored 12 + 33 x 12 = 408 of 415; uploaded 408 + 60 = 468 of 480
+        Big f(33, 5); // stored 12 + 33 x 12 = 408 of 415; uploaded 408 + 60 = 468 of 560
         const auto bytes = f.everyField(7);
         CHECK(bytes.size() == 468 && bytes.size() > Persistence::ProfileCapacity && bytes.size() <= ProfileUploadCapacity);
         const auto eepromBefore = f.memory.data;

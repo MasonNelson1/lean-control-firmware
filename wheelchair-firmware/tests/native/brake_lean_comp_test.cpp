@@ -840,10 +840,53 @@ namespace
         assert(messages.empty()); // no DBG BLC on the plus layout
         setLayout(lean::SensorLayout::Corner);
     }
+    // Turn lean compensation (2026-12-05): signs, caps, and "only while leaning in".
+    void turnLeanCompensation()
+    {
+        using namespace brakecomp;
+        const auto near = [](float a, float b) { return std::fabs(a - b) < 1e-4f; };
+        // Off, standing still, rolling backwards: nothing.
+        assert(lateralShiftFor(0.0f, -4.0f, 3.0f) == 0.0f);
+        assert(lateralShiftFor(0.1f, -4.0f, 0.1f) == 0.0f);
+        assert(lateralShiftFor(0.1f, -4.0f, -2.0f) == 0.0f);
+        // Turning right (lateral negative, body thrown left): x is moved right.
+        assert(near(lateralShiftFor(0.1f, -4.0f, 3.0f), 0.4f));
+        // Turning left: x is moved left.
+        assert(near(lateralShiftFor(0.1f, 4.0f, 3.0f), -0.4f));
+        // A braked inside wheel reads 10 m/s^2: believed as 6, and the shift is capped.
+        assert(near(lateralShiftFor(0.1f, -10.0f, 3.0f), 0.6f));
+        assert(near(lateralShiftFor(0.4f, -10.0f, 3.0f), MaxLateralShiftIn));
+        assert(near(lateralShiftFor(5.0f, 10.0f, 3.0f), -MaxLateralShiftIn)); // gain capped too
+        // Same speed fade as the braking shift.
+        assert(near(lateralShiftFor(0.1f, -4.0f, 0.35f), 0.2f));
+        // Applied only on the side the rider leans, growing over the first half inch.
+        assert(near(lateralShiftApplied(0.4f, 1.5f), 0.4f));
+        assert(near(lateralShiftApplied(0.4f, 0.25f), 0.2f));
+        assert(lateralShiftApplied(0.4f, 0.0f) == 0.0f);   // sitting up: the turn ends as before
+        assert(lateralShiftApplied(0.4f, -0.3f) == 0.0f);  // leaning out: never held in the turn
+        assert(near(lateralShiftApplied(-0.4f, -1.0f), -0.4f));
+        assert(lateralShiftApplied(0.0f, 1.0f) == 0.0f);
+        // Through the compensator: a steady right-hand circle (left 110, right 70 RPM).
+        Compensator comp;
+        uint32_t frames = 1;
+        for (uint32_t t = 1000; t <= 2000; t += 5)
+        {
+            if (t % 20 == 0)
+                ++frames;
+            comp.update({110.0f, frames, t - (t % 20)}, {70.0f, frames, t - (t % 20)}, 1.89865f, t, true, 0.0f);
+        }
+        const float expected = lateralAccelFor(110.0f * 1.89865f / 60.0f, 70.0f * 1.89865f / 60.0f, TrackWidthEstimateM);
+        assert(expected < -5.0f && near(comp.lateralAccelFiltered(), expected));
+        assert(comp.lateralShift(0.0f) == 0.0f);
+        assert(near(comp.lateralShift(0.1f), 0.1f * std::fmin(-expected, MaxBelievedLateral)));
+        comp.update({110.0f, frames, 2000}, {70.0f, frames, 2000}, 1.89865f, 2005, false, 0.0f); // left LEAN
+        assert(comp.lateralShift(0.1f) == 0.0f);
+    }
 } // namespace
 
 int main()
 {
+    turnLeanCompensation();
     shiftMath();
     accelerationFromARamp();
     shiftWhileBraking();

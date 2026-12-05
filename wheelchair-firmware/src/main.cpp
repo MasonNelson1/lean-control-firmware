@@ -929,6 +929,9 @@ static void updateDrive()
             launchAccel > 0.0f ? fminf(settings::launchLeanComp.get() * fminf(launchAccel, common::LAUNCH_COMP_MAX_ACCEL),
                                        common::LAUNCH_COMP_MAX_SHIFT_IN)
                                : 0.0f);
+        // Turn lean compensation (brake_lean_comp.h): the outward throw of the
+        // rider's body in a turn, put back on the CoP's x. 0 with the setting at 0.
+        leanMode.setLateralLeanShift(brakeComp.lateralShift(settings::turnLeanComp.get()));
         // Lean filter: cleared outside LEAN, so it starts from zero on the next entry.
         const float filterTau = settings::leanFilterTime.get();
         leanMode.setLeanFilterAlpha(filterTau > 0.0f ? dt / (filterTau + dt) : 1.0f);

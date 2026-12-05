@@ -65,6 +65,7 @@ namespace settings
     // Live tuning for the lean feel (drive_constants.h LEAN_TURN_*, LEAN_FILTER_*,
     // LAUNCH_COMP_*). RAM only: defaults at every boot.
     extern config::ConfigField<float> turnResponseTime, turnMaxRate, leanFilterTime, launchLeanComp;
+    extern config::ConfigField<float> turnLeanComp;
     // Amps of brake per RPM of distance from the rider's ask, for a held wheel
     // (drive_constants.h STOP_GUARD_BRAKE_*). RAM only.
     extern config::ConfigField<float> wheelHoldBrakeGain;

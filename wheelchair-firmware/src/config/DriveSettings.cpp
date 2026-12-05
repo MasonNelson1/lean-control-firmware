@@ -278,6 +278,15 @@ namespace settings
                                        "in per m/s2", false, /*persistent=*/false},
                                       common::LAUNCH_COMP_DEFAULT, 0.0f, 1.5f);
 
+    // Turn lean compensation (brake_lean_comp.h, 2026-12-05). 0 = off.
+    ConfigField<float> turnLeanComp(registry(), 125,
+                                    {lean, "Turn lean compensation",
+                                     "Turning throws the upper body outward, which reads as leaning out of the turn. This "
+                                     "moves the centre of pressure back toward the turn per m/s2 of sideways acceleration. "
+                                     "0 = off. Steps of 0.05. Never saved.",
+                                     "in per m/s2", false, /*persistent=*/false},
+                                    0.0f, 0.0f, brakecomp::MaxLateralGain);
+
     ConfigField<float> wheelHoldBrakeGain(registry(), 124,
                                           {drive, "Wheel hold brake gain",
                                            "How hard a held wheel is braked per RPM it is away from what the rider asked "

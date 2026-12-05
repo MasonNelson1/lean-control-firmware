@@ -17,7 +17,7 @@
   const pidPlots = new Map();
   // Largest profile upload the firmware accepts (config::ProfileUploadCapacity
   // in src/config/Protocol.h; a dashboard test checks the two match).
-  const ProfileUploadCapacity = 480;
+  const ProfileUploadCapacity = 560;
   let page = 'telemetry', loaded = false, busy = false;
 
   const byId = id => document.getElementById(id);

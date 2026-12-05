@@ -415,6 +415,12 @@ constexpr int TUNING_ADDR = static_cast<int>(config::Persistence::StorageSize) +
 constexpr size_t TUNING_MAX = 116;
 static_assert(TUNING_ADDR + 3 + static_cast<int>(TUNING_MAX) + 2 <= E2END - 3, "tuning store overlaps the build stamp");
 static uint32_t tuningChangedAt = 0;
+// Charles, 16:00: Bluetooth kept dropping, so changes now go in by USB: the value
+// becomes the default in the code and the firmware is flashed. For that default
+// to win over what the chair has stored, raise this number in the same commit:
+// a store written under another number is ignored (and overwritten at the next
+// change), so the chair starts from the code's defaults.
+constexpr uint8_t TUNING_GENERATION = 1;
 
 static bool tuningField(const config::Field &f)
 {
@@ -437,7 +443,7 @@ static size_t tuningSnapshot(uint8_t *buffer, size_t capacity)
 
 static void saveTuning()
 {
-    uint8_t block[3 + TUNING_MAX + 2] = {'T', 'N', 0};
+    uint8_t block[3 + TUNING_MAX + 2] = {'T', static_cast<uint8_t>('N' + TUNING_GENERATION), 0};
     const size_t length = tuningSnapshot(block + 3, TUNING_MAX);
     if (!length)
     {
@@ -460,7 +466,7 @@ static int loadTuning()
     for (int i = 0; i < 3; ++i)
         block[i] = EEPROM.read(TUNING_ADDR + i);
     const size_t length = block[2];
-    if (block[0] != 'T' || block[1] != 'N' || length == 0 || length > TUNING_MAX)
+    if (block[0] != 'T' || block[1] != static_cast<uint8_t>('N' + TUNING_GENERATION) || length == 0 || length > TUNING_MAX)
         return 0;
     for (size_t i = 3; i < 3 + length + 2; ++i)
         block[i] = EEPROM.read(TUNING_ADDR + static_cast<int>(i));

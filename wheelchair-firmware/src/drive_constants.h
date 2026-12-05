@@ -164,7 +164,7 @@ constexpr float LEAN_PIVOT_FADE_RPM = 25.0f;
 //    own (experiments/README.md E16), so the default is 0.5, where the session
 //    ended.
 constexpr float STOP_GUARD_BRAKE_A_PER_RPM = 0.5f;
-constexpr float STOP_GUARD_BRAKE_A_PER_RPM_DEFAULT = 0.5f;
+constexpr float STOP_GUARD_BRAKE_A_PER_RPM_DEFAULT = 0.75f; // 0.75 since 2026-12-05 14:40 (Charles), ridden for the rest of that session
 constexpr float STOP_GUARD_BRAKE_MAX_A = 24.0f;
 constexpr float STOP_GUARD_RELEASE_RPM = 11.0f;
 constexpr float STOP_GUARD_ENGAGE_RPM = 14.0f;

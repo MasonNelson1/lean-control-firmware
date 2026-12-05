@@ -328,8 +328,11 @@ namespace settings
                                        "In a pivot, how far one wheel may run ahead of the other. Smaller keeps the "
                                        "chair on the spot (or backing, if leaning back) and spins up later. 0 = off.",
                                        "RPM", false, /*persistent=*/false},
-                                      // 20: ridden 2026-12-05 15:21, "much, much better".
-                                      20.0f, 0.0f, 80.0f);
+                                      // 20: ridden 2026-12-05 15:21, "much, much better", but he still cut into
+                                      // the defender a little. 10 from 16:10: the wheel that is ahead may lead by
+                                      // half as much, so the chair's middle creeps half as far, and the spin
+                                      // waits that much more on the wheel that has to reverse.
+                                      10.0f, 0.0f, 80.0f);
     ConfigField<float> pivotDriftGain(registry(), 131,
                                       {lean, "Pivot drift gain",
                                        "In a slow far-over turn, how fast the chair backs off (or creeps forward) per "

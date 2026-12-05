@@ -215,6 +215,24 @@ constexpr float REGEN_TRIP_REST_MAX_A = 1.0f;
 constexpr uint32_t REGEN_TRIP_RECENT_MS = 300;
 constexpr float REGEN_TRIP_VIN_VALID = 40.0f;
 constexpr uint32_t REGEN_TRIP_REARM_MS = 2000;
+// Soft fall-back and recovery (regen_limit.h; Charles, court 2026-12-05, E17).
+// A pack left overnight in a cold shop showed 0.09-0.12 ohm against 0.065 on
+// 12/02, so 12.7 A and 17.0 A of regen lifted the bus 1.6 V and tripped the RISE
+// rule twice with the pack still taking the charge. At the 3 A fall-back every
+// hard stop then chattered (41 wheel-speed jumps in 15 min; none at 8.5 A).
+//  - SOFT_FLOOR 5.5 A per side: a rise trip above this lowers the limit to what
+//    the measured resistance allows, never under this. 2026-12-01 showed the
+//    chatter at 3 A and not at 5 A. A rise trip AT the floor goes to 3 A.
+//  - RISE_TARGET 1.2 V: the rise the lowered limit is sized for, 0.3 V under the
+//    trip, so the next hard stop does not trip again.
+//  - EST_MIN 6 A summed: a regen stretch must reach this to count as a
+//    resistance measurement.
+//  - RECOVER 10 s: the least time between a soft fall-back (or a recovery step)
+//    and the next step back up. Steps are at most MAX_RAISE, only in DISARM.
+constexpr float REGEN_SOFT_FLOOR_A = 5.5f;
+constexpr float REGEN_RISE_TARGET_V = 1.2f;
+constexpr float REGEN_EST_MIN_A = 6.0f;
+constexpr uint32_t REGEN_RECOVER_MS = 10000;
 
 // Button qualification (button_guard.h). 2026-12-01: after a rewire the wheels-off
 // bench test aborted three times on "button" with nobody near the chair, and the

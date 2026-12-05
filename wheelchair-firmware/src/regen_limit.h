@@ -237,7 +237,8 @@ struct Output
 {
   Send send[2];
   int read = -1;          // side whose GET_MCCONF to ask for (-1 = none)
-  bool resetField = false; // set the setting back to its 3 A default
+  bool resetField = false; // set the setting to resetToA (the controller changed the limit itself)
+  float resetToA = DefaultA;
 };
 
 class Controller
@@ -281,19 +282,24 @@ public:
         vinMax_[i] = in.vin[i];
     }
     const Trip trip = trip_.update(now, vin, iin, ovFault);
+    trackResistance(now, vin, iin);
     bool force = false;
     if (trip != Trip::None)
     {
       ++trips_;
       log(now, "DBG EVT %lu regen-trip vin=%.1f iin=%.1f limit=%.1f why=%s vmin2s=%.1f faultL=%u faultR=%u\n",
           static_cast<unsigned long>(now), vin, iin, target_, tripName(trip), trip_.floor(), in.fault[0], in.fault[1]);
-      fallback(now, nullptr, -1);
+      if (trip == Trip::Rise && target_ > common::REGEN_SOFT_FLOOR_A + MatchA && epPeakA_ > 0 && epRiseV_ > 0)
+        softFallback(now);
+      else
+        fallback(now, nullptr, -1);
       force = true; // to both VESCs now, talking or not, whatever we think they hold
     }
 
     // The setting. Lowering always goes through; a raise only when it's safe to.
     if (!resetPending_ && fabsf(in.requestedA - target_) > MatchA)
     {
+      adaptive_ = false; // someone set it by hand: it stays where they put it
       if (in.requestedA < target_)
       {
         target_ = in.requestedA;
@@ -327,9 +333,31 @@ public:
         }
       }
     }
+    // Recovery after a soft fall-back, without a power cycle: stopped in DISARM,
+    // and the stops ridden since show a lower resistance (the pack warmed up, or
+    // came off full), step back up toward the baseline. Never above what the
+    // latest estimate allows, never while a read-back is outstanding.
+    if (adaptive_ && !resetPending_ && in.disarmed && in.applyDone && in.fresh[0] && in.fresh[1] && readyToRaise() &&
+        now - adaptMs_ >= common::REGEN_RECOVER_MS)
+    {
+      const float want = fminf(common::REGEN_LIMIT_BASELINE_A, allowedA());
+      if (want >= target_ + 0.5f)
+      {
+        const float to = fminf(want, target_ + common::REGEN_LIMIT_MAX_RAISE_A);
+        log(now, "DBG EVT %lu regen-recover from=%.1f to=%.1f r=%.3f\n", static_cast<unsigned long>(now), target_, to,
+            rEst_);
+        target_ = to;
+        resetPending_ = true;
+        resetToA_ = to;
+        adaptMs_ = now;
+        if (to >= common::REGEN_LIMIT_BASELINE_A - MatchA)
+          adaptive_ = false;
+      }
+    }
     if (resetPending_)
     {
       out.resetField = true;
+      out.resetToA = resetToA_;
       resetPending_ = false;
     }
 
@@ -544,6 +572,70 @@ private:
     target_ = DefaultA;
     raisePending_ = false;
     resetPending_ = true;
+    resetToA_ = DefaultA;
+    adaptive_ = false;
+  }
+
+  // Resistance of the path to the pack (cells, protection board, connector,
+  // leads), from each stretch of regen: the highest bus rise over the trip
+  // reference divided by the highest charge current (both VESCs summed). Peaks,
+  // not pairs: the voltage arrives at 5 Hz and the current at 50 Hz. Only
+  // stretches that reached REGEN_EST_MIN_A count; a light touch on the brake is
+  // mostly noise. 2026-12-05: 0.065 ohm on the warm pack of 12/02, 0.09-0.12 on a
+  // pack left overnight in a cold shop.
+  void trackResistance(uint32_t now, float vin, float iin)
+  {
+    const float floor = trip_.floor();
+    if (iin < common::REGEN_TRIP_REGEN_A && vin >= common::REGEN_TRIP_VIN_VALID && floor > 0)
+    {
+      epActive_ = true;
+      epLastMs_ = now;
+      epPeakA_ = fmaxf(epPeakA_, -iin);
+      epRiseV_ = fmaxf(epRiseV_, vin - floor);
+    }
+    else if (epActive_ && now - epLastMs_ > common::REGEN_TRIP_RECENT_MS)
+    {
+      if (epPeakA_ >= common::REGEN_EST_MIN_A && epRiseV_ > 0.2f)
+      {
+        const float r = epRiseV_ / epPeakA_;
+        rEst_ = rKnown_ ? 0.5f * (rEst_ + r) : r;
+        rKnown_ = true;
+      }
+      epActive_ = false;
+      epPeakA_ = epRiseV_ = 0;
+    }
+  }
+
+  // The limit per side that keeps the bus rise at REGEN_RISE_TARGET_V with the
+  // resistance measured so far; the baseline until there is a measurement.
+  float allowedA() const
+  {
+    if (!rKnown_ || rEst_ <= 0)
+      return common::REGEN_LIMIT_BASELINE_A;
+    const float a = common::REGEN_RISE_TARGET_V / rEst_ / 2.0f;
+    return fminf(fmaxf(a, common::REGEN_SOFT_FLOOR_A), common::REGEN_LIMIT_MAX_A);
+  }
+
+  // A "rise" trip above the soft floor (Charles, 2026-12-05): the pack was still
+  // taking the charge, the rise was current x resistance on a cold pack, and the
+  // old fall-back to 3 A made every stop after it chatter (the -24 A motor limit
+  // against a 3 A battery limit; experiments E17). So the limit drops only to
+  // what the resistance seen in this stop allows, at least 1 A lower and never
+  // under REGEN_SOFT_FLOOR_A. A rise trip at or under the floor, an OVER_VOLTAGE
+  // fault and the bus over MAX_VIN still go to 3 A (fallback()).
+  void softFallback(uint32_t now)
+  {
+    rEst_ = epRiseV_ / epPeakA_; // this stop, as it stands: the worst seen
+    rKnown_ = true;
+    const float to = floorf(fmaxf(common::REGEN_SOFT_FLOOR_A, fminf(allowedA(), target_ - 1.0f)) * 10.0f) / 10.0f;
+    log(now, "DBG EVT %lu regen-soft from=%.1f to=%.1f r=%.3f rise=%.1f ipk=%.1f\n", static_cast<unsigned long>(now),
+        target_, to, rEst_, epRiseV_, epPeakA_);
+    target_ = to;
+    raisePending_ = false;
+    resetPending_ = true;
+    resetToA_ = to;
+    adaptive_ = true;
+    adaptMs_ = now;
   }
 
   void log(uint32_t, const char *format, ...)
@@ -568,6 +660,10 @@ private:
   TripDetector trip_;
   uint32_t trips_ = 0;
   float iinMin_[2] = {0, 0}, vinMax_[2] = {0, 0};
+  // Resistance estimate and the soft fall-back (trackResistance, softFallback).
+  bool epActive_ = false, rKnown_ = false, adaptive_ = false;
+  uint32_t epLastMs_ = 0, adaptMs_ = 0;
+  float epPeakA_ = 0, epRiseV_ = 0, rEst_ = 0, resetToA_ = DefaultA;
   char lines_[MaxLines][MaxLine] = {};
   size_t head_ = 0, count_ = 0;
 };

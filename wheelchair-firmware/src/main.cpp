@@ -1117,10 +1117,12 @@ static void updateRegen(uint32_t now)
     if (out.read >= 0)
         vescMonitor.queueUrgent(in.ids[out.read], vescprobe::COMM_GET_MCCONF);
     if (out.resetField)
-        // To the 3 A fallback, not to the setting's 8.5 A start value: after a
-        // suspected battery trip it stays low until the next power-on or a
-        // deliberate raise. RAM only; the dashboard shows 3 A on its next read.
-        settings::regenLimit.set(common::REGEN_LIMIT_DEFAULT_A);
+        // The controller changed the limit itself: 3 A after a real trip, a
+        // silent VESC or a read-back mismatch (it stays there until the next
+        // power-on or a deliberate raise), or the soft fall-back / recovery
+        // value on a cold pack (regen_limit.h). RAM only; the dashboard shows
+        // it on its next read.
+        settings::regenLimit.set(out.resetToA);
     // DBG REGEN / regen-trip lines: queued, never dropped by a busy link.
     while (regenControl.hasLine() && telemetry::Telemetry::hasRoom(strlen(regenControl.line())))
     {

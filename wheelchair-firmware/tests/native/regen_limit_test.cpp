@@ -266,7 +266,7 @@ struct Rig
         }
         if (last.resetField)
         {
-            field = 3.0f;
+            field = last.resetToA;
             ++resets;
         }
         while (c.hasLine())
@@ -448,6 +448,76 @@ static void controller()
         r.tick();
         CHECK(r.last.send[0].due && r.last.send[1].due && r.field == 3.0f);
         CHECK(has(r.lines, "why=rise vmin2s=53.2"));
+    });
+    // 2026-12-05 11:13:36 on a cold pack: 17.0 A of regen, bus 53.3 -> 54.9 V, the
+    // pack still taking the charge. Raised to 8.5 A in the steps the setting allows.
+    const auto raisedTo85 = [](Rig &r) {
+        r.boot();
+        for (float a : {5.5f, 8.0f, 8.5f})
+        {
+            r.field = a;
+            r.run(1000);
+        }
+        r.in.vin[0] = r.in.vin[1] = 53.3f;
+        r.run(2500);
+    };
+    const auto coldStop = [](Rig &r, float perSideA, float peakV) {
+        r.in.disarmed = false;
+        r.in.iin[0] = r.in.iin[1] = -perSideA;
+        r.in.vin[0] = r.in.vin[1] = peakV;
+        r.run(300);
+        r.in.iin[0] = r.in.iin[1] = 0;
+        r.in.vin[0] = r.in.vin[1] = 53.3f;
+        r.run(1000);
+    };
+    test("rise trip at 8.5 A on a cold pack: down to what the resistance allows, not to 3 A", [raisedTo85, coldStop] {
+        Rig r;
+        raisedTo85(r);
+        CHECK(r.c.target() == 8.5f);
+        coldStop(r, 8.5f, 54.9f); // 1.6 V at 17 A = 0.094 ohm -> 1.2 V / 0.094 / 2 = 6.3 A
+        CHECK(r.c.trips() == 1 && has(r.lines, "why=rise"));
+        CHECK(has(r.lines, "regen-soft from=8.5 to=6.3 r=0.094"));
+        CHECK(fabsf(r.c.target() - 6.3f) < 0.01f && fabsf(r.field - 6.3f) < 0.01f);
+        CHECK(fabsf(r.vMin[0] + 6.3f) < 0.01f && fabsf(r.vMin[1] + 6.3f) < 0.01f);
+        r.in.disarmed = true; // stopped, nothing new measured: it stays where it is
+        r.run(30000);
+        CHECK(fabsf(r.c.target() - 6.3f) < 0.01f);
+    });
+    test("after a soft fall-back: stops on a warmer pack bring the limit back up in DISARM", [raisedTo85, coldStop] {
+        Rig r;
+        raisedTo85(r);
+        coldStop(r, 8.5f, 54.9f);
+        for (int i = 0; i < 4; ++i)
+            coldStop(r, 6.3f, 54.1f); // 0.8 V at 12.6 A = 0.063 ohm, as on 12/02
+        CHECK(fabsf(r.c.target() - 6.3f) < 0.01f); // not while riding
+        r.in.disarmed = true;
+        r.run(15000);
+        CHECK(r.c.target() == 8.5f && r.field == 8.5f && has(r.lines, "regen-recover from=6.3"));
+        CHECK(r.vMin[0] == -8.5f && r.vMin[1] == -8.5f);
+    });
+    test("a pack that really refuses charge: soft step first, then 3 A on the next trip; a hand-set limit is left alone",
+         [raisedTo85, coldStop] {
+        Rig r;
+        raisedTo85(r);
+        coldStop(r, 8.5f, 56.0f); // 2.7 V: far more than I*R
+        CHECK(r.c.target() == 5.5f);
+        r.run(2000);
+        coldStop(r, 5.5f, 56.0f);
+        CHECK(r.c.target() == 3.0f && r.field == 3.0f);
+        r.in.disarmed = true;
+        r.run(30000);
+        CHECK(r.c.target() == 3.0f); // no recovery from a real trip
+        Rig h;
+        raisedTo85(h);
+        coldStop(h, 8.5f, 54.9f);
+        h.in.disarmed = true;
+        h.field = 3.0f; // someone sets 3 A by hand for a test
+        h.run(1000);
+        for (int i = 0; i < 4; ++i)
+            coldStop(h, 3.0f, 53.7f);
+        h.in.disarmed = true;
+        h.run(30000);
+        CHECK(h.c.target() == 3.0f);
     });
     test("a VESC going silent while raised: fall back; when it's back at -3 A nothing more is sent to it", [] {
         Rig r;

@@ -285,7 +285,9 @@ namespace settings
                                      "moves the centre of pressure back toward the turn per m/s2 of sideways acceleration. "
                                      "0 = off. Steps of 0.05. Never saved.",
                                      "in per m/s2", false, /*persistent=*/false},
-                                    0.0f, 0.0f, brakecomp::MaxLateralGain);
+                                    // 0.235 = the 0.15 Mason called "feels great" (2026-12-05), which was set
+                                    // while the track width was still the 0.60 m guess: x 0.94 / 0.60.
+                                    0.235f, 0.0f, brakecomp::MaxLateralGain);
 
     ConfigField<float> wheelHoldBrakeGain(registry(), 124,
                                           {drive, "Wheel hold brake gain",

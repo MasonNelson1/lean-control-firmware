@@ -718,13 +718,13 @@ namespace
         assert(near(lateralAccelFor(1.85f, 2.15f, 0.5f), 1.2f, 1e-5f));
 
         // Through the compensator, from wheel RPM, with the estimated track width.
-        assert(brakecomp::TrackWidthEstimateM == 0.60f);
+        assert(brakecomp::TrackWidthEstimateM == 0.94f);
         Compensator comp;
         const float rpmPerMS = 60.0f / Circumference;
         comp.update({1.85f * rpmPerMS, 1, 1000}, {2.15f * rpmPerMS, 1, 1000}, Circumference, 1000, true, 0.0f);
-        assert(comp.valid() && near(comp.lateralAccel(), 1.0f, 1e-4f));
+        assert(comp.valid() && near(comp.lateralAccel(), 0.60f / 0.94f, 1e-4f));
         comp.update({2.15f * rpmPerMS, 2, 1020}, {1.85f * rpmPerMS, 2, 1020}, Circumference, 1020, true, 0.0f);
-        assert(near(comp.lateralAccel(), -1.0f, 1e-4f));
+        assert(near(comp.lateralAccel(), -0.60f / 0.94f, 1e-4f));
         comp.update({2.15f * rpmPerMS, 3, 1040}, {1.85f * rpmPerMS, 3, 1040}, Circumference, 1040, false, 0.0f);
         assert(comp.lateralAccel() == 0.0f);
     }
@@ -875,15 +875,15 @@ namespace
         assert(lateralShiftFor(0.1f, -4.0f, 0.1f) == 0.0f);
         assert(lateralShiftFor(0.1f, -4.0f, -2.0f) == 0.0f);
         // Turning right (lateral negative, body thrown left): x is moved right.
-        assert(near(lateralShiftFor(0.1f, -4.0f, 3.0f), 0.4f));
+        assert(near(lateralShiftFor(0.1f, -3.0f, 3.0f), 0.3f));
         // Turning left: x is moved left.
-        assert(near(lateralShiftFor(0.1f, 4.0f, 3.0f), -0.4f));
-        // A braked inside wheel reads 10 m/s^2: believed as 6, and the shift is capped.
-        assert(near(lateralShiftFor(0.1f, -10.0f, 3.0f), 0.6f));
+        assert(near(lateralShiftFor(0.1f, 3.0f, 3.0f), -0.3f));
+        // A braked inside wheel can read 10 m/s^2: believed as 3.8, and the shift is capped.
+        assert(near(lateralShiftFor(0.1f, -10.0f, 3.0f), 0.38f));
         assert(near(lateralShiftFor(0.4f, -10.0f, 3.0f), MaxLateralShiftIn));
         assert(near(lateralShiftFor(5.0f, 10.0f, 3.0f), -MaxLateralShiftIn)); // gain capped too
         // Same speed fade as the braking shift.
-        assert(near(lateralShiftFor(0.1f, -4.0f, 0.35f), 0.2f));
+        assert(near(lateralShiftFor(0.1f, -3.0f, 0.35f), 0.15f));
         // Applied only on the side the rider leans, growing over the first half inch.
         assert(near(lateralShiftApplied(0.4f, 1.5f), 0.4f));
         assert(near(lateralShiftApplied(0.4f, 0.25f), 0.2f));
@@ -901,7 +901,7 @@ namespace
             comp.update({110.0f, frames, t - (t % 20)}, {70.0f, frames, t - (t % 20)}, 1.89865f, t, true, 0.0f);
         }
         const float expected = lateralAccelFor(110.0f * 1.89865f / 60.0f, 70.0f * 1.89865f / 60.0f, TrackWidthEstimateM);
-        assert(expected < -5.0f && near(comp.lateralAccelFiltered(), expected));
+        assert(expected < -3.0f && near(comp.lateralAccelFiltered(), expected));
         assert(comp.lateralShift(0.0f) == 0.0f);
         assert(near(comp.lateralShift(0.1f), 0.1f * std::fmin(-expected, MaxBelievedLateral)));
         comp.update({110.0f, frames, 2000}, {70.0f, frames, 2000}, 1.89865f, 2005, false, 0.0f); // left LEAN

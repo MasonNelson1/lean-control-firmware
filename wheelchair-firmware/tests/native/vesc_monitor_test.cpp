@@ -470,8 +470,9 @@ int main()
       const Counts c = simulate(Answers, 20000, 30000, mon);
       assert(c.values[0] >= 49 && c.values[0] <= 51 && c.values[1] >= 49 && c.values[1] <= 51);
       assert(c.maxValuesGap[0] <= 206 && c.maxValuesGap[1] <= 206);
-      assert(c.imu[0] >= 495 && c.imu[0] <= 501 && c.imu[1] >= 495 && c.imu[1] <= 501);
-      assert(c.maxImuGap[0] <= 30 && c.maxImuGap[1] <= 30);
+      const int want = static_cast<int>(10000 / vescmon::IMU_FAST_MS); // polls per VESC in the 10 s counted
+      assert(c.imu[0] >= want - 5 && c.imu[0] <= want + 1 && c.imu[1] >= want - 5 && c.imu[1] <= want + 1);
+      assert(c.maxImuGap[0] <= vescmon::IMU_FAST_MS + 10 && c.maxImuGap[1] <= vescmon::IMU_FAST_MS + 10);
       assert(mon.imu(0).bad == 0 && mon.imu(1).bad == 0 && mon.side(0).bad == 0 && mon.side(1).bad == 0);
       assert(mon.imu(0).replies == static_cast<uint32_t>(c.imu[0]) && mon.imu(0).seq == mon.imu(0).replies);
       printf("IMU poll in LEAN: %d + %d polls in 10 s, longest gap %lu / %lu ms; values poll gap %lu / %lu ms\n",
@@ -486,7 +487,8 @@ int main()
       mon.setImuFast(true);
       const Counts c = simulate(Answers, 20000, 30000, mon, false, 7);
       assert(c.values[0] >= 49 && c.values[1] >= 49 && c.maxValuesGap[0] <= 215 && c.maxValuesGap[1] <= 215);
-      assert(c.imu[0] >= 300 && c.imu[1] >= 300);
+      const int slow = static_cast<int>(6000 / vescmon::IMU_FAST_MS);
+      assert(c.imu[0] >= slow && c.imu[1] >= slow);
       assert(mon.imu(0).bad == 0 && mon.side(0).bad == 0 && mon.side(1).bad == 0);
     }
     // Outside LEAN: 5 Hz per VESC.
@@ -499,7 +501,7 @@ int main()
       // Entering LEAN: the fast rate starts at once, not after the idle interval.
       mon.setImuFast(true);
       const Counts lean = simulate(Answers, 30000, 30100, mon);
-      assert(lean.imu[0] >= 4 && lean.imu[1] >= 4);
+      assert(lean.imu[0] >= 1 && lean.imu[1] >= 1); // 100 ms: the idle rate (200 ms) would give none
     }
     // The right VESC never answers IMU polls: 3 tries, then one every 2 s. The left keeps
     // its 50 Hz, the fault poll its 200 ms, and its GET_VALUES replies are not counted lost.
@@ -509,13 +511,13 @@ int main()
       mon.setImuFast(true);
       const Counts c = simulate(Silent, 20000, 30000, mon);
       assert(c.imu[1] >= 6 && c.imu[1] <= 9); // 3 at once, then about 5 more in 10 s
-      assert(c.imu[0] >= 490 && c.imu[0] <= 501);
+      assert(c.imu[0] >= static_cast<int>(10000 / vescmon::IMU_FAST_MS) - 10 && c.imu[0] <= static_cast<int>(10000 / vescmon::IMU_FAST_MS) + 1);
       assert(c.values[0] >= 48 && c.values[1] >= 48 && c.maxValuesGap[0] <= 240 && c.maxValuesGap[1] <= 240);
       assert(mon.imu(1).bad == static_cast<uint32_t>(c.imu[1]) && mon.imu(1).misses >= vescmon::IMU_MISS_LIMIT);
       assert(mon.side(0).bad == 0 && mon.side(1).bad == 0 && !mon.imu(1).have);
       // It starts answering: the next slow poll gets through, then it is back at 50 Hz.
       const Counts back = simulate(Answers, 30000, 40000, mon);
-      assert(back.imu[1] >= 390 && mon.imu(1).misses == 0 && mon.imu(1).have);
+      assert(back.imu[1] >= static_cast<int>(10000 / vescmon::IMU_FAST_MS) * 78 / 100 && mon.imu(1).misses == 0 && mon.imu(1).have);
     }
     // The right IMU is switched off (it answers, all zeros): every 2 s.
     {
@@ -523,7 +525,7 @@ int main()
       mon.enableImu(true);
       mon.setImuFast(true);
       const Counts c = simulate(Off, 20000, 30000, mon);
-      assert(c.imu[1] >= 5 && c.imu[1] <= 6 && c.imu[0] >= 490 && mon.imu(1).bad == 0 && mon.imu(1).off);
+      assert(c.imu[1] >= 5 && c.imu[1] <= 6 && c.imu[0] >= static_cast<int>(10000 / vescmon::IMU_FAST_MS) - 10 && mon.imu(1).bad == 0 && mon.imu(1).off);
       assert(mon.imu(1).have && !mon.imu(0).off);
     }
     // A regen read-back queued while IMU polls run goes out within one reply time.
@@ -532,7 +534,7 @@ int main()
       mon.enableImu(true);
       mon.setImuFast(true);
       const Counts c = simulate(Answers, 20000, 30000, mon, /*urgent=*/true);
-      assert(c.other == 1 && c.otherDelay <= 3 && c.values[0] >= 49 && c.imu[0] >= 490);
+      assert(c.other == 1 && c.otherDelay <= 3 && c.values[0] >= 49 && c.imu[0] >= static_cast<int>(10000 / vescmon::IMU_FAST_MS) - 10);
     }
     // enableImu(false) stops the polling at once.
     {

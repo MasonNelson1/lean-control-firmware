@@ -104,7 +104,11 @@ constexpr float MaxTurnFade = 0.9f;
 // ("Measure track width"). Used only for the lateral acceleration logged in
 // DBG BLC, never for control; that number scales as 1/this, so correct it here
 // once someone puts a tape measure on the chair.
-constexpr float TrackWidthEstimateM = 0.60f;
+// MEASURED 2026-12-05 (Charles, rider seated, tape on the floor between the
+// centres of the two contact patches): 37 in = 0.94 m. The 0.60 m guess used
+// until then overstated every lateral acceleration and wheel-speed yaw rate
+// logged before this by 1.57x. The name is kept: tools and tests refer to it.
+constexpr float TrackWidthEstimateM = 0.94f;
 
 // One wheel as the VESC last reported it: wheel RPM (forward positive), the
 // count of STATUS_1 frames so far (it changes when a new one arrives) and when
@@ -185,7 +189,9 @@ inline float lateralAccelFor(float leftMS, float rightMS, float trackM)
 //    can keep a turn the rider is holding, never start or hold one for them;
 //  - only rolling forward, with the same speed fade as the braking shift.
 constexpr float MaxLateralShiftIn = 0.75f;
-constexpr float MaxBelievedLateral = 6.0f;
+// 3.8 on the measured 0.94 m track is the 6.0 this was ridden with on the old
+// 0.60 m guess (court 2026-12-05), so the cap acts where it did.
+constexpr float MaxBelievedLateral = 3.8f;
 constexpr float LateralFullLeanIn = 0.5f;
 // Upper limit of the setting, inches per m/s^2. First estimate from the logged
 // circle: x swung about 1.7 in while the lateral acceleration swung about 8.

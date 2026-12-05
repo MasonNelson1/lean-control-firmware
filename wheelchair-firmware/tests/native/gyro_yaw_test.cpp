@@ -85,7 +85,7 @@ int main()
     {
         using gyroyaw::yawFromWheels;
         // Right wheel faster: turning left, positive. 0.6 m/s difference over a 0.60 m track = 1 rad/s.
-        assert(near(yawFromWheels(1.0f, 1.6f, brakecomp::TrackWidthEstimateM), 1.0f, 1e-6f));
+        assert(near(yawFromWheels(1.0f, 1.6f, 0.60f), 1.0f, 1e-6f));
         assert(yawFromWheels(1.6f, 1.0f, 0.60f) < 0.0f);
         assert(yawFromWheels(2.0f, 2.0f, 0.60f) == 0.0f);
         // Spinning on the spot to the left: left wheel backwards, right forwards.

@@ -54,7 +54,12 @@ constexpr uint32_t REPLY_WAIT_MS = 150;
 //    a stalled loop (272 ms before). The longest loop logged is 121 ms, during a
 //    settings save, which only happens in DISARM; hence the slower idle rate.
 // Faster than this buys nothing: the line it feeds goes out at 20 Hz.
-constexpr uint32_t IMU_FAST_MS = 20;
+// 50 ms (20 Hz per VESC), not the 20 ms this was first written and simulated
+// with: the first flash went onto a chair that had just been tuned to feel
+// right, and 40 polls a second load the bus and the request slot far less than
+// 100. The bus and queue figures above are for 20 ms. Raise it once a ride has
+// shown canTxFail and loopMax (DBG SYS) unchanged.
+constexpr uint32_t IMU_FAST_MS = 50;
 // Outside LEAN: 5 Hz per VESC, enough to keep the gravity direction and the gyro
 // offset current while the chair stands still (gyro_yaw.h), at 1.6% of the bus.
 constexpr uint32_t IMU_IDLE_MS = 200;

@@ -94,7 +94,7 @@ constexpr float LEAN_TURN_MAX_RATE_RPM_S = 120.0f; // 400 at first; 120 is where
 //    behind. Too much feeds itself (speeding up reads as "go faster"), so raise
 //    it from 0.1 in small steps. LAUNCH_COMP_MAX_ACCEL caps what it acts on.
 constexpr float LEAN_FILTER_TAU_S = 0.0f; // off: 0.06 made the rocking bigger (0.34 -> 0.80 in, ride of 20:57)
-constexpr float LAUNCH_COMP_DEFAULT = 0.3f; // in per m/s^2: 0.2 ridden from 21:32 with no surge, 0.3 from 21:52
+constexpr float LAUNCH_COMP_DEFAULT = 0.2f; // in per m/s^2: 0.2 ridden from 21:32 on 12/02 with no surge (the ride Mason liked) and all of 2026-12-05; 0.3 from 21:52 on 12/02 never had a clean ride
 // Defaults of two saved settings, as the chair stood at the end of 2026-12-02
 // (E16), so that a fresh Teensy or a "restore defaults" gives the same chair:
 //  - Braking lean compensation 0.1 in per m/s^2. 0.3 braked the chair to a stop

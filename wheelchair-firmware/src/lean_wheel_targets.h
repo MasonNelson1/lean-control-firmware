@@ -47,8 +47,10 @@ struct Wheels
 // left/right: the lean command's wheel speeds, RPM (fractions of MAX_SPEED
 // already multiplied out). measuredMean: mean of the two measured wheel speeds,
 // RPM. capRpm: the speed knob's cap, RPM (> 0). carryFraction: the "Turn carry
-// speed" setting, 0 = the rule as it was on 2026-12-02.
-inline Wheels shape(float left, float right, float measuredMean, float capRpm, float carryFraction = 0.0f)
+// speed" setting, 0 = the rule as it was on 2026-12-02. pivotHoldRpm: the "Crawl
+// pivot speed" setting, 0 = the pivot allowance fades from standstill as before.
+inline Wheels shape(float left, float right, float measuredMean, float capRpm, float carryFraction = 0.0f,
+                    float pivotHoldRpm = 0.0f)
 {
     float forward = 0.5f * (left + right);
     float half = 0.5f * (left - right);
@@ -91,7 +93,19 @@ inline Wheels shape(float left, float right, float measuredMean, float capRpm, f
             forward = measuredMean >= 0.0f ? carry : -carry;
     }
     const float rolling = std::fmax(std::fabs(forward), std::fabs(measuredMean));
-    const float pivot = common::LEAN_PIVOT_RPM * std::fmax(0.0f, 1.0f - rolling / common::LEAN_PIVOT_FADE_RPM);
+    // Crawl pivot speed (Mason, court 2026-12-05 13:40): standing still a full
+    // side lean spun the chair at 165-180 deg/s and felt right; crawling forward
+    // at 15-23 RPM the same lean got 90-110, because the allowance had already
+    // faded (10 RPM left at 20 RPM of rolling) and the turn was cut to forward +
+    // 10. "Too slow when crawling forward." With the setting above 0 the whole
+    // allowance is kept up to that rolling speed and then fades to nothing over
+    // LEAN_PIVOT_HOLD_FADE_RPM, never ending below LEAN_PIVOT_FADE_RPM. At and
+    // above that end speed nothing changes: the turning tuned at speed on
+    // 12/02 and 12/05 keeps the rule it was tuned with.
+    const float hold = std::fmax(0.0f, pivotHoldRpm);
+    const float fadeEnd = std::fmax(common::LEAN_PIVOT_FADE_RPM, hold + common::LEAN_PIVOT_HOLD_FADE_RPM);
+    const float pivot = common::LEAN_PIVOT_RPM *
+                        std::fmax(0.0f, std::fmin(1.0f, (fadeEnd - rolling) / (fadeEnd - hold)));
     const float maxHalf = std::fabs(forward) + pivot;
     if (half > maxHalf)
         half = maxHalf;

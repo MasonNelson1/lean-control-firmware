@@ -295,7 +295,15 @@ namespace settings
                                        "Fraction of the measured speed the chair keeps when the rider leans sideways with "
                                        "little forward lean. 0 = as before: it slows to what the turn needs. Never saved.",
                                        "", false, /*persistent=*/false},
-                                      0.0f, 0.0f, common::LEAN_CARRY_MAX_FRACTION);
+                                      // 0.8: ridden 2026-12-05 13:36, "slightly better", Charles: make it the default.
+                                      0.8f, 0.0f, common::LEAN_CARRY_MAX_FRACTION);
+    // Crawl pivot speed (lean_wheel_targets.h, 2026-12-05). 0 = as before.
+    ConfigField<float> crawlPivotSpeed(registry(), 127,
+                                       {lean, "Crawl pivot speed",
+                                        "Rolling speed up to which a side lean may still spin the chair as hard as at "
+                                        "standstill. 0 = as before: the spin fades as soon as the chair rolls. Never saved.",
+                                        "RPM", false, /*persistent=*/false},
+                                       0.0f, 0.0f, common::LEAN_PIVOT_HOLD_MAX_RPM);
 
     ConfigField<float> wheelHoldBrakeGain(registry(), 124,
                                           {drive, "Wheel hold brake gain",

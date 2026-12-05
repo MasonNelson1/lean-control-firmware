@@ -119,6 +119,11 @@ constexpr float LEAN_COAST_KEEP = 0.8f;
 // third of the most a side lean asks for at speed.
 constexpr float LEAN_CARRY_MAX_FRACTION = 0.95f;
 constexpr float LEAN_CARRY_FULL_HALF_RPM = 10.0f;
+// "Crawl pivot speed" setting (lean_wheel_targets.h, 2026-12-05): its top value,
+// and the rolling speed over which the allowance fades out above it. 17 + 15 =
+// 32 RPM is 1.0 m/s, below everything that was tuned at speed.
+constexpr float LEAN_PIVOT_HOLD_MAX_RPM = 30.0f;
+constexpr float LEAN_PIVOT_HOLD_FADE_RPM = 15.0f;
 constexpr float LEAN_PIVOT_FADE_RPM = 25.0f;
 //  - 2026-12-02 21:42 ride: in rolling turns the inside wheel was asked for 0 RPM
 //    and rolled at about 15, because 0.5 A/RPM x 15 RPM is only 7.5 A against a

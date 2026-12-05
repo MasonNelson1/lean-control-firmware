@@ -120,6 +120,22 @@ static void leanWheelTargets()
     w = shape(52.0f, -52.0f, 0.0f, cap3, 0.8f);
     near(w.left, 52.0f);
     near(w.right, -52.0f);
+    // Crawl pivot speed (2026-12-05). Crawling at 20 RPM, full side lean, no
+    // forward lean. Setting 0: forward 16 (0.8 x 20), allowance 52 x (1 - 20/25).
+    w = shape(52.0f, -52.0f, 20.0f, cap3, 0.8f);
+    near(0.5f * (w.left - w.right), 16.0f + 10.4f);
+    // Setting 20: the whole allowance at 20 RPM, so the full spin asked arrives.
+    w = shape(52.0f, -52.0f, 20.0f, cap3, 0.8f, 20.0f);
+    near(0.5f * (w.left - w.right), 52.0f);
+    // It fades out over the next 15 RPM and is gone at 35: as with the setting at 0.
+    w = shape(52.0f, -52.0f, 35.0f, cap3, 0.8f, 20.0f);
+    const auto before = shape(52.0f, -52.0f, 35.0f, cap3, 0.8f);
+    near(w.left, before.left);
+    near(w.right, before.right);
+    w = shape(90.0f, 30.0f, 85.0f, cap3, 0.8f, 20.0f); // a turn at speed: the same as with it at 0
+    const auto fast = shape(90.0f, 30.0f, 85.0f, cap3, 0.8f);
+    near(w.left, fast.left);
+    near(w.right, fast.right);
     // Straight ahead is untouched under the cap, and capped above it.
     w = shape(60.0f, 60.0f, 55.0f, cap3);
     near(w.left, 60.0f);

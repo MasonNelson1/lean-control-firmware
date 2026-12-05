@@ -100,6 +100,26 @@ static void leanWheelTargets()
     auto w = shape(52.0f, -52.0f, 0.0f, cap3);
     near(w.left, 52.0f);
     near(w.right, -52.0f);
+    // Turn carry speed (2026-12-05). A full side lean at speed with almost no
+    // forward lean: 6 RPM forward, 29 RPM half difference, rolling at 85.
+    // Setting 0: forward held at the half difference, inside wheel asked to stop.
+    w = shape(6.0f + 29.0f, 6.0f - 29.0f, 85.0f, cap3);
+    near(w.left, 58.0f);
+    near(w.right, 0.0f);
+    // Setting 0.8: forward held at 0.8 x 85 = 68, the same turn on top of it.
+    w = shape(6.0f + 29.0f, 6.0f - 29.0f, 85.0f, cap3, 0.8f);
+    near(w.left, 97.0f);
+    near(w.right, 39.0f);
+    // A trace of side lean (2 RPM of half difference) brings in a fifth of it.
+    w = shape(6.0f + 2.0f, 6.0f - 2.0f, 85.0f, cap3, 0.8f);
+    near(0.5f * (w.left + w.right), 0.8f * 85.0f * 0.2f);
+    // Leaning back is not carried: the chair brakes as asked.
+    w = shape(-20.0f + 29.0f, -20.0f - 29.0f, 85.0f, cap3, 0.8f);
+    near(0.5f * (w.left + w.right), -20.0f);
+    // Standing still it changes nothing.
+    w = shape(52.0f, -52.0f, 0.0f, cap3, 0.8f);
+    near(w.left, 52.0f);
+    near(w.right, -52.0f);
     // Straight ahead is untouched under the cap, and capped above it.
     w = shape(60.0f, 60.0f, 55.0f, cap3);
     near(w.left, 60.0f);

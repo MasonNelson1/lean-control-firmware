@@ -46,8 +46,9 @@ struct Wheels
 
 // left/right: the lean command's wheel speeds, RPM (fractions of MAX_SPEED
 // already multiplied out). measuredMean: mean of the two measured wheel speeds,
-// RPM. capRpm: the speed knob's cap, RPM (> 0).
-inline Wheels shape(float left, float right, float measuredMean, float capRpm)
+// RPM. capRpm: the speed knob's cap, RPM (> 0). carryFraction: the "Turn carry
+// speed" setting, 0 = the rule as it was on 2026-12-02.
+inline Wheels shape(float left, float right, float measuredMean, float capRpm, float carryFraction = 0.0f)
 {
     float forward = 0.5f * (left + right);
     float half = 0.5f * (left - right);
@@ -65,7 +66,27 @@ inline Wheels shape(float left, float right, float measuredMean, float capRpm)
     // tightens into a spin instead of circling for ever.
     if (forward * measuredMean >= 0.0f)
     {
-        const float carry = std::fmin(std::fabs(half), common::LEAN_COAST_KEEP * std::fabs(measuredMean));
+        float carry = std::fmin(std::fabs(half), common::LEAN_COAST_KEEP * std::fabs(measuredMean));
+        // Fast turns (Caleb, court 2026-12-05). At speed the turn is tame: the
+        // most half difference a full side lean asks for is about 29 RPM. So
+        // "what the turn needs" held the forward part at 29 RPM with the chair
+        // rolling at 85-100, and the rule below then put the inside wheel at
+        // forward - half = 0: a hard brake on a wheel doing 70 RPM, every time
+        // the rider's forward lean dipped while he tightened a wide turn (logged
+        // 12:39: mean target 33 RPM against 85 rolling, inside wheel asked for 5
+        // against 69). The chair lurched, his body pitched forward, the forward
+        // lean came back, and it repeated every 0.6 s. With the setting above 0
+        // the forward part is instead held at that fraction of the MEASURED
+        // speed, coming in over the first LEAN_CARRY_FULL_HALF_RPM of turn so a
+        // trace of side lean does not switch it on. Below 1 it still never
+        // speeds the chair up and still loses speed through the turn, steadily
+        // instead of at once. Leaning back ends it as before (the test above).
+        if (carryFraction > 0.0f)
+        {
+            const float held = std::fmin(carryFraction, common::LEAN_CARRY_MAX_FRACTION) * std::fabs(measuredMean) *
+                               std::fmin(std::fabs(half) / common::LEAN_CARRY_FULL_HALF_RPM, 1.0f);
+            carry = std::fmax(carry, held);
+        }
         if (std::fabs(forward) < carry)
             forward = measuredMean >= 0.0f ? carry : -carry;
     }

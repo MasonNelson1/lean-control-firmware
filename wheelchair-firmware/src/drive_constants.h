@@ -114,6 +114,11 @@ constexpr float LEAN_PIVOT_RPM = 52.0f;
 // under the wheels, so the speed loop brakes gently and the chair loses speed
 // through the turn the way a coasting chair does. A first guess.
 constexpr float LEAN_COAST_KEEP = 0.8f;
+// "Turn carry speed" setting (lean_wheel_targets.h, 2026-12-05): its top value,
+// and the half difference (RPM) by which the hold is fully in. 10 RPM is a
+// third of the most a side lean asks for at speed.
+constexpr float LEAN_CARRY_MAX_FRACTION = 0.95f;
+constexpr float LEAN_CARRY_FULL_HALF_RPM = 10.0f;
 constexpr float LEAN_PIVOT_FADE_RPM = 25.0f;
 //  - 2026-12-02 21:42 ride: in rolling turns the inside wheel was asked for 0 RPM
 //    and rolled at about 15, because 0.5 A/RPM x 15 RPM is only 7.5 A against a

@@ -197,7 +197,7 @@ void setMotorPower(double left, double right, float dt, bool knobCapsOnly = fals
             0.5f * (measuredMotors[0].erpm + measuredMotors[1].erpm) / VESC_ERPM_PER_WHEEL_RPM;
         const leantargets::Wheels w = leantargets::shape(constrain(left, -1.0f, 1.0f) * fullRPM,
                                                          constrain(right, -1.0f, 1.0f) * fullRPM, measuredMeanRPM,
-                                                         fmaxf(capRPM, 1.0f));
+                                                         fmaxf(capRPM, 1.0f), settings::turnCarrySpeed.get());
         leftTargetRPM = w.left;
         rightTargetRPM = w.right;
     }

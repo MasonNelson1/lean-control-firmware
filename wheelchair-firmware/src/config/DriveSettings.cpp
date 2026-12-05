@@ -289,6 +289,14 @@ namespace settings
                                     // while the track width was still the 0.60 m guess: x 0.94 / 0.60.
                                     0.235f, 0.0f, brakecomp::MaxLateralGain);
 
+    // Turn carry speed (lean_wheel_targets.h, 2026-12-05). 0 = the 12/02 rule.
+    ConfigField<float> turnCarrySpeed(registry(), 126,
+                                      {lean, "Turn carry speed",
+                                       "Fraction of the measured speed the chair keeps when the rider leans sideways with "
+                                       "little forward lean. 0 = as before: it slows to what the turn needs. Never saved.",
+                                       "", false, /*persistent=*/false},
+                                      0.0f, 0.0f, common::LEAN_CARRY_MAX_FRACTION);
+
     ConfigField<float> wheelHoldBrakeGain(registry(), 124,
                                           {drive, "Wheel hold brake gain",
                                            "How hard a held wheel is braked per RPM it is away from what the rider asked "

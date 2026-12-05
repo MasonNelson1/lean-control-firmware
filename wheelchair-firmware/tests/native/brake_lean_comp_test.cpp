@@ -75,6 +75,31 @@ namespace
         }
     };
 
+    // Each wheel's own acceleration (wheelAccel, for DBG SLIP): the two are
+    // filtered separately, and accel() is their mean.
+    void perWheelAcceleration()
+    {
+        Compensator comp;
+        WheelStatus left{}, right{};
+        const float rpmPerMS = 60.0f / Circumference;
+        // The left wheel holds 2 m/s; the right speeds up at 3 m/s² (it has broken loose).
+        float rightSpeed = 2.0f;
+        uint32_t now = 1000;
+        for (int i = 0; i < 100; ++i)
+        {
+            now += 20;
+            rightSpeed += 3.0f * 0.02f;
+            left = {2.0f * rpmPerMS, left.frames + 1, now};
+            right = {rightSpeed * rpmPerMS, right.frames + 1, now};
+            comp.update(left, right, Circumference, now, true, 0.0f);
+        }
+        assert(near(comp.wheelAccel(0), 0.0f, 0.01f) && near(comp.wheelAccel(1), 3.0f, 0.05f));
+        assert(near(comp.accel(), 0.5f * (comp.wheelAccel(0) + comp.wheelAccel(1)), 1e-6f));
+        // Outside LEAN it starts over, like the rest of the estimate.
+        comp.update(left, right, Circumference, now + 5, false, 0.0f);
+        assert(comp.wheelAccel(0) == 0.0f && comp.wheelAccel(1) == 0.0f);
+    }
+
     void shiftMath()
     {
         // gain x deceleration at speed; nothing when speeding up, reversing or slow.
@@ -896,6 +921,7 @@ int main()
     theSetting();
     throughLeanDriveMode();
     plusLayoutIgnoresIt();
+    perWheelAcceleration();
     puts("Braking lean compensation: estimate, shift, fade, stale, setting and LeanDriveMode tests passed");
     levelCurve();
     levelRisesFastAndFallsSlowly();

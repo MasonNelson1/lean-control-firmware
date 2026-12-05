@@ -28,6 +28,16 @@ Tables (SQLite, in memory, rebuilt on every call):
          right, toward +x), x (CoP x as measured, inches, positive right), level (0..1, how hard
          the chair is braking; the turn is scaled by 1 - "Braking turn fade" x level).
          alat/x/level are NULL on firmware before 2026-12-01 late evening
+  slip   20 Hz 'DBG SLIP' lines (wheel-slip log, firmware 2026-12-05+; LEAN, only while rolling):
+         s, host_time, time_ms, yawWheels (turn rate the wheel speeds imply, rad/s: (right - left
+         wheel speed) / an ESTIMATED 0.60 m track width; positive = turning toward the rider's
+         left), yawGyroL, yawGyroR (turn rate about the vertical measured by the left / right
+         VESC's IMU, rad/s, same sign; NULL = no usable sample. The sign of each is NOT yet
+         confirmed on the chair: check it against yawWheels in a gentle turn before trusting it),
+         ageL, ageR (ms since that VESC's IMU sample, -1 = never answered; climbing to 2000 with
+         a NULL yaw = that IMU is switched off in the VESC), accL, accR (each wheel's own
+         acceleration, m/s², 90 ms low-pass), curL, curR (motor current, A).
+         Slip = yawWheels - yawGyro: a wheel that spins or locks moves yawWheels, not the gyro
   vesc   1 Hz 'DBG VESC' per VESC, from the CAN status frames: s, id, age (ms since any status
          frame, -1 never), frames, erpm, current, duty, fetC, vin, motC, iin (input current),
          ipk/iinpk (largest motor/input current since the previous line, signed), ah/ahc, wh/whc
@@ -82,6 +92,9 @@ CORNER = re.compile(r"^DBG CORNER neutral=(\S+)/(\S+) passive=(\S+)/(\S+) dead=(
 RAWR = re.compile(r"^DBG R (\d+) (-?\d+) (-?\d+) (-?\d+) (-?\d+)$")
 COP = re.compile(r"^DBG COP (\d+) (\S+) (\S+) (\S+) (\S+) (\S+)$")
 BLC = re.compile(r"^DBG BLC (\d+) (\S+) (\S+) (\S+) (\S+)(?: (\S+) (\S+) (\S+))?$")  # alat x level: newer firmware
+# Every field has to look like a number: a line the radio cut short or ran into the next is not a row.
+SLIP = re.compile(r"^DBG SLIP (\d+)" + r" (-?(?:\d+\.\d\d|nan))" * 3 + r" (-?\d+) (-?\d+)"
+                  + r" (-?\d+\.\d\d)" * 2 + r" (-?\d+\.\d)" * 2 + "$")
 MOTOR = re.compile(r"^DBG M (\d+)" + r" (\S+)" * 15 + r"(?: (\S+) (\S+))?$")  # vinL vinR: newer firmware
 EVT = re.compile(r"^DBG EVT (\d+) (\S+) ?(.*)$")
 
@@ -194,6 +207,8 @@ def load_lines(lines):
     db.execute("CREATE TABLE raw (s, host_time, time_ms, F, B, L, R)")
     db.execute("CREATE TABLE cop (s, host_time, time_ms, x, y, dx, dy, total)")
     db.execute("CREATE TABLE blc (s, host_time, time_ms, a, shift, y, yc, alat, x, level)")
+    db.execute("CREATE TABLE slip (s, host_time, time_ms, yawWheels, yawGyroL, yawGyroR, ageL, ageR, accL, accR, "
+               "curL, curR)")
     db.execute("CREATE TABLE motor (s, host_time, time_ms, curL, curR, dutyL, dutyR, iinL, iinR, pidL, pidR, "
                "accL, accR, rateL, rateR, intL, intR, lim, vinL, vinR)")
     db.execute("CREATE TABLE evt (s, host_time, time_ms, kind, detail)")
@@ -224,6 +239,10 @@ def load_lines(lines):
         if m:
             db.execute("INSERT INTO blc VALUES (?,?,?,?,?,?,?,?,?,?)",
                        [s, r[0]] + [None if g is None else num(g) for g in m.groups()])
+            continue
+        m = SLIP.match(text)
+        if m:
+            db.execute(f"INSERT INTO slip VALUES ({','.join('?' * 12)})", [s, r[0]] + [num(g) for g in m.groups()])
             continue
         m = CORNER.match(text)
         if m:

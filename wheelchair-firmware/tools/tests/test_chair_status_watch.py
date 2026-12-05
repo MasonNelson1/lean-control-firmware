@@ -127,6 +127,12 @@ class SplitTest(unittest.TestCase):
         self.assertTrue(cl.complete("DBG M 465402 0.0 0.0 0.000 0.000 0.0 0.0 0.0 0.0 0 0 0 0 0.0 0.0 0.00 53.3 53.4"))
         self.assertTrue(cl.complete("DBG M 465402 0.0 0.0 0.000 0.000 0.0 0.0 0.0 0.0 0 0 0 0 0.0 0.0 0.00"))
         self.assertFalse(cl.complete(".0 0 0 0 0 0.0 0.0 0.00 53.3 53.5"))
+        self.assertTrue(cl.complete("DBG SLIP 6000 -1.23 -1.20 -1.25 12 3 -0.50 2.35 14.2 -3.0"))
+        self.assertTrue(cl.complete("DBG SLIP 7000 0.50 nan nan -1 9999 0.00 0.00 0.0 0.0"))
+        self.assertFalse(cl.complete("DBG SLIP 7050 0.50 0.48 0.51 4 9 0.10 0."))
+        self.assertFalse(cl.complete("DBG SLIP 7050 0.50 0.48 0.51 4 9"))
+        self.assertEqual(cl.split("DBG SLIP 7100 0.50 0.48 0.51 4 9 0.1DBG R 7100 400 401 402 403"),
+                         [("DBG SLIP 7100 0.50 0.48 0.51 4 9 0.1", False), ("DBG R 7100 400 401 402 403", True)])
         self.assertTrue(cl.complete("DBG IO spd=4/2795/S prof=1/716/S btn=0000 pend=0 act=1 sel=LEAN cur=LEAN "
                                     "seated=1 gl=0/0/0/74446 glMaxUs=0/0/0/1 pr=4/0/3/5 bn=0/0/0/9 bd=0/0/0/74068 bl=0"))
         self.assertTrue(cl.complete("DBG IO spd=4/2796/S prof=1/716/S btn=0000 pend=0 act=1 sel=DISARM cur=DISARM "

@@ -288,6 +288,11 @@ public:
     // Lateral acceleration, m/s^2, positive = toward the rider's left
     // (lateralAccelFor). From the latest wheel speeds, unfiltered. Logging only.
     float lateralAccel() const { return lateral_; }
+    // One wheel's own acceleration, m/s^2 (0 = left, 1 = right), from its
+    // STATUS_1 frames with the same 90 ms low-pass; accel() is the mean of the
+    // two. Logging only (DBG SLIP): a wheel that breaks loose speeds up or slows
+    // down on its own.
+    float wheelAccel(int side) const { return wheel_[side].accel; }
     // The DBG BLC line goes out only while rolling, either way.
     bool moving() const { return valid_ && std::fabs(speed_) > FadeStartMS; }
 

@@ -22,7 +22,7 @@ from collections import OrderedDict
 import re
 
 # Summarised below instead of listed with the firmware messages.
-SUMMARISED = ("DBG R ", "DBG COP ", "DBG M ", "DBG VESC ", "DBG VVAL ", "DBG SYS ", "DBG IO ", "DBG VCONF ",
+SUMMARISED = ("DBG R ", "DBG COP ", "DBG BLC ", "DBG SLIP ", "DBG M ", "DBG VESC ", "DBG VVAL ", "DBG SYS ", "DBG IO ", "DBG VCONF ",
               "DBG VESCPROBE ", "DBG EVT ", "DBG BTN ")
 STATUS_NAMES = ("STATUS_1", "STATUS_2", "STATUS_3", "STATUS_4", "STATUS_5")
 

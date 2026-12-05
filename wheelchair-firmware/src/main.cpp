@@ -9,6 +9,7 @@
 #include "lean_wheel_targets.h"
 #include "turn_brake_hold.h"
 #include "brake_lean_comp.h"
+#include "gyro_yaw.h"
 #include "button_guard.h"
 #include "common.h"
 #include "driveModes/DriveMode.h"
@@ -164,6 +165,12 @@ static void idleStopGuards(uint32_t now)
 // Braking lean compensation (brake_lean_comp.h): deceleration from the wheel
 // speeds -> inches taken off the CoP's forward coordinate in LEAN.
 static brakecomp::Compensator brakeComp;
+
+// Wheel-slip log (gyro_yaw.h, 2026-12-05): the turn rate each VESC's IMU
+// measures, next to the one the wheel speeds imply. LOG ONLY. false stops the
+// IMU polling and the DBG SLIP line; nothing else changes either way.
+constexpr bool VESC_IMU_SLIP_LOG = true;
+static gyroyaw::Estimator gyroYaw[2]; // 0 = left VESC's IMU, 1 = right
 
 // knobCapsOnly (LEAN; Charles/Mason 2026-12-02): left/right are fractions of
 // MAX_SPEED and the speed knob only caps the top speed. Before this they were
@@ -1334,6 +1341,51 @@ static void publishInputsLine()
                                counts[2], counts[3], counts[4], static_cast<unsigned long>(lost));
 }
 
+// Every loop: hand each new VESC IMU reply to its yaw estimate. Whether the
+// chair is standing still (when gravity and the gyro offset are learned) comes
+// from the wheel speeds.
+static void updateGyroYaw(uint32_t now)
+{
+    static uint32_t taken[2] = {0, 0};
+    const VescStatus &l = measuredMotors[0], &r = measuredMotors[1];
+    const auto fresh = [now](const VescStatus &m) { return m.rpmFrames != 0 && now - m.lastRpmMs <= brakecomp::StaleMs; };
+    const bool still = gyroyaw::wheelsStill(l.erpm / VESC_ERPM_PER_WHEEL_RPM, r.erpm / VESC_ERPM_PER_WHEEL_RPM,
+                                            fresh(l) && fresh(r));
+    for (int i = 0; i < 2; ++i)
+    {
+        const vescmon::ImuSide &imu = vescMonitor.imu(i);
+        if (imu.seq == taken[i])
+            continue;
+        taken[i] = imu.seq;
+        gyroYaw[i].take(imu.imu.acc, imu.imu.gyro, imu.lastMs, still);
+    }
+}
+
+// 20 Hz DBG SLIP (format and fields: gyro_yaw.h formatSlipLine). The track width
+// is the same unmeasured 0.60 m estimate as DBG BLC's alat uses.
+//
+// It is the line that gives way. Rolling in LEAN the Teensy already wrote a
+// median 10.5 kB/s into the 11.5 kB/s Bluetooth UART (12/02 session: 8.0 kB/s
+// of 20 Hz and 1 Hz lines, the rest DBG BTN glitch lines, which hold back when
+// the buffer is filling). This adds about 1.1 kB/s. So it goes out after every
+// other line of the tick, and only if it fits what is left of the TX buffer: it
+// can never be the reason a telemetry row or DBG M is dropped. A skipped line is
+// not counted in DBG SYS drop=, which keeps meaning "a line that matters was
+// lost"; a gap shows as a missing 50 ms step in its own <ms> column.
+static void publishSlipLine(uint32_t now)
+{
+    const float metresPerSecondPerRpm = settings::wheelCircumference.get() / 60.0f / VESC_ERPM_PER_WHEEL_RPM;
+    const VescStatus &l = measuredMotors[0], &r = measuredMotors[1];
+    char line[96];
+    gyroyaw::formatSlipLine(line, sizeof(line), now,
+                            gyroyaw::yawFromWheels(l.erpm * metresPerSecondPerRpm, r.erpm * metresPerSecondPerRpm,
+                                                   brakecomp::TrackWidthEstimateM),
+                            gyroYaw[0].yaw(now), gyroYaw[1].yaw(now), gyroYaw[0].ageMs(now), gyroYaw[1].ageMs(now),
+                            brakeComp.wheelAccel(0), brakeComp.wheelAccel(1), l.current, r.current);
+    if (telemetry::Telemetry::hasRoom(strlen(line)))
+        telemetry::Telemetry::logf("%s", line);
+}
+
 // Once-a-second lines go out on their own 20 Hz tick (slot = tick % 20) so no
 // tick sends more than ≈ 500 bytes. Sent together (≈ 700 bytes in one burst)
 // the HC-06 lost the tail of the burst: in the 2026-11-22 tap the last line of
@@ -1439,6 +1491,11 @@ static void publishTelemetry()
     frame.right = feedback(measuredMotors[1]);
     frame.boostCurrent = assistBoostCurrent;
     telemetryOutput.publish(frame);
+    // 20 Hz wheel-slip log, under the same condition as DBG BLC (LEAN, rolling;
+    // on either sensor layout, it needs no centre of pressure). Last in the tick
+    // on purpose, see publishSlipLine.
+    if (VESC_IMU_SLIP_LOG && modeState.current() == LEAN && brakeComp.moving())
+        publishSlipLine(now);
 }
 
 void loop()
@@ -1500,6 +1557,7 @@ void loop()
             probeReply.done = false;
         }
     }
+    updateGyroYaw(millis());
     vescMonitor.flushFaults(); // a DBG VFAULT goes out as soon as there is room
     // DBG BENCH lines likewise: queued, never dropped by a busy link.
     while (benchRoutine.hasLine() && telemetry::Telemetry::hasRoom(strlen(benchRoutine.line())))
@@ -1528,6 +1586,9 @@ void loop()
         vescPatcher.flushLog();
         if (vescPatcher.takeWritten())
             settingsFlashUntil = millis() + SETTINGS_FLASH_MS; // the four-LED blink: a VESC setting landed
+        // IMU polls for the slip log: 50 Hz per VESC in LEAN, 5 Hz otherwise.
+        vescMonitor.enableImu(VESC_IMU_SLIP_LOG);
+        vescMonitor.setImuFast(modeState.current() == LEAN);
         vescMonitor.update(can1, millis(), motors.leftId, motors.rightId, !vescJobActive());
     }
     updateDrive();

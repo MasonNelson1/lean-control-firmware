@@ -113,6 +113,28 @@ class ChairToolsTest(unittest.TestCase):
                           (6050, -2.01, 1.05, 1.23, 0.18, -0.37, -0.42, 1.0),
                           (6100, -1.0, 0.0, None, None, 0.25, None, 0.0)])
 
+    def test_slip_table(self):
+        # DBG SLIP <ms> yawWheels yawGyroL yawGyroR ageL ageR accL accR curL curR, as
+        # gyroyaw::formatSlipLine prints it (tests/native/gyro_yaw_test.cpp checks
+        # the same strings).
+        lines = [HEADER,
+                 "12:00:00.000,DBG SLIP 6000 -1.23 -1.20 -1.25 12 3 -0.50 2.35 14.2 -3.0",
+                 # No gyro: the left VESC never answered, the right one's IMU is off.
+                 "12:00:00.050,DBG SLIP 7000 0.50 nan nan -1 1850 0.00 0.00 0.0 0.0",
+                 # Clipped on the radio, and run into the next line: not rows.
+                 "12:00:00.100,DBG SLIP 7050 0.50 0.48 0.51 4 9 0.10 0.",
+                 "12:00:00.150,DBG SLIP 7100 0.50 0.48 0.51 4 9 0.1DBG R 7100 400 401 402 403",
+                 "12:00:00.200,DBG SLIP 7150 0.50 0.48 0.5 4 9 0.10 0.20 1.0 2.0"]
+        db = chair_sql.load_lines(lines)
+        self.assertEqual(db.execute("SELECT time_ms, yawWheels, yawGyroL, yawGyroR, ageL, ageR, accL, accR, curL, curR "
+                                    "FROM slip ORDER BY s").fetchall(),
+                         [(6000, -1.23, -1.2, -1.25, 12, 3, -0.5, 2.35, 14.2, -3.0),
+                          (7000, 0.5, None, None, -1, 1850, 0.0, 0.0, 0.0, 0.0)])
+        # Whole lines stay out of the text table; the damaged ones are kept there.
+        self.assertEqual(db.execute("SELECT COUNT(*) FROM msg WHERE text LIKE 'DBG SLIP %'").fetchone(), (3,))
+        # The existing braking line is untouched by the new one.
+        self.assertEqual(db.execute("SELECT COUNT(*) FROM blc").fetchone(), (0,))
+
     def test_summary_shows_vesc_health(self):
         chair_summary.PATH = self.path
         out = io.StringIO()

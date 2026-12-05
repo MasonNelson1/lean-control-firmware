@@ -58,6 +58,7 @@ TEXT_STARTS = ("DBG ", "TAP ", "DYNAMIC_GAINS ", "Mode: ", "Setup successful", "
 ENDS = {
     "R": re.compile(r"^DBG R \d+ -?\d+ -?\d+ -?\d+ -?\d+$"),
     "COP": re.compile(r"^DBG COP \d+( \S+){5}$"),
+    "SLIP": re.compile(r"^DBG SLIP \d+( -?(?:\d+\.\d\d|nan)){3}( -?\d+){2}( -?\d+\.\d\d){2}( -?\d+\.\d){2}$"),
     "M": re.compile(r"^DBG M \d+( -?(?:[\d.]+|nan)){15}( -?(?:[\d.]+|nan)){0,2}$"),
     "VESC": re.compile(r" side=[LR]$"), "VVAL": re.compile(r" side=[LR]$"), "VFAULT": re.compile(r" side=[LR]$"),
     "SYS": re.compile(r" cfg=\d+$"), "BATT": re.compile(r" trips=\d+$"),

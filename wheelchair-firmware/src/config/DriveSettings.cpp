@@ -303,7 +303,11 @@ namespace settings
                                         "Rolling speed up to which a far side lean with little forward lean pivots the "
                                         "chair, wheels going opposite ways. 0 = as before. Never saved.",
                                         "RPM", false, /*persistent=*/false},
-                                       0.0f, 0.0f, common::LEAN_PIVOT_HOLD_MAX_RPM);
+                                       // 17 at power-on (2026-12-05 14:30): the ride of 14:22 was meant to
+                                       // test the pivot and had it OFF, because a profile selection 2.5 min
+                                       // after boot put every unsaved setting back to its default. Sent by
+                                       // hand it does not survive that; as the default it does.
+                                       17.0f, 0.0f, common::LEAN_PIVOT_HOLD_MAX_RPM);
     ConfigField<float> pivotSpinSpeed(registry(), 128,
                                       {lean, "Pivot spin speed",
                                        "Each wheel's speed in a pivot turn at full side lean. 52 = the same as a spin "

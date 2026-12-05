@@ -1225,7 +1225,15 @@ static void replyToConfiguration()
     // Configuration writes are permitted only while the current mode is DISARM.
     // Only successful runtime mutations require refreshing derived settings.
     const uint32_t revision = settings::protocol.revision();
-    const size_t length = settings::protocol.reply(response, modeState.current() == DISARM);
+    // Also in LEAN, moving or not (Charles, court 2026-12-05 14:35: "you should
+    // write over bluetooth while he is riding, it is fine, we will know when you
+    // are doing it"). Going to DISARM for every change, then LEAN and calibrating
+    // again, cost a minute a time. The new value takes effect on the next control
+    // tick through the same smoothers as the lean itself. Other modes refuse as
+    // before, and saving to EEPROM (which stalls the loop for up to 121 ms) still
+    // waits for DISARM, see loop().
+    const bool writable = modeState.current() == DISARM || modeState.current() == LEAN;
+    const size_t length = settings::protocol.reply(response, writable);
     if (settings::protocol.revision() != revision)
     {
         applyRuntimeSettings();

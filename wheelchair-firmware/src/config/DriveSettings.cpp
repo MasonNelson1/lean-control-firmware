@@ -300,18 +300,21 @@ namespace settings
     // Crawl pivot speed (lean_wheel_targets.h, 2026-12-05). 0 = as before.
     ConfigField<float> crawlPivotSpeed(registry(), 127,
                                        {lean, "Crawl pivot speed",
-                                        "Rolling speed up to which a far side lean with little forward lean pivots the "
-                                        "chair, wheels going opposite ways. 0 = as before. Never saved.",
+                                        "Rolling speed up to which the inside wheel may run backward in a turn, so slow "
+                                        "turns pivot about the chair. 0 = as on 12/02. Never saved.",
                                         "RPM", false, /*persistent=*/false},
                                        // 17 at power-on (2026-12-05 14:30): the ride of 14:22 was meant to
                                        // test the pivot and had it OFF, because a profile selection 2.5 min
                                        // after boot put every unsaved setting back to its default. Sent by
                                        // hand it does not survive that; as the default it does.
-                                       17.0f, 0.0f, common::LEAN_PIVOT_HOLD_MAX_RPM);
+                                       // 45 with the continuous rule of 14:50 (lean_wheel_targets.h): the whole asked turn
+                                       // is allowed up to 1.4 m/s. Above about 1.6 m/s the turn asked is smaller
+                                       // than the forward part anyway, so nothing changes there.
+                                       45.0f, 0.0f, common::LEAN_PIVOT_HOLD_MAX_RPM);
     ConfigField<float> pivotSpinSpeed(registry(), 128,
                                       {lean, "Pivot spin speed",
-                                       "Each wheel's speed in a pivot turn at full side lean. 52 = the same as a spin "
-                                       "from standstill. Only used while Crawl pivot speed is above 0. Never saved.",
+                                       "Each wheel's speed in a spin at full side lean and low speed. 52 = no extra. "
+                                       "Smaller leans are not changed. Never saved.",
                                        "RPM", false, /*persistent=*/false},
                                       common::LEAN_PIVOT_SPIN_DEFAULT_RPM, 30.0f, 90.0f);
     ConfigField<float> pivotTurnRate(registry(), 129,

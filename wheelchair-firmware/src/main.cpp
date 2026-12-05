@@ -379,11 +379,105 @@ static void saveSettingsToActiveProfile(const char *why)
     settingsFlashUntil = millis() + SETTINGS_FLASH_MS; // the four-LED blink: saved
 }
 
+// Live tuning store (Charles, court 2026-12-05 15:00: "every time we make a
+// change to the config it needs to save to the Teensy; if we power cycle it
+// must not reset"). The profile slots are full (408 of 415 bytes), so the
+// settings added since 2026-12-02 were RAM only: a restart, and a profile
+// selection, put them back to their defaults. At 14:22 that switched a feature
+// off under a ride that was meant to test it.
+//
+// They now have their own small block in the EEPROM bytes between the profile
+// storage and the build stamp: 'T' 'N', length, then id (2) width (1) value for
+// each, then a CRC. Every RAM-only field is kept except the two that must start
+// from a known state at power-on: the bench-test trigger and the regen limit.
+// It is written a second after a change, in DISARM or in LEAN with both wheels
+// under 3 RPM (an EEPROM write can stall the loop), and read back at boot and
+// after every profile selection. A value that no longer fits its limits, or a
+// block that fails its CRC, is ignored and the default stands.
+//
+// So from here on the chair keeps what was last SET, across restarts and across
+// firmware uploads: a new default in the code only reaches a chair whose block
+// is empty. To bring a default in, set it.
+constexpr int TUNING_ADDR = static_cast<int>(config::Persistence::StorageSize) + 2;
+constexpr size_t TUNING_MAX = 116;
+static_assert(TUNING_ADDR + 3 + static_cast<int>(TUNING_MAX) + 2 <= E2END - 3, "tuning store overlaps the build stamp");
+static uint32_t tuningChangedAt = 0;
+
+static bool tuningField(const config::Field &f)
+{
+    return !f.info.persistent && f.id != settings::benchTest.id && f.id != settings::regenLimit.id;
+}
+
+static size_t tuningSnapshot(uint8_t *buffer, size_t capacity)
+{
+    config::Writer out(buffer, capacity);
+    for (const config::Field *f = settings::registry().fields(); f; f = f->next())
+    {
+        if (!tuningField(*f))
+            continue;
+        out.put(static_cast<uint16_t>(f->id));
+        out.put(static_cast<uint8_t>(f->width()));
+        f->value(out);
+    }
+    return out.good() ? out.size() : 0;
+}
+
+static void saveTuning()
+{
+    uint8_t block[3 + TUNING_MAX + 2] = {'T', 'N', 0};
+    const size_t length = tuningSnapshot(block + 3, TUNING_MAX);
+    if (!length)
+    {
+        telemetry::Telemetry::logf("DBG EVT %lu tuning-save-failed why=too-large\n", static_cast<unsigned long>(millis()));
+        return;
+    }
+    block[2] = static_cast<uint8_t>(length);
+    const uint16_t crc = config::crc16(block, 3 + length);
+    memcpy(block + 3 + length, &crc, sizeof(crc));
+    for (size_t i = 0; i < 3 + length + 2; ++i)
+        EEPROM.update(TUNING_ADDR + static_cast<int>(i), block[i]); // only bytes that changed are written
+    telemetry::Telemetry::logf("DBG EVT %lu tuning-saved bytes=%u\n", static_cast<unsigned long>(millis()),
+                               static_cast<unsigned>(length));
+}
+
+// Returns how many settings were taken from the store.
+static int loadTuning()
+{
+    uint8_t block[3 + TUNING_MAX + 2];
+    for (int i = 0; i < 3; ++i)
+        block[i] = EEPROM.read(TUNING_ADDR + i);
+    const size_t length = block[2];
+    if (block[0] != 'T' || block[1] != 'N' || length == 0 || length > TUNING_MAX)
+        return 0;
+    for (size_t i = 3; i < 3 + length + 2; ++i)
+        block[i] = EEPROM.read(TUNING_ADDR + static_cast<int>(i));
+    uint16_t crc;
+    memcpy(&crc, block + 3 + length, sizeof(crc));
+    if (crc != config::crc16(block, 3 + length))
+        return 0;
+    int taken = 0;
+    for (size_t at = 3; at + 3 <= 3 + length;)
+    {
+        uint16_t id;
+        memcpy(&id, block + at, sizeof(id));
+        const uint8_t width = block[at + 2];
+        at += 3;
+        if (at + width > 3 + length)
+            break;
+        config::Field *f = settings::registry().find(id);
+        if (f && tuningField(*f) && f->width() == width && f->update(block + at, width))
+            ++taken;
+        at += width;
+    }
+    return taken;
+}
+
 static bool activateProfile(int slot)
 {
     if (!settings::protocol.selectProfile(slot))
         return false;
     activeProfile = slot;
+    loadTuning(); // a profile selection puts the RAM-only settings back to defaults: bring the stored ones back
     applyRuntimeSettings();
     leanMode.reset();
     leanMode.resetDynamicGains();
@@ -499,6 +593,8 @@ void setup()
     newFirmwareSignal();
 
     settings::persistence.load();
+    const int tuningTaken = loadTuning();
+    telemetry::Telemetry::logf("DBG EVT %lu tuning-loaded n=%d\n", static_cast<unsigned long>(millis()), tuningTaken);
     modeState.begin(settings::defaultMode.get());
     if (modeState.selected() == LEAN)
         leanMode.reset();
@@ -1241,6 +1337,7 @@ static void replyToConfiguration()
         const size_t afterLength = config::snapshot(settings::registry(), savedAfter, sizeof(savedAfter));
         if (afterLength != beforeLength || memcmp(savedBefore, savedAfter, afterLength) != 0)
             settingsChangedAt = millis(); // auto-saved into the active profile shortly (see loop)
+        tuningChangedAt = millis();       // the RAM-only settings: to their own store shortly (see loop)
         telemetry::Telemetry::logf("DBG EVT %lu settings rev=%lu\n", static_cast<unsigned long>(millis()),
                                    static_cast<unsigned long>(settings::protocol.revision()));
     }
@@ -1535,6 +1632,17 @@ static void publishTelemetry()
 
 void loop()
 {
+    // The live tuning store: a second after the last change, standing still.
+    if (tuningChangedAt && millis() - tuningChangedAt > 1000)
+    {
+        const auto still = [](const VescStatus &m) { return fabsf(m.erpm / VESC_ERPM_PER_WHEEL_RPM) < 3.0f; };
+        if (modeState.current() == DISARM ||
+            (modeState.current() == LEAN && still(measuredMotors[0]) && still(measuredMotors[1])))
+        {
+            tuningChangedAt = 0;
+            saveTuning();
+        }
+    }
     if (settingsChangedAt && millis() - settingsChangedAt > 2000 && modeState.current() == DISARM)
     {
         settingsChangedAt = 0;

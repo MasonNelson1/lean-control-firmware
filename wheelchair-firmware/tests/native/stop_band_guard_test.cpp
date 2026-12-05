@@ -120,45 +120,37 @@ static void leanWheelTargets()
     w = shape(52.0f, -52.0f, 0.0f, cap3, 0.8f);
     near(w.left, 52.0f);
     near(w.right, -52.0f);
-    // Crawl pivot speed (2026-12-05). Crawling at 20 RPM, full side lean, no
-    // forward lean. Setting 0: forward 16 (0.8 x 20), allowance 52 x (1 - 20/25).
+    // Continuous turning (2026-12-05 14:50). Crawling at 20 RPM, full side lean, no
+    // forward lean. Setting 0 (12/02 rule): forward 16, allowance 52 x (1 - 20/25).
     w = shape(52.0f, -52.0f, 20.0f, cap3, 0.8f);
     near(0.5f * (w.left - w.right), 16.0f + 10.4f);
-    // Setting 20: the whole allowance at 20 RPM, so the full spin asked arrives.
-    w = shape(52.0f, -52.0f, 20.0f, cap3, 0.8f, 20.0f);
+    // Setting 45: the whole asked turn, on top of the forward part the carry keeps.
+    // Nothing is switched: the forward part is the same as with the setting at 0.
+    w = shape(52.0f, -52.0f, 20.0f, cap3, 0.8f, 45.0f);
     near(0.5f * (w.left - w.right), 52.0f);
-    // It fades out over the next 15 RPM and is gone at 35: as with the setting at 0.
-    w = shape(52.0f, -52.0f, 35.0f, cap3, 0.8f, 20.0f);
-    const auto before = shape(52.0f, -52.0f, 35.0f, cap3, 0.8f);
-    near(w.left, before.left);
-    near(w.right, before.right);
-    // Pivot turn: crawling at 20 RPM with a little forward lean (20 RPM asked)
-    // and a full side lean: the wheels go opposite ways at the same speed.
-    w = shape(20.0f + 52.0f, 20.0f - 52.0f, 20.0f, cap3, 0.8f, 20.0f);
-    near(w.left, 52.0f);
-    near(w.right, -52.0f);
-    assert(w.pivot == 1.0f);
-    // Pivot spin speed 70: the same lean gives 70 each way; half a side lean is not a pivot.
-    w = shape(20.0f + 52.0f, 20.0f - 52.0f, 20.0f, cap3, 0.8f, 20.0f, 70.0f);
-    near(w.left, 70.0f);
-    near(w.right, -70.0f);
-    assert(shape(10.0f + 26.0f, 10.0f - 26.0f, 20.0f, cap3, 0.8f, 20.0f, 70.0f).pivot == 0.0f);
-    assert(shape(90.0f, 30.0f, 85.0f, cap3, 0.8f, 20.0f, 70.0f).pivot == 0.0f); // a turn at speed
-    // The same lean with the setting at 0: one wheel drives, the other nearly stands.
-    w = shape(20.0f + 52.0f, 20.0f - 52.0f, 20.0f, cap3, 0.8f);
-    assert(w.right > -15.0f && w.left > 40.0f);
-    // A moderate side lean (half a spin) while crawling: not a pivot, as before.
-    w = shape(10.0f + 26.0f, 10.0f - 26.0f, 20.0f, cap3, 0.8f, 20.0f);
-    const auto mild = shape(10.0f + 26.0f, 10.0f - 26.0f, 20.0f, cap3, 0.8f);
-    near(0.5f * (w.left + w.right), 0.5f * (mild.left + mild.right));
-    // Leaning well forward (80 RPM asked) with a full side lean: not a pivot.
-    w = shape(80.0f + 52.0f, 80.0f - 52.0f, 20.0f, cap3, 0.8f, 20.0f);
-    near(0.5f * (w.left + w.right), 0.5f * (shape(80.0f + 52.0f, 80.0f - 52.0f, 20.0f, cap3, 0.8f).left +
-                                            shape(80.0f + 52.0f, 80.0f - 52.0f, 20.0f, cap3, 0.8f).right));
-    w = shape(90.0f, 30.0f, 85.0f, cap3, 0.8f, 20.0f); // a turn at speed: the same as with it at 0
+    near(0.5f * (w.left + w.right), 16.0f);
+    assert(w.right < -30.0f); // the inside wheel runs backward
+    // Leaning back and to the side: the forward part goes negative, the chair flips.
+    w = shape(-20.0f + 52.0f, -20.0f - 52.0f, 20.0f, cap3, 0.8f, 45.0f);
+    near(0.5f * (w.left + w.right), -20.0f);
+    near(0.5f * (w.left - w.right), 52.0f);
+    // A small side lean while crawling: exactly what was asked, a small turn.
+    w = shape(10.0f + 12.0f, 10.0f - 12.0f, 20.0f, cap3, 0.8f, 45.0f, 62.0f);
+    near(0.5f * (w.left - w.right), 12.0f);
+    // Pivot spin speed 62: a full side lean at a crawl spins at 62; half a lean is not changed.
+    w = shape(52.0f, -52.0f, 20.0f, cap3, 0.8f, 45.0f, 62.0f);
+    near(0.5f * (w.left - w.right), 62.0f);
+    w = shape(26.0f, -26.0f, 20.0f, cap3, 0.8f, 45.0f, 62.0f);
+    near(0.5f * (w.left - w.right), 26.0f);
+    // It grows smoothly with the lean: most of the way over is part of the way there.
+    w = shape(44.0f, -44.0f, 20.0f, cap3, 0.8f, 45.0f, 62.0f);
+    assert(0.5f * (w.left - w.right) > 44.5f && 0.5f * (w.left - w.right) < 52.0f);
+    // A turn at speed (85 RPM): the same as on 12/02.
+    w = shape(90.0f, 30.0f, 85.0f, cap3, 0.8f, 45.0f, 62.0f);
     const auto fast = shape(90.0f, 30.0f, 85.0f, cap3, 0.8f);
     near(w.left, fast.left);
     near(w.right, fast.right);
+    assert(w.pivot == 0.0f);
     // Straight ahead is untouched under the cap, and capped above it.
     w = shape(60.0f, 60.0f, 55.0f, cap3);
     near(w.left, 60.0f);

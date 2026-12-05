@@ -122,7 +122,7 @@ constexpr float LEAN_CARRY_FULL_HALF_RPM = 10.0f;
 // "Crawl pivot speed" setting (lean_wheel_targets.h, 2026-12-05): its top value,
 // and the rolling speed over which the allowance fades out above it. 17 + 15 =
 // 32 RPM is 1.0 m/s, below everything that was tuned at speed.
-constexpr float LEAN_PIVOT_HOLD_MAX_RPM = 30.0f;
+constexpr float LEAN_PIVOT_HOLD_MAX_RPM = 80.0f;
 constexpr float LEAN_PIVOT_HOLD_FADE_RPM = 15.0f;
 // Pivot turn (lean_wheel_targets.h, 2026-12-05). First values, not ridden.
 //  - FWD: asked forward speed, RPM. 31 = 0.2 of full, just under the 0.23 he
@@ -132,14 +132,14 @@ constexpr float LEAN_PIVOT_HOLD_FADE_RPM = 15.0f;
 constexpr float LEAN_PIVOT_FWD_FULL_RPM = 31.0f;
 constexpr float LEAN_PIVOT_FWD_NONE_RPM = 70.0f;
 constexpr float LEAN_PIVOT_SIDE_START = 0.6f;
-constexpr float LEAN_PIVOT_SIDE_FULL = 0.85f;
+constexpr float LEAN_PIVOT_SIDE_FULL = 1.0f; // 0.85 while it was a mode; the whole last part of the lean now
 // Pivot spin speed and turn rate (2026-12-05 14:02): in a pivot the inside wheel
 // was asked for -34 RPM, the command took 0.15 s to get to -16 behind the 120
 // RPM/s turn rate limit, and the wheel sat between 0 and -7 RPM for 0.4 s.
 // "Not reversing like it should." So a pivot has its own spin speed and its own
 // rate limit; both are only reached as the command goes over to a pivot
 // (Wheels::pivot), so no other turning sees them. First values, not ridden.
-constexpr float LEAN_PIVOT_SPIN_DEFAULT_RPM = 65.0f;
+constexpr float LEAN_PIVOT_SPIN_DEFAULT_RPM = 62.0f;
 constexpr float LEAN_PIVOT_RATE_DEFAULT_RPM_S = 300.0f;
 constexpr float LEAN_PIVOT_FADE_RPM = 25.0f;
 //  - 2026-12-02 21:42 ride: in rolling turns the inside wheel was asked for 0 RPM

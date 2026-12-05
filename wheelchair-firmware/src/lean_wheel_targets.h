@@ -92,9 +92,11 @@ inline Wheels shape(float left, float right, float measuredMean, float capRpm, f
     // forward through the turn when he means to.
     if (pivotWeight > 0.0f && driftGain > 0.0f)
     {
+        // Backward only. Charles, 15:35: until then he had mostly been leaning
+        // forward and flicking to the side, and that already creeps forward
+        // (+11 to +14 RPM logged). Adding to it would push him into the defender.
         const float drift = driftGain * (leanForwardIn - common::LEAN_PIVOT_DRIFT_OFFSET_IN);
-        forward += pivotWeight *
-                   std::fmax(-common::LEAN_PIVOT_DRIFT_MAX_RPM, std::fmin(drift, common::LEAN_PIVOT_DRIFT_MAX_RPM));
+        forward += pivotWeight * std::fmax(-common::LEAN_PIVOT_DRIFT_MAX_RPM, std::fmin(drift, 0.0f));
     }
     // Carry the turn on the chair's own momentum (ride of 21:32): leaning
     // sideways, the rider's forward lean drops to almost nothing (median 0.05 of

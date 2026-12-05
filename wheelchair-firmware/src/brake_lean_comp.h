@@ -188,14 +188,29 @@ inline float lateralAccelFor(float leftMS, float rightMS, float trackM)
 //    (LateralFullLeanIn). Sitting up or leaning out ends the turn as before: it
 //    can keep a turn the rider is holding, never start or hold one for them;
 //  - only rolling forward, with the same speed fade as the braking shift.
-constexpr float MaxLateralShiftIn = 0.75f;
+// 1.0 since the wide-turn ride of 2026-12-05 12:39 (was 0.75): the gyro showed
+// the body moving about 1.4 in at 4.3 m/s^2 (0.33 in per m/s^2), so 0.75 could
+// cancel only half of it and a turn held for 10 s still pulsed every 0.6 s.
+constexpr float MaxLateralShiftIn = 1.0f;
 // 3.8 on the measured 0.94 m track is the 6.0 this was ridden with on the old
 // 0.60 m guess (court 2026-12-05), so the cap acts where it did.
-constexpr float MaxBelievedLateral = 3.8f;
+// 5.0 since the same ride (was 3.8): the lateral acceleration now comes from
+// the gyro when there is one (main.cpp), which a skidding inside wheel cannot
+// inflate; the wide turn peaked at 4.3.
+constexpr float MaxBelievedLateral = 5.0f;
+// The shift is applied in full while the measured lean is on the inside of the
+// turn or at neutral, and fades to nothing by this far on the OUTSIDE. Before
+// 12:39 on 2026-12-05 it faded out over the last half inch on the inside, which
+// switched it off exactly when the body had been thrown out to neutral. A rider
+// who sits up in a turn is carried well past this (0.33 in per m/s^2), so
+// sitting up still ends the turn.
 constexpr float LateralFullLeanIn = 0.5f;
 // Upper limit of the setting, inches per m/s^2. First estimate from the logged
 // circle: x swung about 1.7 in while the lateral acceleration swung about 8.
-constexpr float MaxLateralGain = 0.4f;
+// 0.3, under the 0.33 in per m/s^2 the body was measured to move: below that
+// the shift is always smaller than the throw it answers, so with the rider
+// sitting up the command still points out of the turn and it cannot hold itself.
+constexpr float MaxLateralGain = 0.3f;
 
 // Inches to ADD to the CoP's x (positive = toward the rider's right) for a gain,
 // a lateral acceleration (m/s^2, positive = toward the rider's left, body thrown
@@ -214,9 +229,14 @@ inline float lateralShiftFor(float gain, float lateral, float speed)
 // right of neutral) is on the same side, scaled up over LateralFullLeanIn.
 inline float lateralShiftApplied(float shift, float leanFromNeutral)
 {
-    if (shift == 0.0f || !(shift * leanFromNeutral > 0.0f))
+    if (shift == 0.0f)
         return 0.0f;
-    return shift * std::fmin(std::fabs(leanFromNeutral) / LateralFullLeanIn, 1.0f);
+    const float inside = shift > 0.0f ? leanFromNeutral : -leanFromNeutral; // inches into the turn
+    if (inside >= 0.0f)
+        return shift;
+    if (inside <= -LateralFullLeanIn)
+        return 0.0f;
+    return shift * (1.0f + inside / LateralFullLeanIn);
 }
 
 class Compensator
@@ -282,6 +302,13 @@ public:
     // Inches to add to the CoP's x for the "Turn lean compensation" setting
     // (lateralShiftFor on the filtered lateral acceleration). 0 after a reset.
     float lateralShift(float gain) const { return valid_ ? lateralShiftFor(gain, lateralFiltered_, speed_) : 0.0f; }
+    // The same from a turn rate measured by a gyro (rad/s, positive = turning
+    // left): lateral acceleration = forward speed x turn rate. Unlike the wheel
+    // speeds it does not jump when the braked inside wheel skids.
+    float lateralShiftFromYaw(float gain, float yawRate) const
+    {
+        return valid_ ? lateralShiftFor(gain, speed_ * yawRate, speed_) : 0.0f;
+    }
     float lateralAccelFiltered() const { return lateralFiltered_; }
 
     bool valid() const { return valid_; }  // the last update() had fresh speeds in LEAN

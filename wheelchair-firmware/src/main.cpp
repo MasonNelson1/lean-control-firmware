@@ -938,7 +938,27 @@ static void updateDrive()
                                : 0.0f);
         // Turn lean compensation (brake_lean_comp.h): the outward throw of the
         // rider's body in a turn, put back on the CoP's x. 0 with the setting at 0.
-        leanMode.setLateralLeanShift(brakeComp.lateralShift(settings::turnLeanComp.get()));
+        // From the VESC gyros when either has a fresh reading (gyro_yaw.h),
+        // else from the wheel speeds. 2026-12-05 12:39: with the inside wheel
+        // skidding the wheels claimed 2.0-2.2 rad/s while the chair turned at
+        // 1.4-1.5, so the wheel-fed shift surged just as the turn peaked.
+        {
+            float yawSum = 0.0f;
+            int yawCount = 0;
+            if (VESC_IMU_SLIP_LOG)
+                for (const gyroyaw::Estimator &g : gyroYaw)
+                {
+                    const float y = g.yaw(now);
+                    if (!isnan(y))
+                    {
+                        yawSum += y;
+                        ++yawCount;
+                    }
+                }
+            const float gain = settings::turnLeanComp.get();
+            leanMode.setLateralLeanShift(yawCount ? brakeComp.lateralShiftFromYaw(gain, yawSum / yawCount)
+                                                  : brakeComp.lateralShift(gain));
+        }
         // Lean filter: cleared outside LEAN, so it starts from zero on the next entry.
         const float filterTau = settings::leanFilterTime.get();
         leanMode.setLeanFilterAlpha(filterTau > 0.0f ? dt / (filterTau + dt) : 1.0f);

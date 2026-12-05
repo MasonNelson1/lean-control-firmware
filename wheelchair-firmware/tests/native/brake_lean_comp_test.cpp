@@ -879,16 +879,18 @@ namespace
         // Turning left: x is moved left.
         assert(near(lateralShiftFor(0.1f, 3.0f, 3.0f), -0.3f));
         // A braked inside wheel can read 10 m/s^2: believed as 3.8, and the shift is capped.
-        assert(near(lateralShiftFor(0.1f, -10.0f, 3.0f), 0.38f));
-        assert(near(lateralShiftFor(0.4f, -10.0f, 3.0f), MaxLateralShiftIn));
+        assert(near(lateralShiftFor(0.1f, -10.0f, 3.0f), 0.5f));
+        assert(near(lateralShiftFor(0.3f, -10.0f, 3.0f), MaxLateralShiftIn));
         assert(near(lateralShiftFor(5.0f, 10.0f, 3.0f), -MaxLateralShiftIn)); // gain capped too
         // Same speed fade as the braking shift.
         assert(near(lateralShiftFor(0.1f, -3.0f, 0.35f), 0.15f));
         // Applied only on the side the rider leans, growing over the first half inch.
         assert(near(lateralShiftApplied(0.4f, 1.5f), 0.4f));
-        assert(near(lateralShiftApplied(0.4f, 0.25f), 0.2f));
-        assert(lateralShiftApplied(0.4f, 0.0f) == 0.0f);   // sitting up: the turn ends as before
-        assert(lateralShiftApplied(0.4f, -0.3f) == 0.0f);  // leaning out: never held in the turn
+        assert(near(lateralShiftApplied(0.4f, 0.25f), 0.4f));
+        assert(near(lateralShiftApplied(0.4f, 0.0f), 0.4f)); // thrown out to neutral: still applied
+        assert(near(lateralShiftApplied(0.4f, -0.25f), 0.2f)); // fading as the lean goes outside
+        assert(lateralShiftApplied(0.4f, -0.5f) == 0.0f);   // clearly leaning out: the turn ends
+        assert(lateralShiftApplied(0.4f, -0.8f) == 0.0f);
         assert(near(lateralShiftApplied(-0.4f, -1.0f), -0.4f));
         assert(lateralShiftApplied(0.0f, 1.0f) == 0.0f);
         // Through the compensator: a steady right-hand circle (left 110, right 70 RPM).

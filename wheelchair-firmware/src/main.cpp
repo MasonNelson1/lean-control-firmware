@@ -421,7 +421,7 @@ static uint32_t tuningChangedAt = 0;
 // to win over what the chair has stored, raise this number in the same commit:
 // a store written under another number is ignored (and overwritten at the next
 // change), so the chair starts from the code's defaults.
-constexpr uint8_t TUNING_GENERATION = 3;
+constexpr uint8_t TUNING_GENERATION = 4;
 
 static bool tuningField(const config::Field &f)
 {
@@ -613,6 +613,36 @@ void setup()
     newFirmwareSignal();
 
     settings::persistence.load();
+    // First boot of a Teensy that has never run this firmware (2026-12-05: the
+    // chair's Teensy died, its 5 V input shorted after the battery was cut with
+    // the wheels still turning, and a new one went in with an empty EEPROM).
+    // The SAVED settings the old one held are put in once, so the new one drives
+    // like it with nothing to re-enter; after that they are ordinary saved
+    // settings again. One marker byte between the profile storage and the
+    // tuning store says it has been done. The defaults in DriveSettings.cpp and
+    // lean_layout.h stay as they are (tests and replay tools read them).
+    {
+        constexpr int SEED_ADDR = static_cast<int>(config::Persistence::StorageSize) + 1;
+        constexpr uint8_t SEED_DONE = 0xA5;
+        if (EEPROM.read(SEED_ADDR) != SEED_DONE)
+        {
+            const auto setFloat = [](config::Field &f, float v) { f.update(reinterpret_cast<const uint8_t *>(&v), sizeof(v)); };
+            const auto setCount = [](config::Field &f, uint16_t v) { f.update(reinterpret_cast<const uint8_t *>(&v), sizeof(v)); };
+            setFloat(settings::reachForward, 1.88f); // the ride Mason liked on 12/02, pinned all of 12/05
+            setFloat(settings::reachBack, 1.59f);
+            setFloat(settings::reachLeft, 1.90f);
+            setFloat(settings::reachRight, 1.90f);
+            setCount(settings::emptyPlateF, 391);
+            setCount(settings::emptyPlateB, 406);
+            setCount(settings::emptyPlateL, 427);
+            setCount(settings::emptyPlateR, 400);
+            setFloat(settings::normalPid.kd, 0.5f);         // NORMAL wheel smoother, as saved on the old Teensy
+            setFloat(settings::normalPid.maxJerk, 2500.0f); // (the code defaults are 2 and 500)
+            EEPROM.update(SEED_ADDR, SEED_DONE);
+            settingsChangedAt = millis(); // saved to EEPROM two seconds into DISARM, like any change
+            telemetry::Telemetry::logf("DBG EVT %lu settings-seeded\n", static_cast<unsigned long>(millis()));
+        }
+    }
     const int tuningTaken = loadTuning();
     telemetry::Telemetry::logf("DBG EVT %lu tuning-loaded n=%d\n", static_cast<unsigned long>(millis()), tuningTaken);
     modeState.begin(settings::defaultMode.get());

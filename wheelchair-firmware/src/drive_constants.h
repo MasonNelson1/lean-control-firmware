@@ -104,8 +104,8 @@ constexpr float LAUNCH_COMP_DEFAULT = 0.2f; // in per m/s^2: 0.2 ridden from 21:
 //  - Forward smoothing near standstill ("Low-speed time constant", NORMAL
 //    profile) 0.07 s. 0.03 was the old default, 0.15 the ride Mason liked at
 //    21:42, 0.3 "took forever to go forward"; 0.07 from 21:58 on.
-constexpr float BRAKE_LEAN_COMP_DEFAULT = 0.1f;
-constexpr float LEAN_FORWARD_LOW_TAU_DEFAULT_S = 0.07f;
+constexpr float BRAKE_LEAN_COMP_DEFAULT = 0.2f; // 0.2 ridden all of 2026-12-05 (0.1 was never ridden)
+constexpr float LEAN_FORWARD_LOW_TAU_DEFAULT_S = 0.15f; // 0.15: the ride Mason liked, and all of 2026-12-05
 constexpr float LAUNCH_COMP_MAX_ACCEL = 4.0f;    // m/s^2, like brakecomp::MaxBelievedDecel
 constexpr float LAUNCH_COMP_MAX_SHIFT_IN = 1.0f; // never more than half the forward reach
 constexpr float LEAN_PIVOT_RPM = 52.0f;

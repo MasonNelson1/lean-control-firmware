@@ -1,0 +1,167 @@
+{
+ "time": "2026-12-01T22:03:37",
+ "why": "before set l_current_min=-22",
+ "note": "Allowlisted fields read live over CAN (tools/vesc_set.py). The *_dump entries are the latest complete DBG VCONF dumps from the tap log, for reference (null = none complete).",
+ "sides": {
+  "L": {
+   "id": 2,
+   "fields": {
+    "s_pid_kp": {
+     "hex": "3b83126f",
+     "value": 0.004000000189989805
+    },
+    "s_pid_ki": {
+     "hex": "3b83126f",
+     "value": 0.004000000189989805
+    },
+    "s_pid_kd": {
+     "hex": "38d1b717",
+     "value": 9.999999747378752e-05
+    },
+    "s_pid_kd_filter": {
+     "hex": "07d0",
+     "value": 0.2
+    },
+    "s_pid_min_erpm": {
+     "hex": "43960000",
+     "value": 300.0
+    },
+    "s_pid_allow_braking": {
+     "hex": "01",
+     "value": 1
+    },
+    "s_pid_ramp_erpms_s": {
+     "hex": "46c35000",
+     "value": 25000.0
+    },
+    "l_current_max": {
+     "hex": "4202b852",
+     "value": 32.68000030517578
+    },
+    "l_current_min": {
+     "hex": "c1a00000",
+     "value": -20.0
+    },
+    "l_in_current_max": {
+     "hex": "41f00000",
+     "value": 30.0
+    },
+    "l_in_current_min": {
+     "hex": "c0400000",
+     "value": -3.0
+    },
+    "foc_hall_interp_erpm": {
+     "hex": "43fa0000",
+     "value": 500.0
+    },
+    "timeout_msec": {
+     "hex": "000000fa",
+     "value": 250
+    },
+    "timeout_brake_current": {
+     "hex": "40a00000",
+     "value": 5.0
+    },
+    "can_status_rate_1": {
+     "hex": "0032",
+     "value": 50
+    },
+    "can_status_rate_2": {
+     "hex": "0005",
+     "value": 5
+    },
+    "can_status_msgs_r1": {
+     "hex": "1f",
+     "value": 31
+    },
+    "can_status_msgs_r2": {
+     "hex": "10",
+     "value": 16
+    }
+   }
+  },
+  "R": {
+   "id": 26,
+   "fields": {
+    "s_pid_kp": {
+     "hex": "3b83126f",
+     "value": 0.004000000189989805
+    },
+    "s_pid_ki": {
+     "hex": "3b83126f",
+     "value": 0.004000000189989805
+    },
+    "s_pid_kd": {
+     "hex": "38d1b717",
+     "value": 9.999999747378752e-05
+    },
+    "s_pid_kd_filter": {
+     "hex": "07d0",
+     "value": 0.2
+    },
+    "s_pid_min_erpm": {
+     "hex": "43960000",
+     "value": 300.0
+    },
+    "s_pid_allow_braking": {
+     "hex": "01",
+     "value": 1
+    },
+    "s_pid_ramp_erpms_s": {
+     "hex": "46c35000",
+     "value": 25000.0
+    },
+    "l_current_max": {
+     "hex": "4202b852",
+     "value": 32.68000030517578
+    },
+    "l_current_min": {
+     "hex": "c1a00000",
+     "value": -20.0
+    },
+    "l_in_current_max": {
+     "hex": "41f00000",
+     "value": 30.0
+    },
+    "l_in_current_min": {
+     "hex": "c0400000",
+     "value": -3.0
+    },
+    "foc_hall_interp_erpm": {
+     "hex": "43fa0000",
+     "value": 500.0
+    },
+    "timeout_msec": {
+     "hex": "000000fa",
+     "value": 250
+    },
+    "timeout_brake_current": {
+     "hex": "40a00000",
+     "value": 5.0
+    },
+    "can_status_rate_1": {
+     "hex": "0032",
+     "value": 50
+    },
+    "can_status_rate_2": {
+     "hex": "0005",
+     "value": 5
+    },
+    "can_status_msgs_r1": {
+     "hex": "1f",
+     "value": 31
+    },
+    "can_status_msgs_r2": {
+     "hex": "10",
+     "value": 16
+    }
+   }
+  }
+ },
+ "dumps": {
+  "L_mcconf": "2efd0142010002004202b852c1a0000041f00000c04000002710003242441eb8c7c3500047c350001f404396000044bb80000050023a01e001b80226023a005564556405dc0032251c49b71b00c9b71b00271027102710431600004489800041200000026c1f40479c400044160000ff010302050604ff44fa00003e7645a24295c7ae46ea60003df5c28f004334000040e000000244fa000046ea6000397c2c0b38876f203d99652c3c90f3024a42b3c03d4ccccdfc1842480000447a00002710451c4000442f0000000003840384000a0000000a00050000ff9cff4101218565a5ff43fa0000451c4000457a000000000000000009c403e800030002580f00c80028003c012c012c0000453b800000053a83126f010145000cee45001d3745002daeffd90008001e0000000000000101457a00000000000000232800c800c800002710053b83126f3b83126f38d1b71707d0439600000146c35000003ccccccd000000000000000039b7803407d03f80000000000000000000643d4ccccd3b96bb990190000001f400c83f0000000000200003e803e80672067201f4000000000010453b80004708b80046c350004553400000003f1c28f603e800fa032d04406000003f1c28f6011040c000003f80000001032d41003200000b5409c4106810cc00",
+  "L_appconf": "7d217eb802000000fa40a00000003200051f1002000107000000474350000000000300466a60003e19999a3f800000400000003fc0000001010000000000000000023ecccccd3e4ccccd0100453b80000fa03d8f5c2940400000003e19999a03840bb800000dac07d003840bb801010000000000000000000000023e99999a3dcccccd0100453b800001f40001c200003e19999a3ecccccd3e4ccccd453b80000000000000000000020100453b8000013d8f5c294040000001030100034cc6c70001000000640064070800001801003c001e01f4010001000000000000000000c8013f8000003e99999a000000003dcccccd000000000000000000000000000000000000000000000000000000000000000000000000",
+  "R_mcconf": null,
+  "R_appconf": "7d217eb81a000000fa40a00000003200051f1002000107000000474350000000000300466a60003e19999a3f800000400000003fc0000001010000000000000000023ecccccd3e4ccccd0100453b80000fa03d8f5c2940400000003e19999a03840bb800000dac07d003840bb801010000000000000000000000023e99999a3dcccccd0100453b800001f40001c200003e19999a3ecccccd3e4ccccd453b80000000000000000000020100453b8000013d8f5c294040000001030100034cc6c70001000000640064070800001801003c001e01f4010001000000000000000000c8013f8000003e99999a000000003dcccccd000000000000000000000000000000000000000000000000000000000000000000000000"
+ }
+}

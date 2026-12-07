@@ -1,7 +1,16 @@
 #include <Arduino.h>
-#include <ezButton.h>
 #include "vesc_can.h"
+#include "vesc_probe.h"
+#include "vesc_apply.h"
+#include "vesc_monitor.h"
+#include "regen_limit.h"
 #include "rpm_setpoint_pid.h"
+#include "stop_band_guard.h"
+#include "lean_wheel_targets.h"
+#include "turn_brake_hold.h"
+#include "brake_lean_comp.h"
+#include "gyro_yaw.h"
+#include "button_guard.h"
 #include "common.h"
 #include "driveModes/DriveMode.h"
 #include "driveModes/LeanDriveMode.h"
@@ -13,8 +22,41 @@
 #include "drive_knobs.h"
 #include "ModeStateMachine.h"
 #include "telemetry/Telemetry.h"
+#include "build_stamp.h"
+#include <EEPROM.h>
 
 using namespace common;
+
+// Safety brake (Charles, court 2026-11-22): an AUTOMATIC disarm (sensor fault,
+// CoP jump, empty seat) used to send zero current, so a moving chair coasted while
+// the rider thought he was still in LEAN. Now an automatic disarm latches this
+// brake: the DISARM LED blinks and both VESCs get brake current (which slows the
+// wheel toward zero and can't reverse it) until the rider presses DISARM (then the
+// wheels are free, as before) or selects another mode.
+static bool safetyBrake = false;
+// All four mode LEDs blink for a moment whenever a setting changes over Bluetooth
+// (dashboard or Claude's CLI), so the riders can see a change land (Charles, 2026-11-22).
+static uint32_t settingsFlashUntil = 0;
+// A live settings change is saved into the active profile 2 s after the last one,
+// because the profile the knob is on is reloaded at power-on (court 2026-11-22).
+static uint32_t settingsChangedAt = 0;
+constexpr uint32_t SETTINGS_FLASH_MS = 1200; // ~4 blinks at 150 ms
+constexpr float SAFETY_BRAKE_MOVING_A = 15.0f; // VESC braking current limit is 20 A
+constexpr float SAFETY_BRAKE_HOLD_A = 5.0f;    // once both wheels are below SAFETY_BRAKE_STILL_RPM
+constexpr float SAFETY_BRAKE_STILL_RPM = 3.0f;
+static void latchSafetyBrake(const char *why)
+{
+    if (!safetyBrake)
+        telemetry::Telemetry::logf("DBG EVT %lu brake-latch on why=%s\n", static_cast<unsigned long>(millis()), why);
+    safetyBrake = true;
+}
+static void releaseSafetyBrake(const char *why)
+{
+    if (safetyBrake)
+        telemetry::Telemetry::logf("DBG EVT %lu brake-latch off why=%s\n", static_cast<unsigned long>(millis()), why);
+    safetyBrake = false;
+}
+
 
 // Runtime knob selections, set by updateKnobs(). Start at the gentlest
 // position until the knobs are read in setup().
@@ -27,10 +69,6 @@ float userMaxSpeedMS = knobs::speedLimitMS(0);
 // TODO: a stop/fault should bypass smoothing and reset BOTH PID instances.
 
 // MISC CONSTANTS and vars
-ezButton calibrateButton(PIN_CAL_BUTTON);
-ezButton leanModeButton(PIN_LEAN_BUTTON);
-ezButton remoteModeButton(PIN_REMOTE_BUTTON);
-ezButton disarmModeButton(PIN_DISARM_BUTTON);
 static uint32_t calibrationPressedAt = 0;
 
 RPMSetpointPID leftRPMSetpointPID(RPMSetpointPID::defaultTuning());
@@ -48,33 +86,236 @@ struct MotorSetup
 static MotorSetup motors;
 static VescStatus measuredMotors[2]{};
 
+// Read-only VESC firmware-version probe (see vesc_probe.h).
+static vescprobe::Reply probeReply;
+static vescapply::Applier vescApplier; // one-shot approved VESC settings write (vesc_apply.h; retired)
+static vescapply::Patcher vescPatcher; // VESC settings writes/reads over Bluetooth (tools/vesc_set.py)
+static vescmon::Monitor vescMonitor;   // read-only GET_VALUES poll + fault watch (vesc_monitor.h)
+static regen::Controller regenControl; // live battery regen limit test (regen_limit.h)
+static bool vescJobActive() { return vescApplier.active() || vescPatcher.active(); }
+static config::Status vescPatchCommand(uint8_t command, const uint8_t *body, size_t size, bool, config::Writer &out);
+
+// Wheels-off bench test (bench_test.h), started by the RAM-only "Bench test"
+// setting. Buttons are logged into it, never acted on (see bench_test.h).
+static bench::Routine benchRoutine;
+
+// Button lines (button_guard.h, 2026-12-01: noise on the CAL line after a
+// rewire). CHANGE interrupts timestamp every LOW pulse on all four lines; loop()
+// qualifies presses (LOW without a break for drive_constants.h's times),
+// classifies each pulse (press / bounce / glitch) and logs it as DBG BTN.
+// Line order everywhere: lean, remote, disarm, cal.
+static const uint8_t buttonPins[btnguard::Lines] = {PIN_LEAN_BUTTON, PIN_REMOTE_BUTTON, PIN_DISARM_BUTTON, PIN_CAL_BUTTON};
+static btnguard::Capture buttonCapture; // written by the interrupts; read with interrupts off
+static btnguard::Context buttonContext; // what the chair is doing; refreshed every loop, read by the interrupts
+static btnguard::Guard buttonGuard;
+static btnguard::CalHold calHold;
+static btnguard::RateLimiter buttonLog(common::BUTTON_LOG_PER_S, common::BUTTON_LOG_PER_S);
+
 static telemetry::MotorCommands motorTelemetry{};
 static telemetry::Telemetry telemetryOutput;
 static MotorTargets assistBoostCurrent{};
 
+// Timing and link counters for the once-a-second DBG SYS line (telemetry only).
+static struct
+{
+    uint32_t loops = 0, loopMaxUs = 0;        // since the last DBG SYS
+    uint32_t ctrlMaxMs = 0, ctrlMinMs = ~0u;  // control tick spacing since the last DBG SYS
+    uint32_t canRx = 0;                       // CAN frames read since boot
+} sysStats;
+static uint32_t configReplyBytes = 0; // configuration replies sent over Bluetooth since boot
+
+static void noteControlTick(uint32_t gapMs)
+{
+    sysStats.ctrlMaxMs = max(sysStats.ctrlMaxMs, gapMs);
+    sysStats.ctrlMinMs = min(sysStats.ctrlMinMs, gapMs);
+}
+
 // This function takes doubles from -1 to 1 for the left and right motors and sets their speeds to those values
 // where the value is the percentage of the speed-knob max speed (full input = selected top speed).
 // PID smoothing is applied prior to using the setpoints.
-void setMotorPower(double left, double right, float dt)
+// Speed cap after the slew below (m/s); file scope only so DBG M can log it.
+static float speedLimitMS = 0.0f;
+
+// Stop-band guard per wheel (stop_band_guard.h), on the final RPM command only.
+static stopguard::Wheel stopGuard[2];
+static stopguard::LogGate stopGuardLog[2];
+// STATUS_1 arrives at 50 Hz; older than this and the guard doesn't arm.
+constexpr uint32_t STOP_GUARD_FRESH_MS = 100;
+
+// DBG EVT <ms> stop-guard <L|R> on|off meas=<wheel RPM> cmd=<RPM before the guard> n=<engagements since boot>
+static void logStopGuard(int side, float measured, float command, uint32_t now)
 {
+    const stopguard::Wheel &g = stopGuard[side];
+    if (stopGuardLog[side].due(g.engaged(), now))
+        telemetry::Telemetry::logf("DBG EVT %lu stop-guard %c %s meas=%.1f cmd=%.1f n=%lu\n",
+                                   static_cast<unsigned long>(now), side ? 'R' : 'L', g.engaged() ? "on" : "off",
+                                   measured, command, static_cast<unsigned long>(g.engagements()));
+}
+
+// Every control tick that sends no RPM command: the guard lets go (logs "off" if it was on).
+static void idleStopGuards(uint32_t now)
+{
+    for (int side = 0; side < 2; ++side)
+    {
+        stopGuard[side].reset();
+        logStopGuard(side, measuredMotors[side].erpm / VESC_ERPM_PER_WHEEL_RPM, 0.0f, now);
+    }
+}
+
+// Braking lean compensation (brake_lean_comp.h): deceleration from the wheel
+// speeds -> inches taken off the CoP's forward coordinate in LEAN.
+static brakecomp::Compensator brakeComp;
+
+// Wheel-slip log (gyro_yaw.h, 2026-12-05): the turn rate each VESC's IMU
+// measures, next to the one the wheel speeds imply. LOG ONLY. false stops the
+// IMU polling and the DBG SLIP line; nothing else changes either way.
+constexpr bool VESC_IMU_SLIP_LOG = true;
+static gyroyaw::Estimator gyroYaw[2]; // 0 = left VESC's IMU, 1 = right
+
+// knobCapsOnly (LEAN; Charles/Mason 2026-12-02): left/right are fractions of
+// MAX_SPEED and the speed knob only caps the top speed. Before this they were
+// fractions of the knob's speed, so the knob rescaled the whole lean-to-speed
+// response (4x between positions 1 and 4) and the smoother's low/high-speed
+// blend with it, and the chair felt different on every position. Now every
+// position drives exactly like position 4 until the cap is reached.
+// false (REMOTE): as before, fractions of the knob's speed.
+static float leanPivotWeight = 0.0f; // 0..1 from leantargets::shape, this tick (0 outside LEAN)
+static float leanForwardInches = 0.0f; // LeanDriveMode::getForwardLeanInches(), from the last LEAN tick
+void setMotorPower(double left, double right, float dt, bool knobCapsOnly = false)
+{
+    leanPivotWeight = 0.0f;
     // Turning the speed knob up takes effect at once (the PID still limits
     // acceleration). Turning it down lowers the cap no faster than the design
     // braking rate, so the smoother never sees a step drop in its speed limit.
-    static float speedLimitMS = 0.0f;
     speedLimitMS = knobs::slewDown(speedLimitMS, userMaxSpeedMS, MAX_ACCEL, dt);
 
-    const float leftTargetRPM = constrain(left, -1.0f, 1.0f) * speedLimitMS * LINEAR_TO_RPM;
-    const float rightTargetRPM = constrain(right, -1.0f, 1.0f) * speedLimitMS * LINEAR_TO_RPM;
+    float leftTargetRPM, rightTargetRPM;
+    if (knobCapsOnly)
+    {
+        const float fullRPM = MAX_SPEED * LINEAR_TO_RPM;
+        const float capRPM = speedLimitMS * LINEAR_TO_RPM;
+        // lean_wheel_targets.h: the inside wheel is not asked to reverse while
+        // the chair rolls, and at the cap forward and turn shrink together.
+        const float measuredMeanRPM =
+            0.5f * (measuredMotors[0].erpm + measuredMotors[1].erpm) / VESC_ERPM_PER_WHEEL_RPM;
+        const leantargets::Wheels w = leantargets::shape(constrain(left, -1.0f, 1.0f) * fullRPM,
+                                                         constrain(right, -1.0f, 1.0f) * fullRPM, measuredMeanRPM,
+                                                         fmaxf(capRPM, 1.0f), settings::turnCarrySpeed.get(),
+                                                         settings::crawlPivotSpeed.get(), settings::pivotSpinSpeed.get(),
+                                                         leanForwardInches, settings::pivotDriftGain.get(),
+                                                         settings::pivotDriftSetPoint.get());
+        leanPivotWeight = w.pivot;
+        leftTargetRPM = w.left;
+        rightTargetRPM = w.right;
+    }
+    else
+    {
+        leftTargetRPM = constrain(left, -1.0f, 1.0f) * speedLimitMS * LINEAR_TO_RPM;
+        rightTargetRPM = constrain(right, -1.0f, 1.0f) * speedLimitMS * LINEAR_TO_RPM;
+    }
     const float leftMeasuredRPM = measuredMotors[0].erpm / VESC_ERPM_PER_WHEEL_RPM;
     const float rightMeasuredRPM = measuredMotors[1].erpm / VESC_ERPM_PER_WHEEL_RPM;
-    const float leftRpms = constrain(
-        leftRPMSetpointPID.smoothRPM(leftTargetRPM, dt, speedLimitMS, MAX_ACCEL),
-        leftMeasuredRPM - common::MAX_RPM_COMMAND_DIFF, leftMeasuredRPM + common::MAX_RPM_COMMAND_DIFF);
-    const float rightRpms = constrain(
-        rightRPMSetpointPID.smoothRPM(rightTargetRPM, dt, speedLimitMS, MAX_ACCEL),
-        rightMeasuredRPM - common::MAX_RPM_COMMAND_DIFF, rightMeasuredRPM + common::MAX_RPM_COMMAND_DIFF);
-    vescSetWheelRPM(can1, motors.leftId, leftRpms);
-    vescSetWheelRPM(can1, motors.rightId, rightRpms);
+    // The smoother blends its low- and high-speed tuning by speed / this limit,
+    // so in LEAN it gets MAX_SPEED: the same response on every knob position.
+    const float smootherLimitMS = knobCapsOnly ? MAX_SPEED : speedLimitMS;
+    float leftSmoothed, rightSmoothed;
+    if (knobCapsOnly)
+    {
+        // The forward part (the mean) keeps the sprint smoother and its
+        // acceleration limits; the turn (half the difference) has its own fast
+        // one (drive_constants.h LEAN_TURN_*). Both wheel smoothers are fed the
+        // same forward target, so their states and the DBG M line stay alike.
+        static leantargets::TurnSmoother turnSmoother;
+        const float forwardTarget = 0.5f * (leftTargetRPM + rightTargetRPM);
+        const float forward = 0.5f * (leftRPMSetpointPID.smoothRPM(forwardTarget, dt, smootherLimitMS, MAX_ACCEL) +
+                                      rightRPMSetpointPID.smoothRPM(forwardTarget, dt, smootherLimitMS, MAX_ACCEL));
+        // In a pivot turn the rate limit goes over to the pivot's own (faster) one.
+        const float turnRate = settings::turnMaxRate.get() +
+                               leanPivotWeight * fmaxf(settings::pivotTurnRate.get() - settings::turnMaxRate.get(), 0.0f);
+        const float turn = turnSmoother.update(0.5f * (leftTargetRPM - rightTargetRPM), dt, millis(),
+                                               settings::turnResponseTime.get(), turnRate);
+        leftSmoothed = forward + turn;
+        rightSmoothed = forward - turn;
+    }
+    else
+    {
+        leftSmoothed = leftRPMSetpointPID.smoothRPM(leftTargetRPM, dt, smootherLimitMS, MAX_ACCEL);
+        rightSmoothed = rightRPMSetpointPID.smoothRPM(rightTargetRPM, dt, smootherLimitMS, MAX_ACCEL);
+    }
+    // Steering while braking (court 2026-11-22): clamping each wheel to its own
+    // measured RPM +- MAX_RPM_COMMAND_DIFF pinned both wheels at "measured - 50"
+    // while slowing down and erased the turn. Clamp only the forward (mean) part
+    // to the measured mean +- the limit, then put the commanded turn (half the
+    // difference) back on top, so leaning to turn works while braking.
+    const float measuredMean = 0.5f * (leftMeasuredRPM + rightMeasuredRPM);
+    const float mean = constrain(0.5f * (leftSmoothed + rightSmoothed),
+                                 measuredMean - common::MAX_RPM_COMMAND_DIFF, measuredMean + common::MAX_RPM_COMMAND_DIFF);
+    const float halfDiff = 0.5f * (leftSmoothed - rightSmoothed);
+    const float maxRPM = speedLimitMS * LINEAR_TO_RPM;
+    float leftRpms = constrain(mean + halfDiff, -maxRPM, maxRPM);
+    float rightRpms = constrain(mean - halfDiff, -maxRPM, maxRPM);
+    // Pivot lead limit (lean_wheel_targets.h): in a pivot the wheel that is ahead
+    // waits for the one that is behind, so the chair's middle goes where the
+    // lean says. LEAN only; 0 = off.
+    if (knobCapsOnly)
+    {
+        const leantargets::Wheels b = leantargets::balancePivot(leftRpms, rightRpms, leftMeasuredRPM, rightMeasuredRPM,
+                                                                settings::pivotLeadLimit.get(), leftTargetRPM,
+                                                                rightTargetRPM);
+        leftRpms = b.left;
+        rightRpms = b.right;
+    }
+    // Court 2026-11-22 18:03: (1) slowing from speed, both wheels sit on the
+    // battery's regen limit, so commanding the inside wheel even lower can't make
+    // it slow more: the chair just went straight. While turning and slowing, the
+    // OUTSIDE wheel isn't braked (its command is held at its measured speed), so
+    // the inside wheel's braking turns the chair. (2) A wheel still rolling one way
+    // must not be commanded the other way, nor to zero: either puts the setpoint
+    // under the VESC's min ERPM, which shorts the motor and tripped ABS_OVER_CURRENT.
+    // The stop-band guard below handles that (it replaced "command 0 above
+    // NO_PLUG_RPM", which was the same short).
+    constexpr float TURN_BRAKE_MIN_DIFF_RPM = 5.0f;
+    constexpr float NO_PLUG_RPM = 15.0f;
+    // turn_brake_hold.h: only while both wheels roll the same way, and never above
+    // last tick's command (2026-12-01 runaway in a spin / reverse request).
+    static float lastSent[2] = {0.0f, 0.0f};
+    if (fabsf(halfDiff) > TURN_BRAKE_MIN_DIFF_RPM)
+    {
+        const bool leftOutside = halfDiff > 0.0f; // left faster = turning right = left is outside
+        float &outside = leftOutside ? leftRpms : rightRpms;
+        const float outsideMeasured = leftOutside ? leftMeasuredRPM : rightMeasuredRPM;
+        const float insideMeasured = leftOutside ? rightMeasuredRPM : leftMeasuredRPM;
+        outside = turnbrake::holdOutside(outside, outsideMeasured, insideMeasured, lastSent[leftOutside ? 0 : 1],
+                                         NO_PLUG_RPM, maxRPM);
+    }
+    // Last step before CAN: a wheel still rolling gets +-STOP_GUARD_FLOOR_RPM in its
+    // own direction instead of a near-zero or reversed command (stop_band_guard.h).
+    const uint32_t now = millis();
+    const float leftWanted = leftRpms, rightWanted = rightRpms;
+    const auto fresh = [now](const VescStatus &m) { return m.rpmFrames != 0 && now - m.lastRpmMs <= STOP_GUARD_FRESH_MS; };
+    leftRpms = stopGuard[0].apply(leftRpms, leftMeasuredRPM, fresh(measuredMotors[0]));
+    rightRpms = stopGuard[1].apply(rightRpms, rightMeasuredRPM, fresh(measuredMotors[1]));
+    logStopGuard(0, leftMeasuredRPM, leftWanted, now);
+    logStopGuard(1, rightMeasuredRPM, rightWanted, now);
+    // Wheel hold brake (drive_constants.h STOP_GUARD_BRAKE_*): a wheel the guard is
+    // holding is braked by current, sized from how far it is from what the rider
+    // asked for, instead of being sent the floor setpoint. Everything else in this
+    // function (lastSent, the telemetry, the guard's own state) still sees the
+    // floor command, so with the setting at 0 nothing changes.
+    const float holdMaxA = settings::wheelHoldBrake.get();
+    const auto sendWheel = [holdMaxA](int side, uint8_t id, float guarded, float wanted, float measured) {
+        const float amps = stopGuard[side].engaged()
+                               ? stopguard::holdBrakeAmps(wanted, measured, settings::wheelHoldBrakeGain.get(), holdMaxA)
+                               : 0.0f;
+        if (amps > 0.0f)
+            vescSetBrakeCurrent(can1, id, amps);
+        else
+            vescSetWheelRPM(can1, id, guarded);
+    };
+    sendWheel(0, motors.leftId, leftRpms, leftWanted, leftMeasuredRPM);
+    sendWheel(1, motors.rightId, rightRpms, rightWanted, rightMeasuredRPM);
+    lastSent[0] = leftRpms;
+    lastSent[1] = rightRpms;
     motorTelemetry = {leftTargetRPM, rightTargetRPM, leftRpms, rightRpms};
 }
 
@@ -100,35 +341,20 @@ static void applyRuntimeSettings()
     // setTuning() preserves the existing PID motion and error history.
     LINEAR_TO_RPM = 60.0f / settings::wheelCircumference.get();
     motors = {settings::leftVesc.get(), settings::rightVesc.get()};
-    calibrateButton.setDebounceTime(settings::buttonDebounce.get());
-    leanModeButton.setDebounceTime(settings::buttonDebounce.get());
-    remoteModeButton.setDebounceTime(settings::buttonDebounce.get());
-    disarmModeButton.setDebounceTime(settings::buttonDebounce.get());
+    // Buttons qualify on fixed times (button_guard.h); the debounce setting (ID 41) is retired.
     leanMode.updateResponseCurve();
+    leanMode.settingsChanged();
     const auto tuning = settings::normalPid.tuning();
     leftRPMSetpointPID.setTuning(tuning);
     rightRPMSetpointPID.setTuning(tuning);
 }
 
-// Interrupts latch raw presses; ezButton confirms the debounced press in loop().
-// Never call ezButton, print, or command motors from an interrupt handler.
-static volatile bool leanEdgePending = false;
-static volatile bool remoteEdgePending = false;
-static volatile bool disarmEdgePending = false;
-
-void onLeanButtonPress()
+// CHANGE interrupts only timestamp the line (micros() and the level read now).
+// Never print, decide or command motors from an interrupt handler.
+template <uint8_t Line, uint8_t Pin>
+static void onButtonChange()
 {
-    leanEdgePending = true;
-}
-
-void onRemoteButtonPress()
-{
-    remoteEdgePending = true;
-}
-
-void onDisarmButtonPress()
-{
-    disarmEdgePending = true;
+    buttonCapture.onEdge(Line, digitalReadFast(Pin) == LOW, micros(), buttonContext);
 }
 // Apply the knobs' current positions and report them as one text line.
 // Non-CSV lines show up as console text in the debug viewer.
@@ -145,11 +371,133 @@ static void applyKnobs()
         static_cast<unsigned>(profileKnob.lastRaw()), profileKnob.faulted() ? " FAULT" : "");
 }
 
+// Save the current settings (including a freshly calibrated reach) into the
+// active profile and the main bank, so they survive e-stops (Charles, 2026-11-22).
+static void saveSettingsToActiveProfile(const char *why)
+{
+    static uint8_t payload[config::Persistence::ProfileCapacity];
+    static uint8_t existing[config::Persistence::ProfileCapacity];
+    uint8_t name[config::Persistence::ProfileNameSize] = {};
+    bool profileOk = false;
+    const size_t length = config::snapshot(settings::registry(), payload, sizeof(payload));
+    if (length && activeProfile >= 0 && activeProfile < static_cast<int>(config::Persistence::ProfileCount))
+    {
+        if (!settings::persistence.readProfile(activeProfile, name, existing))
+            snprintf(reinterpret_cast<char *>(name), sizeof(name), "Rider %d", activeProfile + 1);
+        profileOk = settings::persistence.writeProfile(activeProfile, name, payload, length);
+    }
+    const bool mainOk = settings::persistence.save();
+    telemetry::Telemetry::logf("DBG EVT %lu settings-saved why=%s profile=%d profileOk=%d mainOk=%d bytes=%u\n",
+                               static_cast<unsigned long>(millis()), why, activeProfile + 1, profileOk, mainOk,
+                               static_cast<unsigned>(length));
+    settingsFlashUntil = millis() + SETTINGS_FLASH_MS; // the four-LED blink: saved
+}
+
+// Live tuning store (Charles, court 2026-12-05 15:00: "every time we make a
+// change to the config it needs to save to the Teensy; if we power cycle it
+// must not reset"). The profile slots are full (408 of 415 bytes), so the
+// settings added since 2026-12-02 were RAM only: a restart, and a profile
+// selection, put them back to their defaults. At 14:22 that switched a feature
+// off under a ride that was meant to test it.
+//
+// They now have their own small block in the EEPROM bytes between the profile
+// storage and the build stamp: 'T' 'N', length, then id (2) width (1) value for
+// each, then a CRC. Every RAM-only field is kept except the two that must start
+// from a known state at power-on: the bench-test trigger and the regen limit.
+// It is written a second after a change, in DISARM or in LEAN with both wheels
+// under 3 RPM (an EEPROM write can stall the loop), and read back at boot and
+// after every profile selection. A value that no longer fits its limits, or a
+// block that fails its CRC, is ignored and the default stands.
+//
+// So from here on the chair keeps what was last SET, across restarts and across
+// firmware uploads: a new default in the code only reaches a chair whose block
+// is empty. To bring a default in, set it.
+constexpr int TUNING_ADDR = static_cast<int>(config::Persistence::StorageSize) + 2;
+constexpr size_t TUNING_MAX = 116;
+static_assert(TUNING_ADDR + 3 + static_cast<int>(TUNING_MAX) + 2 <= E2END - 3, "tuning store overlaps the build stamp");
+static uint32_t tuningChangedAt = 0;
+// Charles, 16:00: Bluetooth kept dropping, so changes now go in by USB: the value
+// becomes the default in the code and the firmware is flashed. For that default
+// to win over what the chair has stored, raise this number in the same commit:
+// a store written under another number is ignored (and overwritten at the next
+// change), so the chair starts from the code's defaults.
+constexpr uint8_t TUNING_GENERATION = 4;
+
+static bool tuningField(const config::Field &f)
+{
+    return !f.info.persistent && f.id != settings::benchTest.id && f.id != settings::regenLimit.id;
+}
+
+static size_t tuningSnapshot(uint8_t *buffer, size_t capacity)
+{
+    config::Writer out(buffer, capacity);
+    for (const config::Field *f = settings::registry().fields(); f; f = f->next())
+    {
+        if (!tuningField(*f))
+            continue;
+        out.put(static_cast<uint16_t>(f->id));
+        out.put(static_cast<uint8_t>(f->width()));
+        f->value(out);
+    }
+    return out.good() ? out.size() : 0;
+}
+
+static void saveTuning()
+{
+    uint8_t block[3 + TUNING_MAX + 2] = {'T', static_cast<uint8_t>('N' + TUNING_GENERATION), 0};
+    const size_t length = tuningSnapshot(block + 3, TUNING_MAX);
+    if (!length)
+    {
+        telemetry::Telemetry::logf("DBG EVT %lu tuning-save-failed why=too-large\n", static_cast<unsigned long>(millis()));
+        return;
+    }
+    block[2] = static_cast<uint8_t>(length);
+    const uint16_t crc = config::crc16(block, 3 + length);
+    memcpy(block + 3 + length, &crc, sizeof(crc));
+    for (size_t i = 0; i < 3 + length + 2; ++i)
+        EEPROM.update(TUNING_ADDR + static_cast<int>(i), block[i]); // only bytes that changed are written
+    telemetry::Telemetry::logf("DBG EVT %lu tuning-saved bytes=%u\n", static_cast<unsigned long>(millis()),
+                               static_cast<unsigned>(length));
+}
+
+// Returns how many settings were taken from the store.
+static int loadTuning()
+{
+    uint8_t block[3 + TUNING_MAX + 2];
+    for (int i = 0; i < 3; ++i)
+        block[i] = EEPROM.read(TUNING_ADDR + i);
+    const size_t length = block[2];
+    if (block[0] != 'T' || block[1] != static_cast<uint8_t>('N' + TUNING_GENERATION) || length == 0 || length > TUNING_MAX)
+        return 0;
+    for (size_t i = 3; i < 3 + length + 2; ++i)
+        block[i] = EEPROM.read(TUNING_ADDR + static_cast<int>(i));
+    uint16_t crc;
+    memcpy(&crc, block + 3 + length, sizeof(crc));
+    if (crc != config::crc16(block, 3 + length))
+        return 0;
+    int taken = 0;
+    for (size_t at = 3; at + 3 <= 3 + length;)
+    {
+        uint16_t id;
+        memcpy(&id, block + at, sizeof(id));
+        const uint8_t width = block[at + 2];
+        at += 3;
+        if (at + width > 3 + length)
+            break;
+        config::Field *f = settings::registry().find(id);
+        if (f && tuningField(*f) && f->width() == width && f->update(block + at, width))
+            ++taken;
+        at += width;
+    }
+    return taken;
+}
+
 static bool activateProfile(int slot)
 {
     if (!settings::protocol.selectProfile(slot))
         return false;
     activeProfile = slot;
+    loadTuning(); // a profile selection puts the RAM-only settings back to defaults: bring the stored ones back
     applyRuntimeSettings();
     leanMode.reset();
     leanMode.resetDynamicGains();
@@ -159,6 +507,7 @@ static bool activateProfile(int slot)
     motorTelemetry = {};
     for (auto &motor : measuredMotors)
         motor = {};
+    telemetry::Telemetry::logf("DBG EVT %lu profile slot=%d\n", static_cast<unsigned long>(millis()), slot + 1);
     return true;
 }
 
@@ -207,14 +556,51 @@ static void updateKnobs()
     if (speedChanged || profileChanged)
         applyKnobs();
 }
+// After an upload the chair chases its four mode LEDs three times, so the riders
+// can see the new firmware took (Charles, 2026-11-22). An ordinary power-on with
+// the same firmware doesn't. The build stamp (a hash of src/, tools/build_stamp.py)
+// is kept in the last 4 EEPROM bytes, past the settings storage.
+static bool firmwareIsNew = false;
+static void newFirmwareSignal()
+{
+    constexpr int addr = E2END - 3;
+    static_assert(E2END - 3 >= static_cast<int>(config::Persistence::StorageSize), "build stamp overlaps settings");
+    uint32_t stored = 0;
+    for (int i = 0; i < 4; ++i)
+        stored |= static_cast<uint32_t>(EEPROM.read(addr + i)) << (8 * i);
+    firmwareIsNew = stored != BUILD_STAMP;
+    if (!firmwareIsNew)
+        return;
+    const uint8_t pins[] = {common::PIN_LEAN_LED, common::PIN_DISARM_LED, common::PIN_REMOTE_LED, common::PIN_CAL_LED};
+    for (int round = 0; round < 3; ++round)
+        for (uint8_t pin : pins)
+        {
+            digitalWrite(pin, HIGH);
+            delay(70);
+            digitalWrite(pin, LOW);
+        }
+    for (int i = 0; i < 4; ++i)
+        EEPROM.update(addr + i, (BUILD_STAMP >> (8 * i)) & 0xFF);
+}
+
 void setup()
 {
-    static uint8_t bluetoothTxBuffer[512];
+    // Once-a-second lines each have their own 20 Hz tick (publishTelemetry), so
+    // the largest single tick is a 20 Hz group (CSV ≈95, DBG R ≈30, COP ≈35,
+    // M ≈75) plus DBG VVAL ≈260: ≈ 500 bytes. A 50 ms tick drains ≈ 576 bytes
+    // at 115200 baud. Telemetry drops whole lines rather than block when this is
+    // full and counts them (DBG SYS drop=).
+    static uint8_t bluetoothTxBuffer[1024];
 
     // set up serial and telemetry stuff
     Serial.begin(115200);
     Serial1.begin(115200);
     Serial1.addMemoryForWrite(bluetoothTxBuffer, sizeof(bluetoothTxBuffer));
+    // A VESC patch request is up to ≈106 framed bytes; the default 64-byte RX
+    // buffer would overflow if one arrived during a slow loop (an EEPROM save).
+    static uint8_t bluetoothRxBuffer[256];
+    Serial1.addMemoryForRead(bluetoothRxBuffer, sizeof(bluetoothRxBuffer));
+    settings::protocol.setExtension(vescPatchCommand);
     packetSerial.setStream(&Serial1);
     packetSerial.setPacketHandler(onBluetoothPacket);
 
@@ -224,8 +610,41 @@ void setup()
     pinMode(common::PIN_LEAN_LED, OUTPUT);
     pinMode(common::PIN_DISARM_LED, OUTPUT);
     pinMode(common::PIN_CONNECTED_LED, OUTPUT);
+    newFirmwareSignal();
 
     settings::persistence.load();
+    // First boot of a Teensy that has never run this firmware (2026-12-05: the
+    // chair's Teensy died, its 5 V input shorted after the battery was cut with
+    // the wheels still turning, and a new one went in with an empty EEPROM).
+    // The SAVED settings the old one held are put in once, so the new one drives
+    // like it with nothing to re-enter; after that they are ordinary saved
+    // settings again. One marker byte between the profile storage and the
+    // tuning store says it has been done. The defaults in DriveSettings.cpp and
+    // lean_layout.h stay as they are (tests and replay tools read them).
+    {
+        constexpr int SEED_ADDR = static_cast<int>(config::Persistence::StorageSize) + 1;
+        constexpr uint8_t SEED_DONE = 0xA5;
+        if (EEPROM.read(SEED_ADDR) != SEED_DONE)
+        {
+            const auto setFloat = [](config::Field &f, float v) { f.update(reinterpret_cast<const uint8_t *>(&v), sizeof(v)); };
+            const auto setCount = [](config::Field &f, uint16_t v) { f.update(reinterpret_cast<const uint8_t *>(&v), sizeof(v)); };
+            setFloat(settings::reachForward, 1.88f); // the ride Mason liked on 12/02, pinned all of 12/05
+            setFloat(settings::reachBack, 1.59f);
+            setFloat(settings::reachLeft, 1.90f);
+            setFloat(settings::reachRight, 1.90f);
+            setCount(settings::emptyPlateF, 391);
+            setCount(settings::emptyPlateB, 406);
+            setCount(settings::emptyPlateL, 427);
+            setCount(settings::emptyPlateR, 400);
+            setFloat(settings::normalPid.kd, 0.5f);         // NORMAL wheel smoother, as saved on the old Teensy
+            setFloat(settings::normalPid.maxJerk, 2500.0f); // (the code defaults are 2 and 500)
+            EEPROM.update(SEED_ADDR, SEED_DONE);
+            settingsChangedAt = millis(); // saved to EEPROM two seconds into DISARM, like any change
+            telemetry::Telemetry::logf("DBG EVT %lu settings-seeded\n", static_cast<unsigned long>(millis()));
+        }
+    }
+    const int tuningTaken = loadTuning();
+    telemetry::Telemetry::logf("DBG EVT %lu tuning-loaded n=%d\n", static_cast<unsigned long>(millis()), tuningTaken);
     modeState.begin(settings::defaultMode.get());
     if (modeState.selected() == LEAN)
         leanMode.reset();
@@ -245,11 +664,26 @@ void setup()
     if (lastProfilePosition != knobs::Invalid)
         activateProfile(lastProfilePosition);
     applyKnobs();
-    // ezButton configures the pins as INPUT_PULLUP: pressing connects to GND.
-
-    attachInterrupt(digitalPinToInterrupt(PIN_LEAN_BUTTON), onLeanButtonPress, FALLING);
-    attachInterrupt(digitalPinToInterrupt(PIN_REMOTE_BUTTON), onRemoteButtonPress, FALLING);
-    attachInterrupt(digitalPinToInterrupt(PIN_DISARM_BUTTON), onDisarmButtonPress, FALLING);
+    // Buttons pull their line to GND. A line already LOW at power-on counts as
+    // held, not as a press.
+    for (int l = 0; l < btnguard::Lines; ++l)
+        pinMode(buttonPins[l], INPUT_PULLUP);
+    delayMicroseconds(50); // let the pull-ups charge the lines
+    noInterrupts();
+    for (int l = 0; l < btnguard::Lines; ++l)
+    {
+        const bool low = digitalRead(buttonPins[l]) == LOW;
+        buttonCapture.seed(l, low, micros());
+        if (low)
+            buttonGuard.seedHeld(l, buttonCapture.line(l).startUs);
+        if (low && l == btnguard::Cal)
+            calHold.seedHeld();
+    }
+    interrupts();
+    attachInterrupt(digitalPinToInterrupt(PIN_LEAN_BUTTON), onButtonChange<btnguard::Lean, PIN_LEAN_BUTTON>, CHANGE);
+    attachInterrupt(digitalPinToInterrupt(PIN_REMOTE_BUTTON), onButtonChange<btnguard::Remote, PIN_REMOTE_BUTTON>, CHANGE);
+    attachInterrupt(digitalPinToInterrupt(PIN_DISARM_BUTTON), onButtonChange<btnguard::Disarm, PIN_DISARM_BUTTON>, CHANGE);
+    attachInterrupt(digitalPinToInterrupt(PIN_CAL_BUTTON), onButtonChange<btnguard::Cal, PIN_CAL_BUTTON>, CHANGE);
 
     // motors
     vescBegin(can1);
@@ -258,40 +692,180 @@ void setup()
     telemetry::Telemetry::logf("Setup successful, ready to drive.\n");
 }
 
+// The latest VESC status, for the DBG BTN context and the CAL stopped-check.
+static float wheelRPM(int side) { return measuredMotors[side].erpm / VESC_ERPM_PER_WHEEL_RPM; }
+static float batteryVolts()
+{
+    // STATUS_5 when the VESC sends it (can_status_msgs_r2), else the last GET_VALUES reply.
+    for (int i = 0; i < 2; ++i)
+        if (measuredMotors[i].inputVoltage > 0.0f)
+            return measuredMotors[i].inputVoltage;
+    for (int i = 0; i < 2; ++i)
+        if (vescMonitor.side(i).have)
+            return vescMonitor.side(i).values.inputVoltage;
+    return 0.0f;
+}
+
+static btnguard::Motion chairMotion(uint32_t now)
+{
+    btnguard::Motion m;
+    const auto fresh = [now](const VescStatus &v) {
+        return v.rpmFrames != 0 && now - v.lastRpmMs <= common::CAL_STATUS_FRESH_MS;
+    };
+    m.fresh = fresh(measuredMotors[0]) && fresh(measuredMotors[1]);
+    m.rpmL = wheelRPM(0);
+    m.rpmR = wheelRPM(1);
+    // Commanded: the larger of the target and the RPM last sent (0 outside LEAN/REMOTE).
+    m.cmdL = max(fabsf(motorTelemetry.leftTargetRPM), fabsf(motorTelemetry.leftSmoothedRPM));
+    m.cmdR = max(fabsf(motorTelemetry.rightTargetRPM), fabsf(motorTelemetry.rightSmoothedRPM));
+    return m;
+}
+
+// One DBG BTN line per finished LOW pulse, at most BUTTON_LOG_PER_S a second:
+//   DBG BTN <ms> src=<line> us=<µs LOW> q=<1 the qualified press itself|0> k=<p press|b bounce|g glitch>
+//           mode=<mode> imL= imR= (motor A) iinL= iinR= (battery A) rpmL= rpmR= vin=
+// <ms> is when the pulse started; the context is the latest VESC status at that moment.
+// The rest are counted per line (DBG IO bd=). During a bench run each pulse also
+// goes into the run's log (DBG BENCH btn).
+static void logButtonPulses(uint32_t nowMs, uint32_t nowUs)
+{
+    btnguard::Classified c;
+    while (buttonGuard.pop(c))
+    {
+        const btnguard::Pulse &p = c.pulse;
+        const bool press = c.kind == btnguard::Kind::Press;
+        benchRoutine.noteButton(nowMs, btnguard::lineName(p.line), p.us(), press);
+        if (!buttonLog.allow(nowMs))
+        {
+            buttonGuard.noteDropped(p.line);
+            continue;
+        }
+        const btnguard::Context &x = p.ctx;
+        char line[176];
+        snprintf(line, sizeof(line),
+                 "DBG BTN %lu src=%s us=%lu q=%d k=%c mode=%s imL=%.1f imR=%.1f iinL=%.1f iinR=%.1f rpmL=%.1f "
+                 "rpmR=%.1f vin=%.1f\n",
+                 static_cast<unsigned long>(nowMs - (nowUs - p.startUs) / 1000), btnguard::lineName(p.line),
+                 static_cast<unsigned long>(p.us()), press ? 1 : 0, btnguard::kindLetter(c.kind),
+                 modeName(static_cast<mode>(x.mode)), x.imL, x.imR, x.iinL, x.iinR, x.rpmL, x.rpmR, x.vin);
+        // Leave room for a whole 20 Hz tick (≈ 500 bytes, see setup()): a noisy
+        // line must never crowd out the telemetry rows. ~110 bytes x 20/s is ~40%
+        // of the HC-06's practical ~5.8 kB/s, so under load DBG BTN yields (bd=).
+        constexpr size_t TickHeadroom = 512;
+        if (!telemetry::Telemetry::hasRoom(strlen(line) + TickHeadroom))
+        {
+            buttonGuard.noteDropped(p.line);
+            continue;
+        }
+        telemetry::Telemetry::logf("%s", line);
+    }
+}
+
+// Interrupt timestamps -> qualified presses and releases (button_guard.h).
+// Returns micros() at the sample; fills the raw levels and the lines' states.
+static uint32_t updateButtonGuard(bool rawLow[btnguard::Lines], btnguard::Capture::LineState lines[btnguard::Lines])
+{
+    static btnguard::Pulse done[btnguard::Capture::RingSize];
+    btnguard::Context context;
+    context.mode = static_cast<uint8_t>(modeState.current());
+    context.imL = measuredMotors[0].current;
+    context.imR = measuredMotors[1].current;
+    context.iinL = measuredMotors[0].inputCurrent;
+    context.iinR = measuredMotors[1].inputCurrent;
+    context.rpmL = wheelRPM(0);
+    context.rpmR = wheelRPM(1);
+    context.vin = batteryVolts();
+    size_t count = 0;
+    noInterrupts();
+    buttonContext = context;
+    while (count < btnguard::Capture::RingSize && buttonCapture.pop(done[count]))
+        ++count;
+    for (int l = 0; l < btnguard::Lines; ++l)
+    {
+        lines[l] = buttonCapture.line(l);
+        rawLow[l] = digitalReadFast(buttonPins[l]) == LOW;
+    }
+    const uint32_t nowUs = micros();
+    interrupts();
+    buttonGuard.update(nowUs, lines, rawLow, done, count);
+    return nowUs;
+}
+
+// The CAL rule (drive_constants.h CAL_HOLD_MS): a calibration starts once the
+// CAL line has been LOW without a break for 1 s while LEAN is active and the
+// chair is stopped. Returns true when it should start now.
+static bool updateCalHold(uint32_t nowMs, uint32_t nowUs, bool rawLow, const btnguard::Capture::LineState &line)
+{
+    const bool held = buttonGuard.held(btnguard::Cal);
+    const uint32_t lowMs = held && line.low && rawLow ? (nowUs - line.startUs) / 1000 : 0;
+    // How long the press was down (at its release), for the log.
+    const uint32_t heldMs = (line.endUs - buttonGuard.pressStartUs(btnguard::Cal)) / 1000;
+    const bool armed = modeState.selected() == LEAN && modeState.current() == LEAN;
+    const btnguard::Motion motion = chairMotion(nowMs);
+    const auto result = calHold.update(held, buttonGuard.released(btnguard::Cal), lowMs, armed, motion);
+    using R = btnguard::CalHold::Result;
+    if (result == R::Start)
+    {
+        calibrationPressedAt = nowMs - lowMs; // when this unbroken LOW began
+        telemetry::Telemetry::logf("DBG EVT %lu cal-hold-start held_ms=%lu rpmL=%.1f rpmR=%.1f\n",
+                                   static_cast<unsigned long>(nowMs), static_cast<unsigned long>(lowMs), motion.rpmL,
+                                   motion.rpmR);
+    }
+    else if (result != R::None)
+        // DBG EVT <ms> cal-ignored why=short|moving|stale held_ms= rpmL= rpmR= (stale: no fresh VESC status)
+        telemetry::Telemetry::logf("DBG EVT %lu cal-ignored why=%s held_ms=%lu rpmL=%.1f rpmR=%.1f\n",
+                                   static_cast<unsigned long>(nowMs), btnguard::resultName(result),
+                                   static_cast<unsigned long>(result == R::Short ? heldMs : lowMs), motion.rpmL,
+                                   motion.rpmR);
+    return result == R::Start;
+}
+
 // Hardware adapter: the state machine owns all pending presses and timers.
+// Its Button.edge used to be the raw FALLING-edge interrupt, latched as a
+// "pending" press until ezButton's 50 ms debounce confirmed it. Now edge and
+// pressed are both the qualified press, so nothing latches on a spike.
 static void updateModeInputs()
 {
-    ModeStateMachine::Inputs input;
-    noInterrupts();
-    input.lean.edge = leanEdgePending;
-    input.remote.edge = remoteEdgePending;
-    input.disarm.edge = disarmEdgePending;
-    leanEdgePending = remoteEdgePending = disarmEdgePending = false;
-    interrupts();
+    bool rawLow[btnguard::Lines];
+    btnguard::Capture::LineState lines[btnguard::Lines];
+    const uint32_t nowUs = updateButtonGuard(rawLow, lines);
+    const uint32_t nowMs = millis();
+    // DBG EVT btn <line> down|up for every qualified press and release.
+    for (int l = 0; l < btnguard::Lines; ++l)
+        if (buttonGuard.pressed(l) || buttonGuard.released(l))
+            telemetry::Telemetry::logf("DBG EVT %lu btn %s %s\n", static_cast<unsigned long>(nowMs),
+                                       btnguard::lineName(l), buttonGuard.pressed(l) ? "down" : "up");
+    const bool calStart = updateCalHold(nowMs, nowUs, rawLow[btnguard::Cal], lines[btnguard::Cal]);
+    logButtonPulses(nowMs, nowUs);
 
-    leanModeButton.loop();
-    remoteModeButton.loop();
-    calibrateButton.loop();
-    disarmModeButton.loop();
-    input.lean.pressed = leanModeButton.isPressed();
-    input.lean.released = leanModeButton.isReleased();
-    input.remote.pressed = remoteModeButton.isPressed();
-    input.remote.released = remoteModeButton.isReleased();
-    input.disarm.pressed = disarmModeButton.isPressed();
-    input.disarm.released = disarmModeButton.isReleased();
-    input.calibrate.pressed = calibrateButton.isPressed();
-    if (input.calibrate.pressed)
-        calibrationPressedAt = millis();
-    input.calibrate.released = calibrateButton.isReleased();
-    input.leanHeld = leanModeButton.getStateRaw() == LOW;
+    ModeStateMachine::Inputs input;
+    const auto button = [](int l) {
+        ModeStateMachine::Button b;
+        b.edge = b.pressed = buttonGuard.pressed(l);
+        b.released = buttonGuard.released(l);
+        return b;
+    };
+    input.lean = button(btnguard::Lean);
+    input.remote = button(btnguard::Remote);
+    input.disarm = button(btnguard::Disarm);
+    if (input.disarm.pressed && modeState.current() == DISARM)
+        releaseSafetyBrake("disarm-press");
+    input.calibrate.pressed = calStart;
+    input.calibrate.released = buttonGuard.released(btnguard::Cal);
+    input.leanHeld = rawLow[btnguard::Lean];
     input.profileSettled = profileKnob.settled();
     input.pendingProfile = pendingProfile;
     input.calibrationActive = leanMode.calibrationActive();
+    const mode selectedBefore = modeState.selected();
     // Refresh only the seat reading, leaving the control/telemetry sample intact.
     if (modeState.needsSeatSample(input))
         leanMode.sampleSensors(/*seatOnly=*/true);
     input.seated = leanMode.isSeated();
     const auto actions = modeState.update(input, millis());
+    if (modeState.selected() != selectedBefore)
+        telemetry::Telemetry::logf("DBG EVT %lu select %s->%s cur=%s seated=%d\n", static_cast<unsigned long>(millis()),
+                                   modeName(selectedBefore), modeName(modeState.selected()),
+                                   modeName(modeState.current()), input.seated ? 1 : 0);
     if (actions.resetRemote)
         remoteMode.reset();
     if (actions.resetAssist)
@@ -306,6 +880,15 @@ static void updateModeInputs()
 
 static void updateModeLEDs()
 {
+    if (static_cast<int32_t>(settingsFlashUntil - millis()) > 0)
+    {
+        const uint8_t on = (millis() / 150) % 2 ? HIGH : LOW;
+        digitalWrite(common::PIN_LEAN_LED, on);
+        digitalWrite(common::PIN_DISARM_LED, on);
+        digitalWrite(common::PIN_REMOTE_LED, on);
+        digitalWrite(common::PIN_CAL_LED, on);
+        return;
+    }
     switch (modeState.current())
     {
     case LEAN:
@@ -323,9 +906,11 @@ static void updateModeLEDs()
         break;
     case DISARM:
         digitalWrite(common::PIN_LEAN_LED, LOW);
-        digitalWrite(common::PIN_DISARM_LED, HIGH);
+        // Blinking = the safety brake is holding the wheels; steady = wheels free.
+        digitalWrite(common::PIN_DISARM_LED, safetyBrake ? ((millis() / 200) % 2 ? HIGH : LOW) : HIGH);
         digitalWrite(common::PIN_REMOTE_LED, LOW);
-        digitalWrite(common::PIN_CAL_LED, LOW);
+        // Fast CAL blink: the bench test is driving the motors.
+        digitalWrite(common::PIN_CAL_LED, benchRoutine.active() && (millis() / 100) % 2 ? HIGH : LOW);
         break;
     case ASSIST:
         digitalWrite(common::PIN_LEAN_LED, LOW);
@@ -341,7 +926,23 @@ static void updateModeLEDs()
 
 static void applySeatedLatch()
 {
-    const auto transition = modeState.applySeat(leanMode.isSeated(), millis());
+    // Charles 2026-12-01 (riders are seatbelted, e-stop in hand): an empty seat
+    // while armed only logs (DBG EVT would-disarm why=seat-empty, at most 1/s); the
+    // chair stays in its mode. LEAN itself commands nothing without a valid seat
+    // load. Arming from DISARM still needs a real seat reading.
+    bool seated = leanMode.isSeated();
+    static uint32_t lastWouldSeat = 0;
+    if (!seated && common::SENSOR_FAULTS_LOG_ONLY && modeState.current() != DISARM)
+    {
+        if (millis() - lastWouldSeat >= 1000)
+        {
+            lastWouldSeat = millis();
+            telemetry::Telemetry::logf("DBG EVT %lu would-disarm why=seat-empty mode=%s\n",
+                                       static_cast<unsigned long>(lastWouldSeat), modeName(modeState.current()));
+        }
+        seated = true;
+    }
+    const auto transition = modeState.applySeat(seated, millis());
     if (!transition.changed)
         return;
     // Clear old motion on every entry to Disarm, including the mode button.
@@ -354,7 +955,41 @@ static void applySeatedLatch()
     }
     if (transition.resetLean)
         leanMode.reset();
+    if (transition.seatDisarm)
+        latchSafetyBrake("seat-empty");
+    if (modeState.current() != DISARM)
+        releaseSafetyBrake("mode");
     telemetry::Telemetry::logf("Mode: %s\n", modeName(modeState.current()));
+    telemetry::Telemetry::logf("DBG EVT %lu mode %s sel=%s why=%s\n", static_cast<unsigned long>(millis()),
+                               modeName(modeState.current()), modeName(modeState.selected()),
+                               transition.seatDisarm ? "seat-empty" : "selected");
+}
+
+// One bench-test tick (bench_test.h): its gates and abort checks see the mode,
+// seat, buttons, safety brake and both VESCs. Clears the setting when it ends.
+static bench::Output updateBench(uint32_t now)
+{
+    bench::Inputs in;
+    in.nowMs = now;
+    in.requested = settings::benchTest.get() != bench::Request::Off;
+    in.mode = modeState.current();
+    in.seated = leanMode.isSeated();
+    in.safetyBrake = safetyBrake;
+    in.vescBusy = vescJobActive();
+    for (int i = 0; i < 2; ++i)
+    {
+        const VescStatus &m = measuredMotors[i];
+        in.fresh[i] = m.rpmFrames != 0 && now - m.lastRpmMs <= bench::VescSilentMs;
+        const vescmon::Side &values = vescMonitor.side(i);
+        in.fault[i] = values.have ? values.values.fault : 0;
+        in.faultEpisodes[i] = values.faults;
+        in.rpm[i] = m.erpm / VESC_ERPM_PER_WHEEL_RPM;
+        in.current[i] = m.current;
+    }
+    const bench::Output out = benchRoutine.update(in);
+    if (out.clearRequest)
+        settings::benchTest.reset(); // RAM only; the dashboard shows OFF on its next read
+    return out;
 }
 
 static void updateDrive()
@@ -368,12 +1003,40 @@ static void updateDrive()
     {
         return;
     }
+    noteControlTick(now - tSend);
     tSend = now;
 
     const bool calibrationRequested = modeState.takeCalibrationRequest();
     if (modeState.requiresSeat())
         leanMode.sampleSensors();
+    // On (Charles, 2026-11-21): normal readings peak far below the rails (max ~1300 of 4095).
+    // Rail hits are also reported in the DBG SENSORS line as railed=1 (issue #18).
+    constexpr bool SENSOR_RAIL_DISARM = true;
+    static uint32_t lastWouldRail = 0;
+    if (SENSOR_RAIL_DISARM && common::SENSOR_FAULTS_LOG_ONLY && modeState.current() == LEAN &&
+        leanMode.sensorAtRail())
+    {
+        if (now - lastWouldRail >= 1000)
+        {
+            lastWouldRail = now;
+            const auto &raw = leanMode.getRawReadings();
+            telemetry::Telemetry::logf("DBG EVT %lu would-disarm why=rail raw=%d/%d/%d/%d\n",
+                                       static_cast<unsigned long>(now), raw[0], raw[1], raw[2], raw[3]);
+        }
+    }
+    else if (SENSOR_RAIL_DISARM && modeState.current() == LEAN && leanMode.sensorAtRail())
+    {
+        telemetry::Telemetry::logf("Sensor reading at ADC rail; disarming.\n");
+        const auto &raw = leanMode.getRawReadings();
+        telemetry::Telemetry::logf("DBG EVT %lu rail-disarm raw=%d/%d/%d/%d\n", static_cast<unsigned long>(now),
+                                   raw[0], raw[1], raw[2], raw[3]);
+        latchSafetyBrake("rail");
+        modeState.requestDisarm();
+    }
     applySeatedLatch();
+    // Before the calibration block's early return, so a bench run (DISARM only)
+    // always sees a mode change and aborts.
+    const bench::Output benchCommand = updateBench(now);
     if (modeState.current() == LEAN && leanMode.isSeated() && calibrationRequested)
     {
         vescSetCurrent(can1, motors.leftId, 0.0f);
@@ -381,6 +1044,8 @@ static void updateDrive()
         leftRPMSetpointPID.reset();
         rightRPMSetpointPID.reset();
         motorTelemetry = {};
+        telemetry::Telemetry::logf("DBG EVT %lu cal-press held=%lu\n", static_cast<unsigned long>(now),
+                                   static_cast<unsigned long>(now - calibrationPressedAt));
         leanMode.beginCalibration(calibrationPressedAt);
         leanMode.sampleSensors();
         // Calibration updates the seat threshold as well as the neutral floors.
@@ -388,24 +1053,128 @@ static void updateDrive()
     }
     if (leanMode.calibrationActive())
     {
-        if (leanMode.updateCalibration(millis(), calibrateButton.getState() == LOW))
+        if (leanMode.updateCalibration(millis(), buttonGuard.held(btnguard::Cal)))
         {
+            telemetry::Telemetry::logf("DBG EVT %lu cal-end disarm\n", static_cast<unsigned long>(millis()));
             modeState.requestDisarm();
             applySeatedLatch();
+            if (leanMode.takeReachSave())
+                saveSettingsToActiveProfile("reach-calibrated");
         }
         leanMode.sampleSensors();
         vescSetCurrent(can1, motors.leftId, 0.0f);
         vescSetCurrent(can1, motors.rightId, 0.0f);
         assistBoostCurrent = {};
+        idleStopGuards(now);
         return;
     }
 
     const float dt = period / 1000.0f;
+    // Braking lean compensation: runs every drive tick so it starts over outside
+    // LEAN. Ticks skipped by the calibration return above leave a gap in the
+    // status times, which it treats as stale. 0 with the setting at 0.
+    {
+        const auto wheel = [](const VescStatus &m) {
+            return brakecomp::WheelStatus{m.erpm / VESC_ERPM_PER_WHEEL_RPM, m.rpmFrames, m.lastRpmMs};
+        };
+        leanMode.setBrakeLeanShift(brakeComp.update(wheel(measuredMotors[0]), wheel(measuredMotors[1]),
+                                                    settings::wheelCircumference.get(), now,
+                                                    modeState.current() == LEAN, settings::brakeLeanComp.get()));
+        // Braking turn fade: how hard the chair is braking, 0..1 (0 outside LEAN).
+        leanMode.setBrakeLevel(brakeComp.level());
+        // Launch compensation (drive_constants.h LAUNCH_COMP_*): the same
+        // acceleration estimate, when the chair is speeding up forward.
+        const float launchAccel = brakeComp.valid() && brakeComp.speed() > -0.1f ? brakeComp.accel() : 0.0f;
+        leanMode.setLaunchLeanShift(
+            launchAccel > 0.0f ? fminf(settings::launchLeanComp.get() * fminf(launchAccel, common::LAUNCH_COMP_MAX_ACCEL),
+                                       common::LAUNCH_COMP_MAX_SHIFT_IN)
+                               : 0.0f);
+        // Turn lean compensation (brake_lean_comp.h): the outward throw of the
+        // rider's body in a turn, put back on the CoP's x. 0 with the setting at 0.
+        // From the VESC gyros when either has a fresh reading (gyro_yaw.h),
+        // else from the wheel speeds. 2026-12-05 12:39: with the inside wheel
+        // skidding the wheels claimed 2.0-2.2 rad/s while the chair turned at
+        // 1.4-1.5, so the wheel-fed shift surged just as the turn peaked.
+        {
+            float yawSum = 0.0f;
+            int yawCount = 0;
+            if (VESC_IMU_SLIP_LOG)
+                for (const gyroyaw::Estimator &g : gyroYaw)
+                {
+                    const float y = g.yaw(now);
+                    if (!isnan(y))
+                    {
+                        yawSum += y;
+                        ++yawCount;
+                    }
+                }
+            const float gain = settings::turnLeanComp.get();
+            leanMode.setLateralLeanShift(yawCount ? brakeComp.lateralShiftFromYaw(gain, yawSum / yawCount)
+                                                  : brakeComp.lateralShift(gain));
+        }
+        // For the pivot drift (lean_wheel_targets.h): the lean in inches, as of the last tick.
+        leanForwardInches = modeState.current() == LEAN ? leanMode.getForwardLeanInches() : 0.0f;
+        // Lean filter: cleared outside LEAN, so it starts from zero on the next entry.
+        const float filterTau = settings::leanFilterTime.get();
+        leanMode.setLeanFilterAlpha(filterTau > 0.0f ? dt / (filterTau + dt) : 1.0f);
+        if (modeState.current() != LEAN)
+            leanMode.clearLeanFilter();
+    }
     MotorTargets targets;
     switch (modeState.current())
     {
     case LEAN:
+        // LEAN targets are fractions of MAX_SPEED (setMotorPower knobCapsOnly), so
+        // the turn's reference speed is a constant, not divided by the knob's speed.
+        leanMode.setTurnKnobScale(lean::TurnReferenceKnobFraction);
+        // The chair's real rolling speed, m/s forward positive: the mean of the two
+        // measured wheel speeds. Reverse steering (lean_layout.h reverseSteerFor,
+        // exactly 1 with the setting off) and the turn authority fade both go by it.
+        {
+            const float rollingMS =
+                0.5f * (measuredMotors[0].erpm + measuredMotors[1].erpm) / VESC_ERPM_PER_WHEEL_RPM / LINEAR_TO_RPM;
+            leanMode.setReverseSteer(lean::reverseSteerFor(rollingMS, settings::reverseSteer.get()));
+            leanMode.setRollingFraction(rollingMS / MAX_SPEED);
+        }
         targets = leanMode.getTargetsFromSample();
+        // Corner layout: a CoP step no body can make in one tick is a sensor
+        // dropping out (lean::MaxCopStep). getTargetsFromSample already returned
+        // zero; disarm like a rail fault.
+        // 2026-12-01 (Charles, live on the chair): the jump fired three times in five
+        // minutes with all four sensors healthy (e.g. 19:51:36 raw=799/872/604/743,
+        // back-right unloading ~500 counts in ~100 ms; plate rocking on a diagonal is
+        // suspected). A dead or unplugged channel reads at the amplifier zero
+        // (lean::DeadChannelRawMax), so only a jump with such a channel disarms. A
+        // jump with every channel live is logged; that tick's command was already
+        // zero, and driving continues on the next one.
+        if (SENSOR_RAIL_DISARM && leanMode.centreOfPressureJumped())
+        {
+            const auto &raw = leanMode.getRawReadings();
+            bool deadChannel = false;
+            for (const int r : raw)
+                deadChannel |= r <= lean::DeadChannelRawMax;
+            static uint32_t lastWouldJump = 0;
+            if (deadChannel && common::SENSOR_FAULTS_LOG_ONLY)
+            {
+                if (now - lastWouldJump >= 1000)
+                {
+                    lastWouldJump = now;
+                    telemetry::Telemetry::logf("DBG EVT %lu would-disarm why=cop-jump raw=%d/%d/%d/%d\n",
+                                               static_cast<unsigned long>(now), raw[0], raw[1], raw[2], raw[3]);
+                }
+            }
+            else if (deadChannel)
+            {
+                telemetry::Telemetry::logf("Centre of pressure jumped with a dead channel; sensor fault; disarming.\n");
+                telemetry::Telemetry::logf("DBG EVT %lu cop-jump raw=%d/%d/%d/%d\n", static_cast<unsigned long>(now),
+                                           raw[0], raw[1], raw[2], raw[3]);
+                latchSafetyBrake("cop-jump");
+                modeState.requestDisarm();
+            }
+            else
+                telemetry::Telemetry::logf("DBG EVT %lu cop-jump-live raw=%d/%d/%d/%d\n", static_cast<unsigned long>(now),
+                                           raw[0], raw[1], raw[2], raw[3]);
+        }
         break;
 
     case REMOTE:
@@ -426,9 +1195,38 @@ static void updateDrive()
         break;
     }
     assistBoostCurrent = modeState.current() == ASSIST ? targets : MotorTargets{};
-    if (modeState.current() == LEAN || modeState.current() == REMOTE)
+    bool rpmDrive = false; // setMotorPower ran (the stop-band guard is live)
+    if (modeState.current() == DISARM && benchCommand.cmd != bench::Cmd::None)
     {
-        setMotorPower(targets.left, targets.right, dt);
+        // The same command to both wheels, so the sides can be compared.
+        switch (benchCommand.cmd)
+        {
+        case bench::Cmd::Rpm:
+            vescSetWheelRPM(can1, motors.leftId, static_cast<int32_t>(lroundf(benchCommand.value)));
+            vescSetWheelRPM(can1, motors.rightId, static_cast<int32_t>(lroundf(benchCommand.value)));
+            break;
+        case bench::Cmd::Brake:
+            vescSetBrakeCurrent(can1, motors.leftId, benchCommand.value);
+            vescSetBrakeCurrent(can1, motors.rightId, benchCommand.value);
+            break;
+        default:
+            vescSetCurrent(can1, motors.leftId, 0.0f);
+            vescSetCurrent(can1, motors.rightId, 0.0f);
+            break;
+        }
+    }
+    else if (modeState.current() == LEAN || modeState.current() == REMOTE)
+    {
+        setMotorPower(targets.left, targets.right, dt, modeState.current() == LEAN);
+        rpmDrive = true;
+    }
+    else if (modeState.current() == DISARM && safetyBrake)
+    {
+        const bool still = fabsf(measuredMotors[0].erpm / VESC_ERPM_PER_WHEEL_RPM) < SAFETY_BRAKE_STILL_RPM &&
+                           fabsf(measuredMotors[1].erpm / VESC_ERPM_PER_WHEEL_RPM) < SAFETY_BRAKE_STILL_RPM;
+        const float amps = still ? SAFETY_BRAKE_HOLD_A : SAFETY_BRAKE_MOVING_A;
+        vescSetBrakeCurrent(can1, motors.leftId, amps);
+        vescSetBrakeCurrent(can1, motors.rightId, amps);
     }
     else if (modeState.current() == DISARM)
     {
@@ -440,6 +1238,124 @@ static void updateDrive()
         vescSetCurrent(can1, motors.leftId, targets.left);
         vescSetCurrent(can1, motors.rightId, targets.right);
     }
+    if (!rpmDrive)
+        idleStopGuards(now);
+}
+
+// Regen limit test (regen_limit.h), every loop: the setting, and per VESC whether
+// it's talking, its input voltage, battery current and fault code. Sends the
+// limits frames and asks for the read-backs the controller wants.
+// - Voltage: the newer of STATUS_5 (5 Hz) and COMM_GET_VALUES (each VESC every
+//   200 ms); a reading older than REGEN_SAMPLE_MS counts as none.
+// - Battery current: STATUS_4 (50 Hz), dropped after 100 ms (5 frames missed).
+// - "Talking": any status frame within REGEN_FRESH_MS (STATUS_1 alone is 50 Hz),
+//   long enough not to fire on a busy bus, short next to a VESC reboot (> 1 s).
+constexpr uint32_t REGEN_SAMPLE_MS = 500;
+constexpr uint32_t REGEN_FRESH_MS = 500;
+static void updateRegen(uint32_t now)
+{
+    regen::Inputs in;
+    in.nowMs = now;
+    in.disarmed = modeState.current() == DISARM;
+    // ...and never while a Bluetooth VESC write runs: it stores the whole live mcconf.
+    in.applyDone = (!vescapply::VESC_APPLY_ENABLED || vescApplier.finished()) && !vescPatcher.active();
+    in.ids[0] = motors.leftId;
+    in.ids[1] = motors.rightId;
+    for (int i = 0; i < 2; ++i)
+    {
+        const VescStatus &m = measuredMotors[i];
+        const vescmon::Side &v = vescMonitor.side(i);
+        in.fresh[i] = vescFresh(m, REGEN_FRESH_MS);
+        const bool status5 = m.typeFrames[4] && now - m.typeMs[4] <= REGEN_SAMPLE_MS;
+        const bool values = v.have && now - v.lastMs <= REGEN_SAMPLE_MS;
+        if (status5 && (!values || static_cast<int32_t>(m.typeMs[4] - v.lastMs) >= 0))
+            in.vin[i] = m.inputVoltage;
+        else if (values)
+            in.vin[i] = v.values.inputVoltage;
+        if (m.typeFrames[3] && now - m.typeMs[3] <= 100)
+            in.iin[i] = m.inputCurrent;
+        if (values)
+            in.fault[i] = v.values.fault;
+    }
+    // The setting starts at the 8.5 A baseline at power-on (drive_constants.h),
+    // before either VESC has been heard from, and the controller refuses a raise
+    // it can't make yet and resets the setting to 3 A. So a raise is only passed
+    // on once it would be accepted (DISARM, no VESC write running, both VESCs
+    // talking, their limits known and no read-back outstanding); until then the
+    // controller is asked for what is already in force. Logged once per raise.
+    const float asked = settings::regenLimit.get();
+    const bool raiseAllowed = in.disarmed && in.applyDone && in.fresh[0] && in.fresh[1] && regenControl.ready();
+    const bool raise = asked > regenControl.target() + regen::MatchA;
+    in.requestedA = (raise && !raiseAllowed) ? regenControl.target() : asked;
+    if (raise && raiseAllowed)
+        telemetry::Telemetry::logf("DBG EVT %lu regen-raise from=%.1f to=%.1f\n", static_cast<unsigned long>(now),
+                                   regenControl.target(), asked);
+    const regen::Output out = regenControl.update(in);
+    for (int i = 0; i < 2; ++i)
+    {
+        if (!out.send[i].due)
+            continue;
+        uint8_t payload[8];
+        regen::encodeLimitsIn(out.send[i].minA, out.send[i].maxA, payload);
+        vescSendBytes(can1, in.ids[i], regen::CAN_PACKET_CONF_CURRENT_LIMITS_IN, payload, sizeof(payload));
+    }
+    if (out.read >= 0)
+        vescMonitor.queueUrgent(in.ids[out.read], vescprobe::COMM_GET_MCCONF);
+    if (out.resetField)
+        // The controller changed the limit itself: 3 A after a real trip, a
+        // silent VESC or a read-back mismatch (it stays there until the next
+        // power-on or a deliberate raise), or the soft fall-back / recovery
+        // value on a cold pack (regen_limit.h). RAM only; the dashboard shows
+        // it on its next read.
+        settings::regenLimit.set(out.resetToA);
+    // DBG REGEN / regen-trip lines: queued, never dropped by a busy link.
+    while (regenControl.hasLine() && telemetry::Telemetry::hasRoom(strlen(regenControl.line())))
+    {
+        telemetry::Telemetry::logf("%s", regenControl.line());
+        regenControl.popLine();
+    }
+}
+
+// The chair state a Bluetooth VESC write or read is checked against (vesc_patch.h gate()).
+static vescpatch::Gate vescPatchGate()
+{
+    vescpatch::Gate g;
+    const uint32_t now = millis();
+    g.disarmed = modeState.current() == DISARM;
+    g.safetyBrake = safetyBrake;
+    g.benchActive = benchRoutine.active();
+    g.writerBusy = vescJobActive();
+    // Above the 8.5 A baseline only: a write stores the live limit on the VESC,
+    // and the baseline is what the team wants stored (REGEN_LIMIT_BASELINE_A).
+    g.regenRaised = !regenControl.atOrBelow(common::REGEN_LIMIT_BASELINE_A);
+    for (int i = 0; i < 2; ++i)
+        g.fresh[i] = measuredMotors[i].rpmFrames != 0 && now - measuredMotors[i].lastRpmMs <= vescpatch::FreshMs;
+    g.rpmLeft = measuredMotors[0].erpm / VESC_ERPM_PER_WHEEL_RPM;
+    g.rpmRight = measuredMotors[1].erpm / VESC_ERPM_PER_WHEEL_RPM;
+    return g;
+}
+
+// Config-protocol commands 0x40-0x42 (vesc_patch.h): start a VESC write or read,
+// or report the current job. The result code travels in the body, so the laptop
+// can tell "refused: moving" from a lost reply.
+static config::Status vescPatchCommand(uint8_t command, const uint8_t *body, size_t size, bool, config::Writer &out)
+{
+    if (command == vescpatch::CmdStatus)
+    {
+        if (size)
+            return config::Status::Malformed;
+        vescPatcher.status(out);
+        return config::Status::Ok;
+    }
+    if (command != vescpatch::CmdPatch && command != vescpatch::CmdRead)
+        return config::Status::Unknown;
+    vescpatch::Request request;
+    if (!vescpatch::parse(body, size, command == vescpatch::CmdRead, request))
+        return config::Status::Malformed;
+    const vescpatch::Result result = vescPatcher.start(request, vescPatchGate(), motors.leftId, motors.rightId);
+    out.put(static_cast<uint8_t>(result));
+    out.put(vescPatcher.token());
+    return config::Status::Ok;
 }
 
 static void replyToConfiguration()
@@ -450,31 +1366,299 @@ static void replyToConfiguration()
         return;
 
     uint8_t response[config::MaxResponseSize];
+    // What would be saved, before and after this request: a change to a RAM-only
+    // field (the bench-test trigger) alone leaves it identical and isn't auto-saved.
+    static uint8_t savedBefore[config::Persistence::PayloadCapacity], savedAfter[config::Persistence::PayloadCapacity];
+    const size_t beforeLength = config::snapshot(settings::registry(), savedBefore, sizeof(savedBefore));
     // Configuration writes are permitted only while the current mode is DISARM.
     // Only successful runtime mutations require refreshing derived settings.
     const uint32_t revision = settings::protocol.revision();
-    const size_t length = settings::protocol.reply(response, modeState.current() == DISARM);
+    // Also in LEAN, moving or not (Charles, court 2026-12-05 14:35: "you should
+    // write over bluetooth while he is riding, it is fine, we will know when you
+    // are doing it"). Going to DISARM for every change, then LEAN and calibrating
+    // again, cost a minute a time. The new value takes effect on the next control
+    // tick through the same smoothers as the lean itself. Other modes refuse as
+    // before, and saving to EEPROM (which stalls the loop for up to 121 ms) still
+    // waits for DISARM, see loop().
+    const bool writable = modeState.current() == DISARM || modeState.current() == LEAN;
+    const size_t length = settings::protocol.reply(response, writable);
     if (settings::protocol.revision() != revision)
+    {
         applyRuntimeSettings();
+        settingsFlashUntil = millis() + SETTINGS_FLASH_MS;
+        const size_t afterLength = config::snapshot(settings::registry(), savedAfter, sizeof(savedAfter));
+        if (afterLength != beforeLength || memcmp(savedBefore, savedAfter, afterLength) != 0)
+            settingsChangedAt = millis(); // auto-saved into the active profile shortly (see loop)
+        tuningChangedAt = millis();       // the RAM-only settings: to their own store shortly (see loop)
+        telemetry::Telemetry::logf("DBG EVT %lu settings rev=%lu\n", static_cast<unsigned long>(millis()),
+                                   static_cast<unsigned long>(settings::protocol.revision()));
+    }
     // The leading zero distinguishes PacketSerial responses from legacy CSV.
     Serial1.write(static_cast<uint8_t>(0));
     packetSerial.send(response, length);
+    configReplyBytes += length + length / 254 + 3; // COBS-framed, approximately
 }
 
+static uint32_t probeAsked = 0, probeFrames = 0, probeReplies = 0;
+// A config reply being streamed out as hex, a chunk per telemetry tick.
+static uint8_t confDump[1024];
+static uint16_t confDumpLen = 0, confDumpOff = 0;
+static uint8_t confDumpId = 0;
+
+static void logProbeReply()
+{
+    const auto &r = probeReply;
+    if (r.len >= 3 && r.data[0] == vescprobe::COMM_FW_VERSION)
+    {
+        char hw[33] = {0};
+        for (uint16_t i = 3, j = 0; i < r.len && j < sizeof(hw) - 1 && r.data[i]; ++i, ++j)
+            hw[j] = static_cast<char>(r.data[i]);
+        telemetry::Telemetry::logf("DBG VESCFW id=%u fw=%u.%02u hw=%s len=%u crc=%d\n", r.fromId, r.data[1], r.data[2], hw, r.len, r.crcOk);
+    }
+    else if (r.crcOk && r.len > 0 && (r.data[0] == vescprobe::COMM_GET_MCCONF || r.data[0] == vescprobe::COMM_GET_APPCONF) &&
+             confDumpOff >= confDumpLen && r.len <= sizeof(confDump))
+    {
+        memcpy(confDump, r.data, r.len);
+        confDumpLen = r.len;
+        confDumpOff = 0;
+        confDumpId = r.fromId;
+    }
+    else
+        telemetry::Telemetry::logf("DBG VESCFW id=%u cmd=%u len=%u crc=%d\n", r.fromId, r.len ? r.data[0] : 255, r.len, r.crcOk);
+}
+
+// One 24-byte hex chunk of the pending config dump (decoded by tools/vesc_conf.py).
+static void streamConfDump()
+{
+    if (confDumpOff >= confDumpLen)
+        return;
+    char hex[49];
+    const uint16_t n = min<uint16_t>(24, confDumpLen - confDumpOff);
+    for (uint16_t i = 0; i < n; ++i)
+        snprintf(hex + 2 * i, 3, "%02x", confDump[confDumpOff + i]);
+    hex[2 * n] = 0;
+    telemetry::Telemetry::logf("DBG VCONF id=%u cmd=%u len=%u off=%u %s\n", confDumpId, confDump[0], confDumpLen, confDumpOff, hex);
+    confDumpOff += n;
+}
+
+// 20 Hz: what each VESC reports and what the RPM smoother is doing.
+//   DBG M ms curL curR dutyL dutyR iinL iinR pidL pidR accL accR rateL rateR intL intR limit vinL vinR
+// cur/duty/iin from STATUS_1/STATUS_4 (A, A). pid = the smoother's own RPM
+// before the clamp to measured ± MAX_RPM_COMMAND_DIFF (the CSV's smoothed RPM
+// is after it), acc and rate in RPM/s, int in RPM·s, limit = slewed speed cap m/s.
+// vin = battery voltage (STATUS_5): the highest since the previous DBG M line, so
+// a regen surge into a battery whose protection board opened shows up even
+// between samples. Battery current is iin (STATUS_4). ≈10 bytes more than
+// before, rather than a new line: the Bluetooth link is the tight budget.
+static void publishMotorLine(uint32_t now)
+{
+    VescStatus &l = measuredMotors[0], &r = measuredMotors[1];
+    const RPMSetpointPID &pl = leftRPMSetpointPID, &pr = rightRPMSetpointPID;
+    telemetry::Telemetry::logf("DBG M %lu %.1f %.1f %.3f %.3f %.1f %.1f %.1f %.1f %.0f %.0f %.0f %.0f %.1f %.1f %.2f %.1f %.1f\n",
+                               static_cast<unsigned long>(now), l.current, r.current, l.duty, r.duty,
+                               l.inputCurrent, r.inputCurrent, pl.rpm(), pr.rpm(), pl.acceleration(),
+                               pr.acceleration(), pl.filteredRate(), pr.filteredRate(), pl.integral(),
+                               pr.integral(), speedLimitMS, l.inputVoltageMax, r.inputVoltageMax);
+    l.inputVoltageMax = l.inputVoltage;
+    r.inputVoltageMax = r.inputVoltage;
+}
+
+// 1 Hz: the Teensy itself. loopMax µs and loops since the last line; ctrl =
+// control tick spacing min/max ms; cpuC = die temperature; canRx frames and
+// canTxFail refused command frames since boot; tec/rec = CAN error counters;
+// bt = Bluetooth bytes/lines written since boot, drop = bytes/lines dropped
+// for lack of TX space, btFree = least TX space seen this second, cfg =
+// configuration reply bytes.
+static void publishSystemLine(uint32_t now)
+{
+    const auto &link = telemetry::Telemetry::link();
+    const uint32_t ecr = FLEXCAN1_ECR; // read-only error counters
+    telemetry::Telemetry::logf("DBG SYS up=%lu loops=%lu loopMax=%lu ctrl=%lu/%lu cpuC=%.1f canRx=%lu canTxFail=%lu "
+                               "tec=%lu rec=%lu bt=%lu/%lu drop=%lu/%lu btFree=%d cfg=%lu\n",
+                               static_cast<unsigned long>(now / 1000), static_cast<unsigned long>(sysStats.loops),
+                               static_cast<unsigned long>(sysStats.loopMaxUs),
+                               static_cast<unsigned long>(sysStats.ctrlMinMs == ~0u ? 0 : sysStats.ctrlMinMs),
+                               static_cast<unsigned long>(sysStats.ctrlMaxMs), tempmonGetTemp(),
+                               static_cast<unsigned long>(sysStats.canRx), static_cast<unsigned long>(vescTxFailures()),
+                               static_cast<unsigned long>(ecr & 0xFF), static_cast<unsigned long>((ecr >> 8) & 0xFF),
+                               static_cast<unsigned long>(link.bytes), static_cast<unsigned long>(link.lines),
+                               static_cast<unsigned long>(link.droppedBytes), static_cast<unsigned long>(link.droppedLines),
+                               telemetry::Telemetry::takeMinFree(), static_cast<unsigned long>(configReplyBytes));
+    sysStats.loops = sysStats.loopMaxUs = sysStats.ctrlMaxMs = 0;
+    sysStats.ctrlMinMs = ~0u;
+}
+
+// 1 Hz: knobs (position 1-4 / raw ADC / S settled, F faulted, - settling),
+// buttons as raw levels (1 = held: lean remote disarm cal), the profile knob's
+// pending and active slots (0 = none), selected and current mode, seat. Then the
+// button lines since boot, each as lean/remote/disarm/cal (button_guard.h):
+// gl = glitches (LOW pulses that were neither a press nor its bounce), glMaxUs =
+// the longest glitch (µs), pr = qualified presses, bn = bounce pulses, bd = pulses
+// with no DBG BTN line (rate limit or full link), bl = pulses lost before the
+// loop saw them (interrupt ring full, all lines).
+static void publishInputsLine()
+{
+    const auto knob = [](const knobs::RotarySwitch &k) { return k.faulted() ? 'F' : k.settled() ? 'S' : '-'; };
+    const auto held = [](int l) { return digitalReadFast(buttonPins[l]) == LOW ? 1 : 0; };
+    char counts[5][48];
+    for (int c = 0; c < 5; ++c)
+    {
+        uint32_t v[btnguard::Lines];
+        for (int l = 0; l < btnguard::Lines; ++l)
+        {
+            const btnguard::LineStats &st = buttonGuard.stats(l);
+            v[l] = c == 0 ? st.glitches : c == 1 ? st.glitchMaxUs : c == 2 ? st.presses : c == 3 ? st.bounces : st.dropped;
+        }
+        snprintf(counts[c], sizeof(counts[c]), "%lu/%lu/%lu/%lu", static_cast<unsigned long>(v[0]),
+                 static_cast<unsigned long>(v[1]), static_cast<unsigned long>(v[2]), static_cast<unsigned long>(v[3]));
+    }
+    noInterrupts();
+    const uint32_t lost = buttonCapture.lost();
+    interrupts();
+    telemetry::Telemetry::logf("DBG IO spd=%d/%u/%c prof=%d/%u/%c btn=%d%d%d%d pend=%d act=%d sel=%s cur=%s seated=%d "
+                               "gl=%s glMaxUs=%s pr=%s bn=%s bd=%s bl=%lu\n",
+                               speedKnob.position() + 1, static_cast<unsigned>(speedKnob.lastRaw()), knob(speedKnob),
+                               profileKnob.position() + 1, static_cast<unsigned>(profileKnob.lastRaw()), knob(profileKnob),
+                               held(btnguard::Lean), held(btnguard::Remote), held(btnguard::Disarm), held(btnguard::Cal),
+                               pendingProfile + 1, activeProfile + 1, modeName(modeState.selected()),
+                               modeName(modeState.current()), leanMode.isSeated() ? 1 : 0, counts[0], counts[1],
+                               counts[2], counts[3], counts[4], static_cast<unsigned long>(lost));
+}
+
+// Every loop: hand each new VESC IMU reply to its yaw estimate. Whether the
+// chair is standing still (when gravity and the gyro offset are learned) comes
+// from the wheel speeds.
+static void updateGyroYaw(uint32_t now)
+{
+    static uint32_t taken[2] = {0, 0};
+    const VescStatus &l = measuredMotors[0], &r = measuredMotors[1];
+    const auto fresh = [now](const VescStatus &m) { return m.rpmFrames != 0 && now - m.lastRpmMs <= brakecomp::StaleMs; };
+    const bool still = gyroyaw::wheelsStill(l.erpm / VESC_ERPM_PER_WHEEL_RPM, r.erpm / VESC_ERPM_PER_WHEEL_RPM,
+                                            fresh(l) && fresh(r));
+    for (int i = 0; i < 2; ++i)
+    {
+        const vescmon::ImuSide &imu = vescMonitor.imu(i);
+        if (imu.seq == taken[i])
+            continue;
+        taken[i] = imu.seq;
+        gyroYaw[i].take(imu.imu.acc, imu.imu.gyro, imu.lastMs, still);
+    }
+}
+
+// 20 Hz DBG SLIP (format and fields: gyro_yaw.h formatSlipLine). The track width
+// is the same unmeasured 0.60 m estimate as DBG BLC's alat uses.
+//
+// It is the line that gives way. Rolling in LEAN the Teensy already wrote a
+// median 10.5 kB/s into the 11.5 kB/s Bluetooth UART (12/02 session: 8.0 kB/s
+// of 20 Hz and 1 Hz lines, the rest DBG BTN glitch lines, which hold back when
+// the buffer is filling). This adds about 1.1 kB/s. So it goes out after every
+// other line of the tick, and only if it fits what is left of the TX buffer: it
+// can never be the reason a telemetry row or DBG M is dropped. A skipped line is
+// not counted in DBG SYS drop=, which keeps meaning "a line that matters was
+// lost"; a gap shows as a missing 50 ms step in its own <ms> column.
+static void publishSlipLine(uint32_t now)
+{
+    const float metresPerSecondPerRpm = settings::wheelCircumference.get() / 60.0f / VESC_ERPM_PER_WHEEL_RPM;
+    const VescStatus &l = measuredMotors[0], &r = measuredMotors[1];
+    char line[96];
+    gyroyaw::formatSlipLine(line, sizeof(line), now,
+                            gyroyaw::yawFromWheels(l.erpm * metresPerSecondPerRpm, r.erpm * metresPerSecondPerRpm,
+                                                   brakecomp::TrackWidthEstimateM),
+                            gyroYaw[0].yaw(now), gyroYaw[1].yaw(now), gyroYaw[0].ageMs(now), gyroYaw[1].ageMs(now),
+                            brakeComp.wheelAccel(0), brakeComp.wheelAccel(1), l.current, r.current);
+    if (telemetry::Telemetry::hasRoom(strlen(line)))
+        telemetry::Telemetry::logf("%s", line);
+}
+
+// Once-a-second lines go out on their own 20 Hz tick (slot = tick % 20) so no
+// tick sends more than ≈ 500 bytes. Sent together (≈ 700 bytes in one burst)
+// the HC-06 lost the tail of the burst: in the 2026-11-22 tap the last line of
+// it (DBG VESC) arrived intact only 82-88% of the time against ≈ 99.6% for the
+// 20 Hz lines. The config dump streams on odd ticks, which carry no slot line.
 static void publishTelemetry()
 {
     const uint32_t now = millis();
-    static uint32_t lastGainStatusMs = 0;
-    if (now - lastGainStatusMs >= 1000)
-    {
-        lastGainStatusMs = now;
-        leanMode.publishDynamicGains();
-    }
     if (!telemetryOutput.due(now))
         return;
+    static uint32_t tick = 0;
+    const uint32_t slot = tick++ % 20;
+    switch (slot)
+    {
+    case 0:
+        leanMode.publishDynamicGains();
+        leanMode.publishSensorStatus();
+        break;
+    case 2:
+        leanMode.publishCornerStatus();
+        break;
+    case 4:
+    {
+        // Every 5 s one read-only GET to one VESC, cycling: firmware version,
+        // motor config, app config; left then right. A full cycle takes 30 s.
+        // The monitor sends it when no other reply is in flight.
+        static uint8_t probeTick = 0;
+        if (++probeTick % 5 == 0 && !vescJobActive())
+        {
+            static const uint8_t comms[3] = {vescprobe::COMM_FW_VERSION, vescprobe::COMM_GET_MCCONF, vescprobe::COMM_GET_APPCONF};
+            const uint8_t probeSlot = (probeTick / 5) % 6;
+            vescMonitor.queueProbe(probeSlot < 3 ? motors.leftId : motors.rightId, comms[probeSlot % 3]);
+            ++probeAsked;
+        }
+        telemetry::Telemetry::logf("DBG VESCPROBE asked=%lu frames=%lu replies=%lu\n", static_cast<unsigned long>(probeAsked),
+                                   static_cast<unsigned long>(probeFrames), static_cast<unsigned long>(probeReplies));
+        publishSystemLine(now);
+        break;
+    }
+    case 6:
+    case 8:
+        // Motor controller health from the CAN status frames (vesc_monitor.h).
+        vescmon::logStatus(measuredMotors[slot == 6 ? 0 : 1], slot == 6 ? motors.leftId : motors.rightId,
+                           slot == 6 ? 'L' : 'R', now);
+        break;
+    case 10:
+    case 12:
+        vescMonitor.logValues(slot == 10 ? 0 : 1, now); // COMM_GET_VALUES, fault code included
+        break;
+    case 14:
+        publishInputsLine();
+        break;
+    case 16:
+    {
+        // DBG BATT: regen limit in force, read-backs, per-side peak regen current and
+        // highest voltage this second (regen_limit.h), from every STATUS_4/5 frame.
+        // DBG M samples iinL/iinR at 20 Hz (between frames), DBG VESC's iinpk is the
+        // largest magnitude either way (an acceleration in the same second hides the
+        // stop), and its vin is one 1 Hz sample: none keeps the regen peak.
+        char line[220];
+        regenControl.statusLine(line, sizeof(line), now);
+        telemetry::Telemetry::logf("%s", line);
+        break;
+    }
+    default:
+        if (slot % 2)
+            streamConfDump();
+        break;
+    }
     // Lean samples on each control tick; other modes sample for display only.
     if (modeState.current() != LEAN)
         leanMode.sampleSensors();
+    // Corner layout: re-zero the empty-plate baseline (RAM only) while disarmed
+    // with nobody seated. Never runs in LEAN, and entering LEAN forces a new
+    // neutral calibration, so a baseline never changes under a live neutral.
+    constexpr bool EMPTY_SEAT_AUTO_ZERO = true;
+    leanMode.trackEmptyPlate(now, EMPTY_SEAT_AUTO_ZERO && modeState.current() == DISARM);
+    {
+        // 20 Hz raw ADC counts (front/back/left/right) for lean-transition analysis.
+        const auto &raw = leanMode.getRawReadings();
+        telemetry::Telemetry::logf("DBG R %lu %d %d %d %d\n", static_cast<unsigned long>(now), raw[0], raw[1], raw[2], raw[3]);
+        // 20 Hz centre of pressure in inches (corner layout only).
+        leanMode.publishCentreOfPressure(now);
+        // 20 Hz braking lean compensation, only in LEAN while rolling (about 55
+        // bytes; nothing at rest or in other modes, so the link is no busier there).
+        if (modeState.current() == LEAN && brakeComp.moving())
+            leanMode.publishBrakeLeanComp(now, brakeComp.accel(), brakeComp.lateralAccel());
+    }
+    publishMotorLine(now);
     telemetry::TelemetryFrame frame;
     frame.timeMs = now;
     frame.mode = modeState.current();
@@ -491,18 +1675,116 @@ static void publishTelemetry()
     frame.right = feedback(measuredMotors[1]);
     frame.boostCurrent = assistBoostCurrent;
     telemetryOutput.publish(frame);
+    // 20 Hz wheel-slip log, under the same condition as DBG BLC (LEAN, rolling;
+    // on either sensor layout, it needs no centre of pressure). Last in the tick
+    // on purpose, see publishSlipLine.
+    if (VESC_IMU_SLIP_LOG && modeState.current() == LEAN && brakeComp.moving())
+        publishSlipLine(now);
 }
 
 void loop()
 {
+    // The live tuning store: a second after the last change, standing still.
+    if (tuningChangedAt && millis() - tuningChangedAt > 1000)
+    {
+        const auto still = [](const VescStatus &m) { return fabsf(m.erpm / VESC_ERPM_PER_WHEEL_RPM) < 3.0f; };
+        if (modeState.current() == DISARM ||
+            (modeState.current() == LEAN && still(measuredMotors[0]) && still(measuredMotors[1])))
+        {
+            tuningChangedAt = 0;
+            saveTuning();
+        }
+    }
+    if (settingsChangedAt && millis() - settingsChangedAt > 2000 && modeState.current() == DISARM)
+    {
+        settingsChangedAt = 0;
+        saveSettingsToActiveProfile("settings-changed");
+    }
+    {
+        // Which firmware is running, every 5 s, so the laptop can confirm an upload
+        // took (tools/upload_on_plug.sh prints the stamp it just built).
+        static uint32_t lastBootLine = 0;
+        if (millis() - lastBootLine >= 5000)
+        {
+            lastBootLine = millis();
+            telemetry::Telemetry::logf("DBG BOOT stamp=%08lx new=%d up=%lu\n", static_cast<unsigned long>(BUILD_STAMP),
+                                       firmwareIsNew, static_cast<unsigned long>(millis() / 1000));
+        }
+    }
+    static uint32_t loopStartUs = micros();
+    const uint32_t loopUs = micros() - loopStartUs; // the previous loop, start to start
+    loopStartUs += loopUs;
+    sysStats.loopMaxUs = max(sysStats.loopMaxUs, loopUs);
+    ++sysStats.loops;
+
     updateKnobs();
     updateModeInputs();
     packetSerial.update();
     CAN_message_t feedback;
     for (int i = 0; i < 32 && can1.read(feedback); ++i)
     {
+        ++sysStats.canRx;
         vescHandleFrame(feedback, motors.leftId, measuredMotors[0]);
         vescHandleFrame(feedback, motors.rightId, measuredMotors[1]);
+        if (feedback.flags.extended && (feedback.id & 0xFF) == vescprobe::PROBE_CAN_ID)
+            ++probeFrames;
+        if (vescprobe::handleFrame(feedback, probeReply))
+        {
+            ++probeReplies;
+            if (vescApplier.active())
+                vescApplier.onReply(probeReply);
+            else if (vescPatcher.active() && vescPatcher.onReply(probeReply))
+            {
+                // Stream the config it just read as DBG VCONF too, so the
+                // laptop's view of that VESC is fresh after a write.
+                if (probeReply.data[0] == vescprobe::COMM_GET_MCCONF || probeReply.data[0] == vescprobe::COMM_GET_APPCONF)
+                    logProbeReply();
+            }
+            else if (!vescMonitor.onReply(probeReply, millis()))
+            {
+                // Every motor config read (the regen read-backs and the periodic probe)
+                // also tells the regen limit test what each VESC holds.
+                const int side = probeReply.fromId == motors.leftId ? 0 : probeReply.fromId == motors.rightId ? 1 : -1;
+                if (probeReply.crcOk)
+                    regenControl.onMcconf(side, probeReply.data, probeReply.len, millis());
+                logProbeReply();
+            }
+            probeReply.done = false;
+        }
+    }
+    updateGyroYaw(millis());
+    vescMonitor.flushFaults(); // a DBG VFAULT goes out as soon as there is room
+    // DBG BENCH lines likewise: queued, never dropped by a busy link.
+    while (benchRoutine.hasLine() && telemetry::Telemetry::hasRoom(strlen(benchRoutine.line())))
+    {
+        telemetry::Telemetry::logf("%s", benchRoutine.line());
+        benchRoutine.popLine();
+    }
+    {
+        const bool disarmed = modeState.current() == DISARM;
+        // The applier starts only when no monitor/probe reply is in flight; while it
+        // runs, the monitor asks nothing (both share the reply path to PROBE_CAN_ID).
+        // Never starts a VESC settings write while the bench test spins the motors.
+        vescApplier.maybeStart(vescFresh(measuredMotors[0], 500) && vescFresh(measuredMotors[1], 500) &&
+                                   !vescMonitor.busy(millis()) && !benchRoutine.active() && !vescPatcher.active(),
+                               disarmed, motors.leftId, motors.rightId);
+        vescApplier.update(can1, disarmed);
+        vescApplier.repeatSummary();
+        updateRegen(millis()); // before the monitor, so a read-back it asks for goes out this loop
+        // A Bluetooth VESC write may go out only while still in DISARM with both
+        // wheels still (it aborts, unwritten, otherwise). Same freshness and speed
+        // rules as when it was accepted (vescPatchGate).
+        const vescpatch::Gate g = vescPatchGate();
+        const bool writeOk = g.disarmed && !g.safetyBrake && g.fresh[0] && g.fresh[1] &&
+                             fabsf(g.rpmLeft) < vescpatch::StillRpm && fabsf(g.rpmRight) < vescpatch::StillRpm;
+        vescPatcher.update(can1, writeOk, !vescMonitor.busy(millis()));
+        vescPatcher.flushLog();
+        if (vescPatcher.takeWritten())
+            settingsFlashUntil = millis() + SETTINGS_FLASH_MS; // the four-LED blink: a VESC setting landed
+        // IMU polls for the slip log: 50 Hz per VESC in LEAN, 5 Hz otherwise.
+        vescMonitor.enableImu(VESC_IMU_SLIP_LOG);
+        vescMonitor.setImuFast(modeState.current() == LEAN);
+        vescMonitor.update(can1, millis(), motors.leftId, motors.rightId, !vescJobActive());
     }
     updateDrive();
     updateModeLEDs();

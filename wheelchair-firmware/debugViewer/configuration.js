@@ -15,6 +15,9 @@
   const encoder = new TextEncoder();
   const decoder = new TextDecoder();
   const pidPlots = new Map();
+  // Largest profile upload the firmware accepts (config::ProfileUploadCapacity
+  // in src/config/Protocol.h; a dashboard test checks the two match).
+  const ProfileUploadCapacity = 560;
   let page = 'telemetry', loaded = false, busy = false;
 
   const byId = id => document.getElementById(id);
@@ -303,7 +306,11 @@
         const record = ConfigWire.setBody(field, value);
         bytes.push(record[0], record[1], field.type, record.length - 2, ...record.subarray(2));
       }
-      if (!bytes.length || bytes.length > 415) throw new Error('Configuration exceeds the profile slot capacity.');
+      // Firmware config::ProfileUploadCapacity. More than a slot stores (415,
+      // checked in loadProfile): this upload carries every field, and the
+      // wheelchair drops the never-saved ones before checking the slot size.
+      const slotFull = 'Configuration exceeds the profile slot capacity.';
+      if (!bytes.length || bytes.length > ProfileUploadCapacity) throw new Error(slotFull);
       const begin = new Uint8Array(27);
       begin.set([slot, bytes.length & 255, bytes.length >> 8]);
       begin.set(nameBytes, 3);
@@ -312,7 +319,12 @@
         (await link.request(commands.profileChunk, Uint8Array.of(
           offset & 255, offset >> 8, ...bytes.slice(offset, offset + 40)))).done();
       }
-      (await link.request(commands.profileCommit)).done();
+      try {
+        (await link.request(commands.profileCommit)).done();
+      } catch (error) {
+        // Status 7: the fields the wheelchair stores don't fit one slot.
+        throw error.status === 7 ? new Error(slotFull) : error;
+      }
       await listProfiles();
       status('Profile saved on the wheelchair.');
     });
@@ -782,7 +794,7 @@
     pidPlots.clear();
     const panel = byId('config-groups');
     panel.replaceChildren();
-    if (loaded && page !== 'telemetry') {
+    if (loaded && (page === 'configuration' || page === 'advanced')) {
       for (const group of groups.values()) {
         if (!group.parent && group.advanced === (page === 'advanced')) panel.append(renderGroup(group));
       }
@@ -794,15 +806,21 @@
 
   function selectPage(next) {
     page = next;
+    const configPage = page === 'configuration' || page === 'advanced';
     byId('telemetry-page').hidden = page !== 'telemetry';
-    byId('config-page').hidden = page === 'telemetry';
+    byId('config-page').hidden = !configPage;
+    const vescPage = byId('vesc-page');
+    if (vescPage) vescPage.hidden = page !== 'vesc';
     for (const item of document.querySelectorAll('[data-page]')) {
       if (item.dataset.page === page) item.setAttribute('aria-current', 'page');
       else item.removeAttribute('aria-current');
     }
-    if (page === 'telemetry') {
-      graphs();
-      sensors(lastRow);
+    if (page === 'telemetry' || page === 'vesc') {
+      if (page === 'telemetry') {
+        graphs();
+        sensors(lastRow);
+      }
+      if (typeof renderVesc === 'function') renderVesc();
     } else {
       byId('config-heading').textContent = page === 'advanced' ? 'Advanced Configuration' : 'Configuration';
       if (link.port && !loaded && !busy) discover();
@@ -824,7 +842,7 @@
     byId('config-profiles').replaceChildren();
     canWrite = false;
     if (port) run(listProfiles).then(() => {
-      if (link.port === port && page !== 'telemetry' && !loaded) discover();
+      if (link.port === port && (page === 'configuration' || page === 'advanced') && !loaded) discover();
     });
     render();
     return closing;

@@ -1,7 +1,10 @@
 // g++ -std=c++17 -Wall -Wextra -Werror -I src tests/native/config_exhaustive_test.cpp src/config/Registry.cpp src/config/Persistence.cpp src/config/Protocol.cpp -o .pio/config_exhaustive_test.exe
 #include "config/Protocol.h"
+#include <algorithm>
 #include <array>
+#include <cstring>
 #include <functional>
+#include <memory>
 #include <iostream>
 #include <limits>
 #include <stdexcept>
@@ -308,6 +311,28 @@ static void protocolTests() {
         CHECK(f.command(Command::ProfileMove, {4, 5}) == Status::Ok);
         CHECK(!f.protocol.selectProfile(4) && f.protocol.selectProfile(5));
     });
+    test("selecting a profile from older firmware gives its missing fields their defaults", [] {
+        Fixture f;
+        // A profile saved before field b existed: only a's record.
+        const uint8_t older[] = {10, 0, uint8_t(Type::U16), 2, 42, 0};
+        uint8_t name[Persistence::ProfileNameSize] = "Older";
+        CHECK(f.persistence.writeProfile(2, name, older, sizeof(older)));
+        CHECK(put(f.b, uint16_t{77})); // left over from the previously active profile
+        CHECK(f.protocol.selectProfile(2));
+        CHECK(f.a.get() == 42 && f.b.get() == 6);
+    });
+    test("a rejected profile selection restores every field, including ones it lacked", [] {
+        static bool accept = true;
+        Fixture f([] { return accept; });
+        const uint8_t older[] = {10, 0, uint8_t(Type::U16), 2, 42, 0};
+        uint8_t name[Persistence::ProfileNameSize] = "Older";
+        CHECK(f.persistence.writeProfile(2, name, older, sizeof(older)));
+        CHECK(put(f.a, uint16_t{9}) && put(f.b, uint16_t{77}));
+        accept = false;
+        CHECK(!f.protocol.selectProfile(2));
+        accept = true;
+        CHECK(f.a.get() == 9 && f.b.get() == 77);
+    });
     static_assert(static_cast<uint8_t>(Status::NotDisarmed) == 5, "Keep the dashboard status identifier stable");
     test("leaving DISARM before a queued write executes rejects the change", [] {
         Fixture f;
@@ -378,6 +403,176 @@ static void protocolTests() {
         CHECK(f.command(op, body) == Status::Unknown);
     });
     test("set rejects out-of-range value without revision", [] { Fixture f; CHECK(f.command(Command::Set, {10, 0, 101, 0}) == Status::Invalid); CHECK(f.a.get() == 5 && f.protocol.revision() == 0); });
+    // RAM-only fields (FieldInfo::persistent = false), e.g. the bench-test trigger.
+    struct RamOnly : Fixture {
+        ConfigField<uint8_t> trigger{registry, 30, {parent, "trigger", "help", "", false, false}, 0, 0, 1};
+        RamOnly() { persistence.load(); }
+    };
+    test("RAM-only field is left out of snapshots, saves and the dirty flag", [] {
+        RamOnly f;
+        uint8_t raw[64];
+        const size_t withoutTrigger = snapshot(f.registry, raw, sizeof(raw));
+        CHECK(withoutTrigger == 2 * 6); // only a and b
+        CHECK(f.command(Command::Set, {30, 0, 1}) == Status::Ok && f.trigger.get() == 1);
+        CHECK(!f.persistence.dirty());
+        CHECK(snapshot(f.registry, raw, sizeof(raw)) == withoutTrigger);
+        CHECK(f.command(Command::Save) == Status::Ok);
+        f.persistence.load();
+        CHECK(f.trigger.get() == 0);
+    });
+    test("RAM-only field ignores a stored record and resets on revert", [] {
+        RamOnly f;
+        const uint8_t record[] = {30, 0, static_cast<uint8_t>(Type::U8), 1, 1};
+        applyTlvs(f.registry, record, sizeof(record));
+        CHECK(f.trigger.get() == 0);
+        CHECK(f.command(Command::Set, {30, 0, 1}) == Status::Ok);
+        CHECK(f.command(Command::Revert) == Status::Ok && f.trigger.get() == 0);
+    });
+    test("profile upload drops a RAM-only record and still needs every persistent field", [] {
+        RamOnly f;
+        const std::vector<uint8_t> all{10, 0, uint8_t(Type::U16), 2, 42, 0,
+                                       30, 0, uint8_t(Type::U8), 1, 1,
+                                       20, 0, uint8_t(Type::U16), 2, 6, 0};
+        std::vector<uint8_t> begin(27);
+        begin[1] = static_cast<uint8_t>(all.size());
+        begin[3] = 'R';
+        std::vector<uint8_t> chunk{0, 0};
+        chunk.insert(chunk.end(), all.begin(), all.end());
+        CHECK(f.command(Command::ProfileBegin, begin) == Status::Ok);
+        CHECK(f.command(Command::ProfileChunk, chunk) == Status::Ok);
+        CHECK(f.command(Command::ProfileCommit) == Status::Ok);
+        CHECK(f.trigger.get() == 0 && f.a.get() == 5); // validating it changed nothing in RAM
+        uint8_t name[Persistence::ProfileNameSize], payload[Persistence::ProfileCapacity];
+        const size_t length = f.persistence.readProfile(0, name, payload);
+        CHECK(length == 12);
+        for (size_t offset = 0; offset < length; offset += 4 + payload[offset + 3])
+            CHECK(read<uint16_t>(payload + offset) != 30);
+        CHECK(f.protocol.selectProfile(0) && f.a.get() == 42 && f.trigger.get() == 0);
+        // The RAM-only record can't stand in for a persistent one.
+        const std::vector<uint8_t> missing{10, 0, uint8_t(Type::U16), 2, 42, 0, 30, 0, uint8_t(Type::U8), 1, 1};
+        begin[1] = static_cast<uint8_t>(missing.size());
+        std::vector<uint8_t> chunk2{0, 0};
+        chunk2.insert(chunk2.end(), missing.begin(), missing.end());
+        CHECK(f.command(Command::ProfileBegin, begin) == Status::Ok);
+        CHECK(f.command(Command::ProfileChunk, chunk2) == Status::Ok);
+        CHECK(f.command(Command::ProfileCommit) == Status::Invalid);
+    });
+    // The upload buffer (ProfileUploadCapacity) is larger than a slot
+    // (Persistence::ProfileCapacity): the dashboard sends RAM-only records too,
+    // and only what is left after dropping them has to fit the slot. The EEPROM
+    // layout itself is pinned here: profiles saved by earlier firmware sit at
+    // these addresses.
+    static_assert(Persistence::ProfileCapacity == 415 && Persistence::ProfileSlotSize == 447 &&
+                  Persistence::SlotSize == 1024 && Persistence::StorageSize == 4153,
+                  "Changing the EEPROM layout orphans the settings and profiles saved on the chair");
+    static_assert(ProfileUploadCapacity == 560, "debugViewer/configuration.js holds the same number");
+    // a and b (6 bytes each) plus `stored` persistent and `ramOnly` RAM-only
+    // 64-bit fields (12 bytes a record), IDs from 100 and 200.
+    struct Big : Fixture {
+        std::vector<std::unique_ptr<ConfigField<uint64_t>>> extra;
+        size_t stored, ramOnly;
+        Big(size_t storedFields, size_t ramOnlyFields) : stored(storedFields), ramOnly(ramOnlyFields) {
+            for (size_t i = 0; i < stored; ++i)
+                extra.emplace_back(new ConfigField<uint64_t>(registry, static_cast<uint16_t>(100 + i), {parent, "stored", "help"}, 5, 0, 1000));
+            for (size_t i = 0; i < ramOnly; ++i)
+                extra.emplace_back(new ConfigField<uint64_t>(registry, static_cast<uint16_t>(200 + i), {parent, "ram", "help", "", false, false}, 5, 0, 1000));
+            persistence.load();
+        }
+        // What the dashboard sends: every field, in registry order, each 64-bit value = `value`.
+        std::vector<uint8_t> everyField(uint8_t value) const {
+            std::vector<uint8_t> out{10, 0, uint8_t(Type::U16), 2, 42, 0, 20, 0, uint8_t(Type::U16), 2, 43, 0};
+            for (const auto &field : extra) {
+                out.insert(out.end(), {uint8_t(field->id & 255), uint8_t(field->id >> 8), uint8_t(Type::U64), 8, value, 0, 0, 0, 0, 0, 0, 0});
+            }
+            return out;
+        }
+        Status begin(size_t length, uint8_t slot = 0) {
+            std::vector<uint8_t> body(27);
+            body[0] = slot; body[1] = uint8_t(length & 255); body[2] = uint8_t(length >> 8); body[3] = 'R';
+            return command(Command::ProfileBegin, body);
+        }
+        // Begin, 40-byte chunks like the dashboard, commit. The first status that isn't Ok.
+        Status upload(const std::vector<uint8_t> &bytes, uint8_t slot = 0) {
+            Status status = begin(bytes.size(), slot);
+            for (size_t offset = 0; offset < bytes.size() && status == Status::Ok; offset += 40) {
+                std::vector<uint8_t> chunk{uint8_t(offset & 255), uint8_t(offset >> 8)};
+                chunk.insert(chunk.end(), bytes.begin() + offset, bytes.begin() + std::min(offset + 40, bytes.size()));
+                status = command(Command::ProfileChunk, chunk);
+            }
+            return status == Status::Ok ? command(Command::ProfileCommit) : status;
+        }
+    };
+    test("a profile upload larger than a slot is stored when its RAM-only records make the difference", [] {
+        Big f(33, 5); // stored 12 + 33 x 12 = 408 of 415; uploaded 408 + 60 = 468 of 560
+        const auto bytes = f.everyField(7);
+        CHECK(bytes.size() == 468 && bytes.size() > Persistence::ProfileCapacity && bytes.size() <= ProfileUploadCapacity);
+        const auto eepromBefore = f.memory.data;
+        CHECK(f.upload(bytes, 2) == Status::Ok);
+        // Validating changed nothing in RAM, and nothing outside slot 2 in EEPROM.
+        CHECK(f.a.get() == 5 && f.b.get() == 6);
+        for (const auto &field : f.extra) CHECK(field->get() == 5);
+        const size_t slot2 = Persistence::SlotSize + 2 * Persistence::ProfileSlotSize;
+        for (size_t i = 0; i < f.memory.data.size(); ++i)
+            CHECK((i >= slot2 && i < slot2 + Persistence::ProfileSlotSize) || f.memory.data[i] == eepromBefore[i]);
+        uint8_t name[Persistence::ProfileNameSize], payload[Persistence::ProfileCapacity];
+        const size_t length = f.persistence.readProfile(2, name, payload);
+        CHECK(length == 408);
+        for (size_t offset = 0; offset < length; offset += 4 + payload[offset + 3])
+            CHECK(read<uint16_t>(payload + offset) < 200); // no RAM-only record stored
+        CHECK(f.protocol.selectProfile(2) && f.a.get() == 42 && f.b.get() == 43);
+        for (size_t i = 0; i < f.extra.size(); ++i) CHECK(f.extra[i]->get() == (i < f.stored ? 7u : 5u));
+    });
+    test("profile upload size limits: Begin takes up to ProfileUploadCapacity and no more", [] {
+        Big f(1, 0);
+        CHECK(f.begin(ProfileUploadCapacity) == Status::Ok);
+        CHECK(f.begin(ProfileUploadCapacity + 1) == Status::Invalid);
+        CHECK(f.begin(Persistence::ProfileCapacity + 1) == Status::Ok); // refused before 2026-12-01
+        CHECK(f.begin(0) == Status::Invalid);
+        // A chunk can't run past the announced length, whatever the buffer holds.
+        CHECK(f.begin(6) == Status::Ok);
+        CHECK(f.command(Command::ProfileChunk, {0, 0, 10, 0, uint8_t(Type::U16), 2, 42, 0, 9}) == Status::Malformed);
+    });
+    test("a profile upload whose stored part exceeds a slot is refused and leaves the slot as it was", [] {
+        Big fits(33, 0), tooBig(34, 0); // stored 408 and 420 of 415
+        // The slot already holds a profile (written here by a registry it fits).
+        CHECK(fits.upload(fits.everyField(3), 1) == Status::Ok);
+        tooBig.memory.data = fits.memory.data;
+        const auto eepromBefore = tooBig.memory.data;
+        const auto bytes = tooBig.everyField(7);
+        CHECK(bytes.size() == 420 && bytes.size() <= ProfileUploadCapacity);
+        CHECK(tooBig.upload(bytes, 1) == Status::TooLarge);
+        CHECK(tooBig.memory.data == eepromBefore);
+        CHECK(tooBig.a.get() == 5 && tooBig.extra[0]->get() == 5 && !tooBig.persistence.dirty());
+        // The earlier profile is still there and still selects; the field it lacks takes its default.
+        CHECK(tooBig.protocol.selectProfile(1) && tooBig.a.get() == 42 && tooBig.extra[0]->get() == 3);
+        CHECK(tooBig.extra[33]->get() == 5);
+    });
+    test("a slot filled to its last byte by earlier firmware still reads, selects and moves", [] {
+        // 415 bytes = a, b and 32 stored fields (396) plus one 7-byte record for an ID nobody knows.
+        Big f(32, 0);
+        uint8_t payload[Persistence::ProfileCapacity], name[Persistence::ProfileNameSize] = "Full slot";
+        size_t length = snapshot(f.registry, payload, sizeof(payload));
+        CHECK(length == 396);
+        while (length + 7 <= sizeof(payload)) {
+            const uint8_t unknown[] = {0x34, 0x12, uint8_t(Type::U8), 3, 1, 2, 3};
+            memcpy(payload + length, unknown, sizeof(unknown));
+            length += sizeof(unknown);
+        }
+        const uint8_t pad[] = {0x35, 0x12, uint8_t(Type::U8), 1, 9};
+        memcpy(payload + length, pad, sizeof(pad));
+        length += sizeof(pad);
+        CHECK(length == Persistence::ProfileCapacity);
+        CHECK(read<uint16_t>(payload) == 10 && payload[4] == 5);
+        payload[4] = 77; // a's value inside the snapshot
+        CHECK(f.persistence.writeProfile(6, name, payload, length));
+        f.persistence.load();
+        uint8_t readName[Persistence::ProfileNameSize], stored[Persistence::ProfileCapacity];
+        CHECK(f.persistence.readProfile(6, readName, stored) == Persistence::ProfileCapacity);
+        CHECK(f.protocol.selectProfile(6) && f.a.get() == 77);
+        CHECK(f.command(Command::ProfileMove, {6, 5}) == Status::Ok);
+        CHECK(f.persistence.readProfile(5, readName, stored) == Persistence::ProfileCapacity);
+        CHECK(f.command(Command::ProfileRead, {5, 0, 0}, false) == Status::Ok);
+    });
     test("set rejects wrong value width", [] { Fixture f; CHECK(f.command(Command::Set, {10, 0, 1}) == Status::Malformed); });
     test("unknown operation reports Unknown", [] { Fixture f; CHECK(f.command(static_cast<Command>(255)) == Status::Unknown); });
     test("save and revert restore acknowledged value", [] { Fixture f; CHECK(f.command(Command::Set, {10, 0, 42, 0}) == Status::Ok); CHECK(f.command(Command::Save) == Status::Ok); CHECK(f.command(Command::Set, {10, 0, 12, 0}) == Status::Ok); CHECK(f.command(Command::Revert) == Status::Ok && f.a.get() == 42); });

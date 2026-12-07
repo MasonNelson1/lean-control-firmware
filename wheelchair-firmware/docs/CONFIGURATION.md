@@ -106,12 +106,38 @@ tuning declaration.
 
 The default startup selection is REMOTE. A valid controller packet is required
 for remote propulsion. LEAN remains calibration-gated. The default sensor
-floor is the pre-calibration telemetry baseline. After subtracting floors and
-applying sensor gains, forward/back and right/left differences are each divided
-by the calibrated user weight estimate and clamped to [-1, 1]. Individual sensor
-values are not saturation-capped. The former directional saturation fields
+floor is the pre-calibration telemetry baseline and the seat-load reference on
+both sensor layouts.
+
+The sensor layout (ID 90) selects the lean math; see
+`src/driveModes/lean_layout.h`. On the PLUS layout, after subtracting floors and
+applying sensor gains (IDs 10-13), forward/back and right/left differences are
+each divided by the calibrated user weight estimate and clamped to [-1, 1].
+Individual sensor values are not saturation-capped. On the CORNER layout
+(default since 2026-11-22), each channel's force is its count above the
+empty-plate baseline (IDs 100-103) times its gain (IDs 104-107), the centre of
+pressure is located in plate inches, and its offset from the neutral captured at
+calibration is mapped to speed and turn with the deadzone and per-direction
+full-lean reach (IDs 91-95). A second calibrate press within 10 s, made relaxed,
+records the rider's relaxed posture: speed then stays zero from upright to
+relaxed plus the relaxed-posture margin (ID 96), and forward reach is measured
+from the relaxed point. The relaxed posture, a hold-calibrated reach and the
+automatic empty-seat zero of the baselines live in RAM only. Sensor positions
+are compile-time constants in `lean_layout.h`. A layout change takes effect at
+the next calibration; until then LEAN stays stopped. The corner fields (IDs
+90-107, with the braking settings 97 and 98) use 125 of each profile's 415
+bytes; a stored profile is 408 bytes on the Teensy, leaving 7 (3 on a Linux
+host build), as the "every setting fits one saved profile" test checks. The
+next float needs a storage-format change or a retired field. A profile the
+dashboard uploads also carries the RAM-only fields and has its own limit, 480
+bytes (`config::ProfileUploadCapacity`); it is at 421. The former directional saturation fields
 (IDs 20-23) and their group (ID 4) are retired; those IDs must not be reused.
 Older saved records for these fields are ignored when loading configuration.
+
+Selecting a profile (the profile knob) first resets every field to its default,
+then applies the profile's records, the same as loading the active bank. A
+profile saved by older firmware therefore gets defaults for fields it lacks,
+not whatever the previously active profile held.
 
 The watchdog can only be shortened from its 100 ms default, the control
 period stays within 4–10 ms, and configurable jerk cannot exceed the original
@@ -128,7 +154,9 @@ be changed in the firmware source before rebuilding.
 EEPROM addresses 0–1023 hold the active configuration. Active format version 2
 starts from firmware defaults when upgrading from the previous two-bank format.
 Addresses 1024–4152 hold seven independent 447-byte profile slots. Each slot
-supports a 24-byte UTF-8 name and 415 bytes of settings. Both record types use
+supports a 24-byte UTF-8 name and 415 bytes of settings. A dashboard upload may
+be up to 480 bytes: it carries the RAM-only fields too, which are dropped before
+the slot is written (2026-12-01; the layout itself did not change). Both record types use
 CRC-32 and write their commit marker last. An interrupted active save can revert
 to defaults, and an interrupted profile overwrite can leave that slot empty.
 
@@ -173,10 +201,22 @@ are reserved and sent as zero.
 
 | 10 Profile List | Empty | Slot count u8, then per slot a presence u8 and 24 name bytes when present |
 | 11 Profile Read | Slot u8, offset u16 | Total size u16, up to 384 payload bytes |
-| 12 Profile Begin | Slot u8, total size u16, 24 zero-padded name bytes | Empty |
+| 12 Profile Begin | Slot u8, total size u16 (1-480), 24 zero-padded name bytes | Empty |
 | 13 Profile Chunk | Offset u16, up to 40 payload bytes | Empty |
-| 14 Profile Commit | Empty | Empty |
+| 14 Profile Commit | Empty | Empty (TooLarge, status 7, when the records that are stored exceed a slot's 415 bytes) |
 | 15 Profile Move | Source slot u8, adjacent destination slot u8 | Empty |
+
+Operations 0x40 and up go to an extension handler outside the registry
+(`Protocol::setExtension`). Requests may be up to 104 bytes; only these need
+more than 48. 0x40-0x42 are the VESC settings writes (`src/vesc_patch.h`,
+`tools/vesc_set.py`). Offsets are little-endian and count from the first config
+byte; config values are big-endian, as the VESC serializes them.
+
+| Operation | Request body | Successful response body |
+| --- | --- | --- |
+| 0x40 VESC Patch | Side u8 (0 L, 1 R), kind u8 (0 mcconf, 1 appconf), n u8 (1-8), then n x [offset u16, length u8, expected bytes, new bytes] | Result u8 (1 = running, else the refusal), job token u8 |
+| 0x41 VESC Status | Empty | Token u8, result u8, side u8, kind u8, n u8, then n x [offset u16, length u8, observed bytes] |
+| 0x42 VESC Read | Side u8, kind u8, n u8, then n x [offset u16, length u8] | Result u8, job token u8 |
 
 Strings are UTF-8 with a one-byte length prefix. Scalar metadata is default,
 minimum, maximum, in the same encoding as the value. Booleans supply only a

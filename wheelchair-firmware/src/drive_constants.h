@@ -1,12 +1,320 @@
 #pragma once
 
+#include <cstdint>
+
 namespace common {
 constexpr float WHEEL_CIRCUMFERENCE_M = 74.75f * 0.0254f;
 // Shared derived value, refreshed when the dashboard changes wheel circumference.
 inline float LINEAR_TO_RPM = 60.0f / WHEEL_CIRCUMFERENCE_M;
 constexpr float MAX_ACCEL = 2.85f * 1.3f;      // m/s^2
 constexpr float MAX_SPEED = 4.91744f;   // m/s (x% of 11 mph for testing).
-constexpr float MAX_RPM_COMMAND_DIFF = 50;//the furthest that the rpm setpoint can be from the actual motor setpoint, helps to prevent overcurrent faults. 
+constexpr float MAX_RPM_COMMAND_DIFF = 50;//the furthest that the rpm setpoint can be from the actual motor setpoint, helps to prevent overcurrent faults.
+
+// Stop-band guard (stop_band_guard.h), court 2026-11-22 ABS_OVER_CURRENT at 17:08 (R)
+// and 18:03 (L). In speed mode the VESC forces duty to 0 for any setpoint under
+// s_pid_min_erpm (mcpwm_foc.c "Brake when set ERPM is below min ERPM"): it shorts
+// the motor, and the current scales with wheel speed (~40 A per m/s here: ~58 A
+// at 1.5 m/s, past the 49/52 A trip; ~14 A at 0.35 m/s). So a wheel still rolling
+// faster than the release speed is commanded +-FLOOR (in its direction) instead
+// of a near-zero or reversed setpoint, and the VESC's speed loop (current- and
+// battery-limited) brakes it. 1 wheel RPM = 0.0319 m/s = 58.2 ERPM.
+//  - FLOOR 8 RPM = 465 ERPM, 1.55x s_pid_min_erpm = 300 (5.2 RPM). Both VESCs read
+//    back 300 from flash in the 11/22 logs (left 18:06, right 21:48). If a VESC were
+//    ever reset to the stock 900 (15.5 RPM), 8 would sit inside its stop band again:
+//    no worse than before this guard, but re-check after any VESC reconfiguration.
+//  - FLOOR must stay well below RELEASE: the speed loop pulls the wheel down to
+//    FLOOR, and the guard lets go only once the wheel is under RELEASE. A floor at or
+//    above RELEASE would hold the chair rolling at the floor speed and never stop it.
+//  - RELEASE 11 RPM (0.35 m/s): below it a 0 setpoint is safe (~14 A short).
+//  - ENGAGE 14 RPM (0.45 m/s, ~17 A short): the guard arms above this and disarms
+//    below RELEASE, so it doesn't chatter at the threshold.
+constexpr float STOP_GUARD_FLOOR_RPM = 8.0f;
+// Wheel hold brake (Charles/Mason live, 2026-12-02). While the guard holds a
+// wheel, the floor setpoint only asks the VESC's speed loop to bring the wheel
+// from its speed down to 8 RPM, and that loop's push is proportional to the gap
+// (about 0.57 A per RPM at s_pid_kp 0.006), which shrinks to 3 RPM by the time
+// the wheel reaches the 11 RPM release. Logged 19:40-19:48: held wheels braked
+// with 2-5 A and slowed at 12-16 RPM/s; 87 holds in 189 s, median 0.6 s, longest
+// 1.7 s, a third of the ride. The rider felt it as a delay going from a turn to
+// straight, and as a slow turn-in when already rolling (the inside wheel has to
+// slow or reverse).
+// So a held wheel is braked with a current sized from how far it is from what
+// the RIDER asked for (not from the floor): A_PER_RPM x |measured - wanted|,
+// up to the "Wheel hold brake" setting. A brake current never shorts the motor,
+// which is all the guard is there to prevent.
+//  - A_PER_RPM 0.5: about what the speed loop gives per RPM of error today, so a
+//    small ask (wheel at 16, rider wants 2) brakes like before at first (7 A) but
+//    no longer fades away, and a reversal (wheel at 25, rider wants -35) gets the
+//    full limit.
+//  - MAX 24 A = the motor current limit stored on the VESCs (l_current_min -24 A,
+//    court 2026-12-01). In a straight hard stop both wheels reach the floor at
+//    about 58 RPM with a 50 RPM gap, where the speed loop was already at that
+//    limit, so full-speed stops should brake as hard as before in their last 2 m/s.
+//    UNTESTED on the chair as of this commit.
+// LEAN pivot allowance (lean_wheel_targets.h): how far past zero the inside wheel
+// may be asked to go, i.e. how much of a turn may come from spinning on the spot.
+//  - PIVOT 52 RPM: the half difference a full side lean asks for at standstill
+//    (turn authority 0.45 x reference 0.75 x 155 RPM), so a spin from rest is
+//    never limited by this.
+//  - FADE 25 RPM (0.8 m/s): by this rolling speed no pivot is left and the inside
+//    wheel stops at zero. Halfway (12.5 RPM, a slow walk) half the spin remains.
+//    A first guess; not ridden as of this commit.
+// LEAN turn channel (lean_wheel_targets.h TurnSmoother). Until 2026-12-02 each
+// wheel's command went through the same smoother as a sprint start, whose
+// acceleration limit (MAX_ACCEL, about 116 wheel RPM/s) is there so the chair
+// does not throw the rider forward or back. A turn is the two wheels moving
+// apart, so the same limit applied to it: swinging from a 30 RPM turn one way
+// to 30 the other is 60 RPM per wheel, half a second at that limit. Charles,
+// watching S-turns: "he leans to the right and then like a second later the
+// chair is turning ... it should be one to one".
+// The turn (half the wheel difference) now has its own smoother, and only the
+// forward part (the mean) keeps the sprint limits.
+//  - TAU 0.04 s: just enough to take single-sample steps out of the lean signal
+//    (the control tick is 5 ms; the lean reading is a median of 3 ticks).
+//  - MAX_RATE 400 RPM/s of half difference: that S-turn swing in 0.15 s. The
+//    motors may not manage it; this is how fast the COMMAND may move, and the
+//    VESC current limits decide the rest. A first guess, not ridden yet.
+constexpr float LEAN_TURN_TAU_S = 0.04f;
+constexpr float LEAN_TURN_MAX_RATE_RPM_S = 120.0f; // 400 at first; 120 is where S-turns "felt great" (21:12)
+// Lean filter and launch compensation (Charles/Mason live, 2026-12-02, ride of
+// 20:48). The seat reads the rider's weight, and weight shifts with the chair's
+// own acceleration as well as with intent: speeding up leaves the upper body
+// behind (reads as "slow down"), slowing throws it forward (reads as "go"), and
+// the chair and the body then push each other back and forth about twice a
+// second. Logged: the lean rocked 0.27" forward-back and 0.34" sideways about
+// every 0.6 s, and the asked forward speed swung by 21 RPM while the wheels
+// moved 2.6.
+//  - LEAN_FILTER_TAU 0.06 s: a low-pass on the lean's speed and turn commands.
+//    It takes about a third off a 0.6 s rocking and costs 0.06 s of delay. More
+//    filter is smoother and less "one to one"; it is a live setting, to find the
+//    balance on the chair.
+//  - Launch compensation (default 0 = off): like the braking lean compensation
+//    but for speeding up: the centre of pressure is moved FORWARD by this many
+//    inches per m/s^2 of measured acceleration, to cancel the body being left
+//    behind. Too much feeds itself (speeding up reads as "go faster"), so raise
+//    it from 0.1 in small steps. LAUNCH_COMP_MAX_ACCEL caps what it acts on.
+constexpr float LEAN_FILTER_TAU_S = 0.0f; // off: 0.06 made the rocking bigger (0.34 -> 0.80 in, ride of 20:57)
+constexpr float LAUNCH_COMP_DEFAULT = 0.2f; // in per m/s^2: 0.2 ridden from 21:32 on 12/02 with no surge (the ride Mason liked) and all of 2026-12-05; 0.3 from 21:52 on 12/02 never had a clean ride
+// Defaults of two saved settings, as the chair stood at the end of 2026-12-02
+// (E16), so that a fresh Teensy or a "restore defaults" gives the same chair:
+//  - Braking lean compensation 0.1 in per m/s^2. 0.3 braked the chair to a stop
+//    by itself on side-to-side swings (slowing reads as a back lean, which slows
+//    it more; 47 times in the 22:17 ride). 0.1 was set at 22:27 and has had no
+//    clean ride yet.
+//  - Forward smoothing near standstill ("Low-speed time constant", NORMAL
+//    profile) 0.07 s. 0.03 was the old default, 0.15 the ride Mason liked at
+//    21:42, 0.3 "took forever to go forward"; 0.07 from 21:58 on.
+constexpr float BRAKE_LEAN_COMP_DEFAULT = 0.2f; // 0.2 ridden all of 2026-12-05 (0.1 was never ridden)
+constexpr float LEAN_FORWARD_LOW_TAU_DEFAULT_S = 0.15f; // 0.15: the ride Mason liked, and all of 2026-12-05
+constexpr float LAUNCH_COMP_MAX_ACCEL = 4.0f;    // m/s^2, like brakecomp::MaxBelievedDecel
+constexpr float LAUNCH_COMP_MAX_SHIFT_IN = 1.0f; // never more than half the forward reach
+constexpr float LEAN_PIVOT_RPM = 52.0f;
+// How much of the measured rolling speed a turn may keep when the rider is not
+// leaning forward (lean_wheel_targets.h). 0.8: the forward command sits a fifth
+// under the wheels, so the speed loop brakes gently and the chair loses speed
+// through the turn the way a coasting chair does. A first guess.
+constexpr float LEAN_COAST_KEEP = 0.8f;
+// "Turn carry speed" setting (lean_wheel_targets.h, 2026-12-05): its top value,
+// and the half difference (RPM) by which the hold is fully in. 10 RPM is a
+// third of the most a side lean asks for at speed.
+constexpr float LEAN_CARRY_MAX_FRACTION = 0.95f;
+constexpr float LEAN_CARRY_FULL_HALF_RPM = 10.0f;
+// "Crawl pivot speed" setting (lean_wheel_targets.h, 2026-12-05): its top value,
+// and the rolling speed over which the allowance fades out above it. 17 + 15 =
+// 32 RPM is 1.0 m/s, below everything that was tuned at speed.
+constexpr float LEAN_PIVOT_HOLD_MAX_RPM = 80.0f;
+constexpr float LEAN_PIVOT_HOLD_FADE_RPM = 15.0f;
+// Pivot turn (lean_wheel_targets.h, 2026-12-05). First values, not ridden.
+//  - FWD: asked forward speed, RPM. 31 = 0.2 of full, just under the 0.23 he
+//    held while crawling into a flick; 70 = 0.45 of full, a clear "go forward".
+//  - SIDE: fraction of a full spin ask (LEAN_PIVOT_RPM). 0.6-0.85 is a side
+//    lean of roughly 70-90% of the reach on the turn curve.
+constexpr float LEAN_PIVOT_FWD_FULL_RPM = 31.0f;
+constexpr float LEAN_PIVOT_FWD_NONE_RPM = 70.0f;
+constexpr float LEAN_PIVOT_SIDE_START = 0.6f;
+constexpr float LEAN_PIVOT_SIDE_FULL = 1.0f; // 0.85 while it was a mode; the whole last part of the lean now
+// Pivot spin speed and turn rate (2026-12-05 14:02): in a pivot the inside wheel
+// was asked for -34 RPM, the command took 0.15 s to get to -16 behind the 120
+// RPM/s turn rate limit, and the wheel sat between 0 and -7 RPM for 0.4 s.
+// "Not reversing like it should." So a pivot has its own spin speed and its own
+// rate limit; both are only reached as the command goes over to a pivot
+// (Wheels::pivot), so no other turning sees them. First values, not ridden.
+constexpr float LEAN_PIVOT_SPIN_DEFAULT_RPM = 62.0f;
+// Pivot drift (lean_wheel_targets.h, 2026-12-05 15:25). First values, not ridden.
+//  - OFFSET 0.1 in: where "neither forward nor back" sits, a touch forward of
+//    the calibrated neutral, so a neutral 180 backs off slightly, not creeps in.
+//  - MAX 25 RPM (0.8 m/s): the most the chair's middle is moved by it.
+//  - Gain default 40 RPM per inch: the 0.3 in of back lean seen in a pivot gives
+//    -16 RPM, about what the lean command itself asked for and never got.
+constexpr float LEAN_PIVOT_DRIFT_OFFSET_IN = 0.5f; // 0.1 until 15:50: see the set point note in lean_wheel_targets.h
+constexpr float LEAN_PIVOT_DRIFT_MAX_RPM = 25.0f;
+// Forward lean, inches above the set point, over which the carried forward
+// speed comes back in a slow far-over turn (lean_wheel_targets.h).
+constexpr float LEAN_PIVOT_CARRY_BAND_IN = 0.4f;
+constexpr float LEAN_PIVOT_DRIFT_GAIN_DEFAULT = 40.0f;
+constexpr float LEAN_PIVOT_RATE_DEFAULT_RPM_S = 300.0f;
+constexpr float LEAN_PIVOT_FADE_RPM = 25.0f;
+//  - 2026-12-02 21:42 ride: in rolling turns the inside wheel was asked for 0 RPM
+//    and rolled at about 15, because 0.5 A/RPM x 15 RPM is only 7.5 A against a
+//    chair that is being driven round by the outside wheel; the rider got about
+//    80% of the turn asked. The gain is now the live "Wheel hold brake gain"
+//    setting. 1.0 A/RPM (15 A at that gap) was ridden at 22:03-22:11 together
+//    with a wider side reach and felt "objectively worse, losing control"; it
+//    went back to 0.5 at 22:16 and stayed there. 1.0 has not been ridden on its
+//    own (experiments/README.md E16), so the default is 0.5, where the session
+//    ended.
+constexpr float STOP_GUARD_BRAKE_A_PER_RPM = 0.5f;
+constexpr float STOP_GUARD_BRAKE_A_PER_RPM_DEFAULT = 0.75f; // 0.75 since 2026-12-05 14:40 (Charles), ridden for the rest of that session
+constexpr float STOP_GUARD_BRAKE_MAX_A = 24.0f;
+constexpr float STOP_GUARD_RELEASE_RPM = 11.0f;
+constexpr float STOP_GUARD_ENGAGE_RPM = 14.0f;
+static_assert(STOP_GUARD_FLOOR_RPM + 2.0f <= STOP_GUARD_RELEASE_RPM, "the speed loop must be able to pull the wheel under RELEASE");
+static_assert(STOP_GUARD_RELEASE_RPM < STOP_GUARD_ENGAGE_RPM, "hysteresis");
+
+// Regen limit test (regen_limit.h, Charles 2026-12-01): find the battery-current
+// regen level at which the battery's protection board (Bioenno BLF-4830A, LiFePO4
+// 16s, ~53 V) trips on charge overcurrent. The live "Regen limit per side" setting
+// raises each VESC's l_in_current_min without storing it.
+//  - DEFAULT 3 A = what both VESCs hold in flash (l_in_current_min -3 A in the
+//    11/22 dumps), so the setting's boot value matches the VESCs' boot value.
+//  - MAX 10 A per side (20 A into the pack): the top of the planned test, not a
+//    battery rating. Raise it only after the team has looked at the data.
+//  - MAX_RAISE 2.5 A per write: the planned steps are 3 -> 5 -> 7.5, so each trip
+//    attempt lands one small step above the last good one. Lowering is unlimited.
+// Charles 2026-12-01 (live testing): sensor-fault checks (sensor at ADC rail,
+// centre-of-pressure jump with a dead channel) only LOG while testing; they don't
+// disarm. The team rides with a hand on the e-stop. Each would-be disarm logs
+// "DBG EVT <ms> would-disarm why=<rail|cop-jump> raw=..." (at most 1 per second
+// per reason). Set false to make them disarm again.
+constexpr bool SENSOR_FAULTS_LOG_ONLY = true;
+
+constexpr float REGEN_LIMIT_DEFAULT_A = 3.0f;
+constexpr float REGEN_LIMIT_MAX_A = 10.0f;
+constexpr float REGEN_LIMIT_MAX_RAISE_A = 2.5f;
+// BASELINE 8.5 A per side (Charles/Mason, court 2026-12-01, experiments E15): the
+// limit the team settled on, together with the -24 A motor limit and s_pid_kp
+// 0.006 that are stored on the VESCs. With regen left at 3 A the -24 A motor
+// limit makes the motor current surge to -28..-33 A in a hard stop, and one set
+// of stops was ridden that way by accident after a restart. So the setting now
+// STARTS at 8.5 A at every power-on (and after Revert / a profile change), and
+// main.cpp (updateRegen) sends it to the VESCs as soon as a raise is allowed.
+//  - DEFAULT 3 A is still what the chair falls back to on a suspected battery
+//    trip, a silent VESC or a read-back mismatch, and it then stays at 3 A until
+//    the next power-on or someone raises it.
+//  - Only tested on a mid-charge pack: 17.0 A total into the pack, 54.5 V peak
+//    from 53.3 V at rest. A freshly charged pack has less room under the VESCs'
+//    57 V limit, and the protection board's trip current is still unknown.
+//  - A Bluetooth VESC settings write stores the whole live motor config, so the
+//    first one after this will also store -8.5 A on that VESC. That is intended:
+//    the write gate (main.cpp vescPatchGate) only refuses limits ABOVE this.
+constexpr float REGEN_LIMIT_BASELINE_A = 8.5f;
+static_assert(REGEN_LIMIT_DEFAULT_A <= REGEN_LIMIT_BASELINE_A && REGEN_LIMIT_BASELINE_A <= REGEN_LIMIT_MAX_A,
+              "the baseline must be a value the setting accepts");
+
+// Protection-board trip detection. When the board blocks charging, regen current
+// has nowhere to go: the bus capacitors charge up, the VESCs taper regen from
+// l_battery_regen_cut_start 55 V to zero at l_battery_regen_cut_end 57 V and fault
+// OVER_VOLTAGE at l_max_vin 57 V (both VESCs, 11/22 dumps), and the chair coasts.
+//  - RISE 1.5 V above the REFERENCE (below), with meaningful regen: a pack
+//    accepting charge rises only by I*R (estimated 0.5-1 V at 10-20 A; not yet
+//    measured on this pack), a pack refusing it jumps to the VESC cut-off. Check
+//    the rise in DBG BATT (vinMax vs vmin2s) on the first stops at 5 A.
+//  - REFERENCE = the bus minimum over the last WINDOW 2 s, taken only from
+//    samples at REST_MAX_A +1 A or less (summed; rest or regen) and at least
+//    RECENT 300 ms after the last draw above it. 2026-12-01 19:46:42 (limit 3 A):
+//    a hard maneuver sagged the bus to 49.1 V under discharge, it recovered to
+//    51.8 V at -0.8 A, and the old all-samples minimum called that a 2.7 V "rise".
+//    +1 A: above idle draw and sensor noise; I*R at 1 A is tens of mV at most.
+//    Discharge sag says nothing about the voltage the pack holds while charging,
+//    so it's left out; the 300 ms hold-off keeps a stale sagged voltage sample
+//    (5 Hz, see RECENT) paired with an already-low current out too. When a long
+//    discharge leaves no such sample in the window, the last reference is kept:
+//    discharging only lowers the pack's own voltage, so the held value can only
+//    make a rise look smaller, never invent one.
+//  - MAX_VIN 56.5 V: above any voltage a 16s LiFePO4 pack reaches while still
+//    accepting charge at these currents, and 0.5 V under the VESCs' 57 V fault.
+//  - REGEN_A -2 A (both VESCs summed) within the last RECENT 300 ms: a rise trips
+//    only while we push meaningful charge into the pack. When the board blocks
+//    charging, the VESC's input current (computed from the motor side) still
+//    shows the regen it is trying to push, up to 6 A summed at the 3 A default
+//    and more when raised, until the 55 V taper; coasting, a light touch on the
+//    brake or the tail of a maneuver sit around -1 A or less (-0.8 A at 19:46:42),
+//    rest noise is about +/-0.1 A. Deliberately not relaxed when the
+//    limit is raised: a raised limit makes real trips show more current, not
+//    less, and MAX_VIN and the VESC fault still catch any rise this misses.
+//    RECENT 300 ms: the input current stays negative while the bus spikes, but
+//    STATUS_4 (50 Hz) and the 5 Hz voltage samples don't line up in time.
+//  - VIN_VALID 40 V: ignore 0 / garbage voltages (a VESC not yet reporting).
+//  - REARM 2 s: one trip line and one fall-back per episode, not one per sample.
+constexpr float REGEN_TRIP_RISE_V = 1.5f;
+constexpr uint32_t REGEN_TRIP_WINDOW_MS = 2000;
+constexpr float REGEN_TRIP_MAX_VIN = 56.5f;
+constexpr float REGEN_TRIP_REGEN_A = -2.0f;
+constexpr float REGEN_TRIP_REST_MAX_A = 1.0f;
+constexpr uint32_t REGEN_TRIP_RECENT_MS = 300;
+constexpr float REGEN_TRIP_VIN_VALID = 40.0f;
+constexpr uint32_t REGEN_TRIP_REARM_MS = 2000;
+// Soft fall-back and recovery (regen_limit.h; Charles, court 2026-12-05, E17).
+// A pack left overnight in a cold shop showed 0.09-0.12 ohm against 0.065 on
+// 12/02, so 12.7 A and 17.0 A of regen lifted the bus 1.6 V and tripped the RISE
+// rule twice with the pack still taking the charge. At the 3 A fall-back every
+// hard stop then chattered (41 wheel-speed jumps in 15 min; none at 8.5 A).
+//  - SOFT_FLOOR 5.5 A per side: a rise trip above this lowers the limit to what
+//    the measured resistance allows, never under this. 2026-12-01 showed the
+//    chatter at 3 A and not at 5 A. A rise trip AT the floor goes to 3 A.
+//  - RISE_TARGET 1.2 V: the rise the lowered limit is sized for, 0.3 V under the
+//    trip, so the next hard stop does not trip again.
+//  - EST_MIN 6 A summed: a regen stretch must reach this to count as a
+//    resistance measurement.
+//  - RECOVER 10 s: the least time between a soft fall-back (or a recovery step)
+//    and the next step back up. Steps are at most MAX_RAISE, only in DISARM.
+constexpr float REGEN_SOFT_FLOOR_A = 5.5f;
+constexpr float REGEN_RISE_TARGET_V = 1.2f;
+constexpr float REGEN_EST_MIN_A = 6.0f;
+constexpr uint32_t REGEN_RECOVER_MS = 10000;
+
+// Button qualification (button_guard.h). 2026-12-01: after a rewire the wheels-off
+// bench test aborted three times on "button" with nobody near the chair, and the
+// glitch telemetry caught a raw LOW on the CAL line (pin 4) while the motors ran.
+// Noise coupled from the motor wiring lasts microseconds; a human press lasts
+// 80 ms or more. So a press counts only once its line has been LOW without a break
+// for the qualification time; the interrupts only timestamp pulses for DBG BTN.
+//  - LEAN, REMOTE, and the CAL line's own press/release: 20 ms, 4x shorter than
+//    the quickest human tap, 2000x a 10 us spike. The DISARM hold into ASSIST
+//    starts from a qualified DISARM press.
+//  - DISARM: 5 ms. It is the stop request, so it stays fast (was 50 ms debounce),
+//    still 500x a 10 us spike.
+//  - Release: the line HIGH without a break for 20 ms. Shorter HIGH blips while a
+//    button is held are contact chatter, not a release (ezButton used to give the
+//    same tolerance with its 50 ms debounce).
+//  - Bounce window 50 ms (telemetry only): pulses ending up to 50 ms before a
+//    qualified press starts, inside it, or starting up to 50 ms after its release
+//    are contact bounce, not glitches.
+constexpr uint32_t BUTTON_QUALIFY_MS = 20;
+constexpr uint32_t DISARM_QUALIFY_MS = 5;
+constexpr uint32_t BUTTON_RELEASE_MS = 20;
+constexpr uint32_t BUTTON_BOUNCE_MS = 50;
+// DBG BTN lines: at most ~20 per second (burst of 20), the rest counted as dropped.
+// Each line is ~110 bytes and the HC-06 link is near its ~5.8 kB/s practical limit.
+constexpr uint32_t BUTTON_LOG_PER_S = 20;
+
+// CAL press: glitch-proof; Charles 2026-12-01: CAL doesn't need to be quick. In
+// LEAN a calibration zeroes both motors, so a glitch passing the old 50 ms debounce
+// mid-ride would have made the chair coast. A calibration now starts only when the
+// CAL line has been LOW without a break for CAL_HOLD_MS (it starts at that moment,
+// not on release, so the rider sees it take) AND the chair is stopped: both wheels
+// under CAL_STILL_RPM by a STATUS_1 under CAL_STATUS_FRESH_MS old, and nothing
+// commanding motion (target and sent RPM under CAL_STILL_RPM).
+constexpr uint32_t CAL_HOLD_MS = 1000;
+constexpr float CAL_STILL_RPM = 2.0f;
+constexpr uint32_t CAL_STATUS_FRESH_MS = 200;
+// Holding CAL on past this (from first touch) starts the dynamic reach
+// calibration, which ends in DISARM on release (issue #12, "long press disarms").
+// It was 300 ms after the press; with a 1 s start every "hold until it takes"
+// press would have drifted into it and disarmed. 4 s keeps it a deliberate act,
+// 3 s past the start.
+constexpr uint32_t CAL_REACH_HOLD_MS = 4000;
+static_assert(CAL_REACH_HOLD_MS >= CAL_HOLD_MS + 3000, "the reach hold must stay well past the calibration start");
 
 }
 

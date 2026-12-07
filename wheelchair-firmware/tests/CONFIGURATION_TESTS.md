@@ -96,7 +96,16 @@ No wheelchair or Bluetooth hardware was available for this run.
 
 ## Reproduce on Windows / WSL
 
-Run from `wheelchair-firmware` in PowerShell. Requirements: C++17 `g++`, Node.js
+These suites are now part of `./run-tests.sh`. On a Windows machine without
+`g++`, run it inside WSL against the Windows clone (sourcing nvm puts `node` on
+the PATH):
+
+```powershell
+wsl -e bash -c 'source ~/.nvm/nvm.sh && cd /mnt/c/Users/CharlesFriley/Projects/LEAN-Codebase/wheelchair-firmware && ./run-tests.sh'
+```
+
+The commands below are the ones used for the 2026-11-11 run. Run from
+`wheelchair-firmware` in PowerShell. Requirements: C++17 `g++`, Node.js
 with `node:test`, and Python with the viewer requirements installed. The WSL
 Python command below uses this workspace's existing viewer environment.
 

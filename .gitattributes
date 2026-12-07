@@ -1,0 +1,12 @@
+# Shell scripts must stay LF: with CRLF, bash fails with $'\r': command not found
+# (Git for Windows defaults to core.autocrlf=true).
+*.sh    text eol=lf
+# Byte-exact data and binaries: never convert line endings.
+*.csv   -text
+*.log   -text
+*.gz    binary
+*.zip   binary
+*.png   binary
+*.pdf   binary
+*.PDF   binary
+*.docx  binary

@@ -156,6 +156,9 @@ struct FieldInfo {
     const char *description;
     const char *units = "";
     bool restart = false; // UI hint. The consumer controls when the value is used.
+    // false = RAM only: never written to EEPROM or a profile, never read back from
+    // one, and not counted as an unsaved change (e.g. the bench-test trigger).
+    bool persistent = true;
 };
 
 /**
@@ -261,6 +264,42 @@ private:
     const T default_;
     const T min_;
     const T max_;
+};
+
+/**
+ * A float field that a single write may raise by at most maxRaise above its
+ * current value; lowering is unrestricted. For limits where higher means more
+ * risk (the regen limit test): every raise is a deliberate small step, and
+ * falling back is always one write. Same wire type and metadata as
+ * ConfigField<float>, so the dashboard and chair_config.py need no change; a
+ * refused raise comes back as Status::Invalid.
+ *
+ * Protocol rolls a failed cross-field check back with update(old). Rolling back
+ * a raise lowers, which always passes; rolling back a lowering could be refused,
+ * so keep such a field out of the validator's checks (it is today).
+ */
+class RaiseLimitedField : public ConfigField<float> {
+public:
+    RaiseLimitedField(Registry &registry, uint16_t id, FieldInfo info, float initial, float minimum,
+                      float maximum, float maxRaise)
+        : ConfigField<float>(registry, id, info, initial, minimum, maximum), maxRaise_(maxRaise) {}
+
+    bool update(const uint8_t *data, size_t size) override {
+        // 1e-4 absorbs float rounding, so 5.1 -> 7.6 counts as the 2.5 it was typed as.
+        if (size == sizeof(float) && read<float>(data) - get() > maxRaise_ + 1e-4f) return false;
+        return ConfigField<float>::update(data, size);
+    }
+
+    float maxRaise() const { return maxRaise_; }
+
+    // The firmware's own set (main.cpp: back to 3 A after a suspected battery
+    // trip). Same bounds as a Set from the dashboard, without the raise limit.
+    bool set(float value) {
+        return ConfigField<float>::update(reinterpret_cast<const uint8_t *>(&value), sizeof(value));
+    }
+
+private:
+    const float maxRaise_;
 };
 
 // Labels may change. Preserve each choice's byte value across firmware updates.

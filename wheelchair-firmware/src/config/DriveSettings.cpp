@@ -19,7 +19,7 @@ namespace settings
         // Construct roots before child groups, and all groups before their fields.
         Group drive(registry(), 1, "Drive behavior");
         Group lean(registry(), 2, "Lean control");
-        Group gains(registry(), 3, "Sensor gains", false, &lean);
+        Group gains(registry(), 3, "Plus layout gains", false, &lean);
         // Group ID 4 is retired with the directional saturation factors.
         Group response(registry(), 5, "Response curves", false, &lean);
         Group timing(registry(), 6, "Communication and timing", true);
@@ -28,9 +28,21 @@ namespace settings
         Group pid(registry(), 9, "Wheel RPM PID", true);
         Group normal(registry(), 10, "Normal operation", true, &pid);
         Group transition(registry(), 11, "Transitions (reserved)", true, &pid);
+        Group corner(registry(), 12, "Corner layout reach", false, &lean);
+        Group cornerSensors(registry(), 13, "Corner layout sensors", true);
+        Group benchGroup(registry(), 14, "Bench test (wheels off)", true);
+        Group regenGroup(registry(), 15, "Battery regen test", true);
 
         constexpr Choice Modes[] = {{common::LEAN, "LEAN"}, {common::REMOTE, "REMOTE"}, {common::DISARM, "DISARM"}, {common::ASSIST, "ASSIST"}};
-        constexpr float DefaultForewardBackKnee[] = {0.21f, 0.09f};
+        constexpr Choice BenchChoices[] = {{static_cast<uint8_t>(bench::Request::Off), "OFF"},
+                                           {static_cast<uint8_t>(bench::Request::Run), "RUN"}};
+        constexpr Choice Layouts[] = {{static_cast<uint8_t>(lean::SensorLayout::Plus), "PLUS"},
+                                      {static_cast<uint8_t>(lean::SensorLayout::Corner), "CORNER"}};
+        // 0.5,0.25 is a square law (speed = lean^2): fine control near
+        // standstill, full speed at full lean. Set on the chair 2026-12-02
+        // 19:57 and ridden for the rest of that session (E16); 0.21,0.09
+        // before that.
+        constexpr float DefaultForewardBackKnee[] = {0.5f, 0.25f};
         constexpr float DefaultAssistKnee[] = {0.44f, 0.61f};
         constexpr float DefaultLeftRightKnee[] = {0.35f, 0.20f};
         // Fit two segments to (speed + 0.1)^0.47 over positive speed.
@@ -62,19 +74,86 @@ namespace settings
                                            {drive, "Startup drive mode", "Drive mode selected at power-on. LEAN requires calibration and REMOTE requires a fresh controller command.", "", true},
                                            common::DISARM, Modes);
     ConfigField<float> deadband(registry(), 2,
-                                {drive, "Lean deadband", "Normalized lean input below this magnitude is treated as zero before shaping."},
+                                {drive, "Lean deadband", "Normalized lean input below this magnitude is treated as zero before shaping. Plus layout only; the corner layout has its own deadzone in inches."},
                                 0.05f, 0.01f, 1.0f);
 
     ConfigField<float> frontGain(registry(), 10,
-                                 {gains, "Front gain", "Multiplier applied to the front sensor after subtracting its calibrated floor.", "×"}, 2, 0.01f, 100);
+                                 {gains, "Front gain", "Multiplier applied to the front sensor after subtracting its calibrated floor. Plus layout only.", "×"}, 2, 0.01f, 100);
     ConfigField<float> rearGain(registry(), 11,
-                                {gains, "Rear gain", "Multiplier applied to the rear sensor after subtracting its calibrated floor.", "×"}, 3, 0.01f, 100);
+                                {gains, "Rear gain", "Multiplier applied to the rear sensor after subtracting its calibrated floor. Plus layout only.", "×"}, 3, 0.01f, 100);
     ConfigField<float> leftGain(registry(), 12,
-                                {gains, "Left gain", "Multiplier applied to the left sensor after subtracting its calibrated floor.", "×"}, 1, 0.01f, 100);
+                                {gains, "Left gain", "Multiplier applied to the left sensor after subtracting its calibrated floor. Plus layout only.", "×"}, 1, 0.01f, 100);
     ConfigField<float> rightGain(registry(), 13,
-                                 {gains, "Right gain", "Multiplier applied to the right sensor after subtracting its calibrated floor.", "×"}, 1, 0.01f, 100);
+                                 {gains, "Right gain", "Multiplier applied to the right sensor after subtracting its calibrated floor. Plus layout only.", "×"}, 1, 0.01f, 100);
 
     // Field IDs 20-23 are retired; normalize lean differences by rider weight.
+
+    // Sensor layout and the corner layout's settings (IDs 90-107). The math is in
+    // driveModes/lean_layout.h, which also holds the defaults and the sensor
+    // positions. These 20 fields take 125 bytes of each saved profile. Two
+    // budgets, each guarded by a test in drive_settings_test.cpp:
+    //  - stored: a saved profile holds the persistent fields only, 408 of 415
+    //    bytes on the Teensy (Persistence::ProfileCapacity; "fits one saved
+    //    profile"). 7 bytes are left, so the next float (8 bytes) does not fit:
+    //    it needs a storage-format change or a retired field.
+    //  - upload: the dashboard sends every field, the RAM-only ones (bench
+    //    trigger, regen limit: 13 bytes) included, 421 of 480 bytes
+    //    (config::ProfileUploadCapacity; "dashboard profile upload").
+    EnumField<lean::SensorLayout, 2> sensorLayout(registry(), 90,
+                                                  {lean, "Sensor layout", "PLUS: one sensor in front of, behind, left and right of centre, steering from front-minus-back and right-minus-left. CORNER: one sensor at each corner, steering from the rider's centre of pressure. Takes effect at the next calibration."},
+                                                  lean::SensorLayout::Corner, Layouts);
+    ConfigField<float> cornerDeadzone(registry(), 91,
+                                      {corner, "Deadzone", "Centre-of-pressure travel from neutral, per axis, that is ignored. Output ramps up from zero at its edge.", "in"},
+                                      lean::DefaultDeadzone, 0.0f, lean::MaxDeadzone);
+    ConfigField<float> reachForward(registry(), 92,
+                                    {corner, "Full lean forward", "Centre-of-pressure travel forward of neutral (of the relaxed posture, when one is captured) that gives full forward speed. A dynamic calibration overrides this for the current rider.", "in"},
+                                    lean::DefaultReachForward, lean::MinReach, lean::MaxReach);
+    ConfigField<float> reachBack(registry(), 93,
+                                 {corner, "Full lean back", "Distance behind neutral (a positive number) that gives full reverse. A dynamic calibration overrides this for the current rider.", "in"},
+                                 lean::DefaultReachBack, lean::MinReach, lean::MaxReach);
+    ConfigField<float> reachLeft(registry(), 94,
+                                 {corner, "Full lean left", "Distance left of neutral (a positive number) that gives a full left turn. A dynamic calibration overrides this for the current rider.", "in"},
+                                 lean::DefaultReachLeft, lean::MinReach, lean::MaxReach);
+    ConfigField<float> reachRight(registry(), 95,
+                                  {corner, "Full lean right", "Distance right of neutral that gives a full right turn. A dynamic calibration overrides this for the current rider.", "in"},
+                                  lean::DefaultReachRight, lean::MinReach, lean::MaxReach);
+    ConfigField<float> passiveMargin(registry(), 96,
+                                     {corner, "Relaxed posture margin", "After a second calibrate press captures the relaxed posture, speed stays zero from the upright to the relaxed posture plus this margin at each end. Replaces the deadzone on the forward/back axis.", "in"},
+                                     lean::DefaultPassiveMargin, 0.0f, lean::MaxDeadzone);
+    // Braking lean compensation (brake_lean_comp.h, 2026-12-01). 0 = off.
+    ConfigField<float> brakeLeanComp(registry(), 97,
+                                     {corner, "Braking lean compensation", "Slowing down throws the rider's upper body forward, which reads as a forward lean and eases off the brake. This moves the centre of pressure back by this much per m/s² of measured deceleration while rolling forward. 0 = off. Raise in small steps.", "in per m/s²"},
+                                     common::BRAKE_LEAN_COMP_DEFAULT, 0.0f, brakecomp::MaxGain);
+    // Braking turn fade (brake_lean_comp.h, 2026-12-01). 0 = off: the turn is untouched.
+    ConfigField<float> brakeTurnFade(registry(), 98,
+                                     {corner, "Braking turn fade", "Fraction of the turn taken away while braking hard, so a sideways wobble in a hard stop doesn't swing the chair. Fades in from 0.5 to 2 m/s² of deceleration and returns over about a second. 0 = off; 0.9 leaves 10% of the turn."},
+                                     0.0f, 0.0f, brakecomp::MaxTurnFade);
+
+    // Channel names are the ADC pins'. Since 2026-12-01 F = front-left, B = back-left,
+    // L = back-right, R = front-right (lean::CornerPositions).
+    ConfigField<uint16_t> emptyPlateF(registry(), 100,
+                                      {cornerSensors, "Empty plate F (front-left)", "Raw reading of channel F with the plate on and nobody seated. Force is counted above this.", "ADC counts"},
+                                      lean::DefaultEmptyPlateF, 0, 4095);
+    ConfigField<uint16_t> emptyPlateB(registry(), 101,
+                                      {cornerSensors, "Empty plate B (back-left)", "Raw reading of channel B with the plate on and nobody seated. Force is counted above this.", "ADC counts"},
+                                      lean::DefaultEmptyPlateB, 0, 4095);
+    ConfigField<uint16_t> emptyPlateL(registry(), 102,
+                                      {cornerSensors, "Empty plate L (back-right)", "Raw reading of channel L with the plate on and nobody seated. Force is counted above this.", "ADC counts"},
+                                      lean::DefaultEmptyPlateL, 0, 4095);
+    ConfigField<uint16_t> emptyPlateR(registry(), 103,
+                                      {cornerSensors, "Empty plate R (front-right)", "Raw reading of channel R with the plate on and nobody seated. Force is counted above this.", "ADC counts"},
+                                      lean::DefaultEmptyPlateR, 0, 4095);
+    // Gains default to 1. E10's bare-sensor test hinted back-right read about half,
+    // but the plate-on known-weight check (E11) located 28.2 lb within 0.4" with all
+    // gains at 1, so the system needs no correction today.
+    ConfigField<float> cornerGainF(registry(), 104,
+                                   {cornerSensors, "Gain F (front-left)", "Multiplier on channel F's force above the empty plate, to even out sensor sensitivity.", "×"}, 1.0f, 0.1f, 10.0f);
+    ConfigField<float> cornerGainB(registry(), 105,
+                                   {cornerSensors, "Gain B (back-left)", "Multiplier on channel B's force above the empty plate, to even out sensor sensitivity.", "×"}, 1.0f, 0.1f, 10.0f);
+    ConfigField<float> cornerGainL(registry(), 106,
+                                   {cornerSensors, "Gain L (back-right)", "Multiplier on channel L's force above the empty plate, to even out sensor sensitivity.", "×"}, 1.0f, 0.1f, 10.0f);
+    ConfigField<float> cornerGainR(registry(), 107,
+                                   {cornerSensors, "Gain R (front-right)", "Multiplier on channel R's force above the empty plate, to even out sensor sensitivity.", "×"}, 1.0f, 0.1f, 10.0f);
 
 
     // The knee is one atomic value, so input/output constraints can be checked
@@ -106,8 +185,12 @@ namespace settings
     // control loop at 100 Hz or faster. Hard propulsion limits stay in drive_constants.h.
     ConfigField<unsigned long> controllerTimeout(registry(), 40,
                                                  {timing, "Controller timeout", "Maximum time since the last accepted controller packet before remote targets go to zero.", "ms"}, 100, 30, 500);
-    ConfigField<unsigned long> buttonDebounce(registry(), 41,
-                                              {timing, "Button debounce", "Time a physical button state must remain stable before the firmware accepts it.", "ms"}, 50, 5, 150);
+    // Field ID 41 ("Button debounce", ms) is retired (2026-12-01). It was unused
+    // since buttons qualify on fixed times (button_guard.h) and its 8 bytes per
+    // saved profile were needed for ID 97: a dashboard profile upload was at 413
+    // of 415 bytes (the upload now has its own, larger limit; see the corner
+    // settings above). Saved settings and profiles that still carry a record for 41
+    // load as before; unknown IDs are skipped (Persistence.cpp applyTlvs).
     ConfigField<uint32_t> controlPeriod(registry(), 42,
                                         {timing, "Control period", "Interval between wheel command / PID updates. ", "ms"}, 5, 2, 15);
 
@@ -116,6 +199,7 @@ namespace settings
     ConfigField<int> defaultFloor(registry(), 51,
                                   {calibration, "Default sensor floor", "ADC baseline used for sensor telemetry until a successful calibration. Calibration is still required to drive in LEAN.", "ADC counts"}, 400, 0, 1024);
 
+    // Left = 2, right = 26: the real IDs on the chair (confirmed by Mason 2026-11-21). Don't swap.
     ConfigField<uint8_t> leftVesc(registry(), 60,
                                   {motor, "Left VESC ID", "CAN address of the left motor controller. The two addresses must differ."}, 2, 0, 253);
     ConfigField<uint8_t> rightVesc(registry(), 61,
@@ -124,9 +208,159 @@ namespace settings
                                           {motor, "Wheel circumference", "Measured rolling circumference. Updates LINEAR_TO_RPM for wheel speed and acceleration conversion.", "m"},
                                           common::WHEEL_CIRCUMFERENCE_M, 1.80f, 2.00f);
 
-    PidProfile::PidProfile(Group &group, uint16_t firstId)
+    // RAM only (persistent = false): left out of every EEPROM save and profile, so
+    // it costs no profile bytes and is OFF at every power-on. Setting it marks no
+    // unsaved change. main.cpp starts the bench routine when it reads RUN.
+    EnumField<bench::Request, 2> benchTest(registry(), 110,
+                                           {benchGroup, "Bench test",
+                                            "WHEELS OFF. RUN spins both motors through a ~60 s test and logs DBG BENCH lines. "
+                                            "DISARM, empty seat and still wheels only; any button, sitting down, a VESC "
+                                            "fault or OFF aborts. Never saved.",
+                                            "", false, /*persistent=*/false},
+                                           bench::Request::Off, BenchChoices);
+
+    // Regen limit (regen_limit.h). RAM only like the bench trigger: it starts at
+    // the 8.5 A baseline (drive_constants.h REGEN_LIMIT_BASELINE_A) at every
+    // power-on even after Save, and is never in a profile. main.cpp sends it to
+    // both VESCs once a raise is allowed and sets it back to 3 A itself on a
+    // suspected battery protection trip, a VESC going silent, or a read-back mismatch.
+    RaiseLimitedField regenLimit(registry(), 111,
+                                 {regenGroup, "Regen limit per side",
+                                  "Battery charge current each VESC may push back during braking (l_in_current_min, "
+                                  "sent live). Starts at 8.5 A at every power-on. Raise by at most 2.5 A per set; lowering "
+                                  "is unlimited. Falls back to 3 A by itself on a suspected battery trip. Never saved.",
+                                  "A", false, /*persistent=*/false},
+                                 common::REGEN_LIMIT_BASELINE_A, common::REGEN_LIMIT_DEFAULT_A,
+                                 common::REGEN_LIMIT_MAX_A, common::REGEN_LIMIT_MAX_RAISE_A);
+
+    ConfigField<float> wheelHoldBrake(registry(), 112,
+                                      {drive, "Wheel hold brake",
+                                       "A wheel still rolling one way while the rider asks for a stop or the other way is "
+                                       "braked with up to this much current, more the further it is from the ask. 0 = off "
+                                       "(the wheel coasts down under the speed loop, slowly). Never saved.",
+                                       "A", false, /*persistent=*/false},
+                                      common::STOP_GUARD_BRAKE_MAX_A, 0.0f, common::STOP_GUARD_BRAKE_MAX_A);
+
+    ConfigField<bool> reverseSteer(registry(), 113,
+                                   {lean, "Reverse steering flip",
+                                    "ON: while the chair rolls backward the turn is reversed, so leaning back-left backs "
+                                    "the chair to the left. It follows the measured wheel speed and fades through zero, "
+                                    "never a jump. OFF: a side lean always turns the same way. Never saved.",
+                                    "", false, /*persistent=*/false},
+                                   // Off: ON was live for 21:58-22:00, 22:03-22:12 and 22:34-22:51 on
+                                   // 2026-12-02 and nobody was asked how reversing felt (E16). It
+                                   // gets its own run, with the rider told it is on.
+                                   false);
+
+    ConfigField<float> turnResponseTime(registry(), 120,
+                                        {lean, "Turn response time",
+                                         "How quickly the turn follows a side lean. Smaller is closer to one-to-one and passes "
+                                         "more of the wobble in the lean. Never saved.",
+                                         "s", false, /*persistent=*/false},
+                                        common::LEAN_TURN_TAU_S, 0.01f, 0.5f);
+    ConfigField<float> turnMaxRate(registry(), 121,
+                                   {lean, "Turn max rate",
+                                    "The fastest the commanded wheel difference may change (half difference, RPM per second). "
+                                    "Never saved.",
+                                    "RPM/s", false, /*persistent=*/false},
+                                   common::LEAN_TURN_MAX_RATE_RPM_S, 50.0f, 1000.0f);
+    ConfigField<float> leanFilterTime(registry(), 122,
+                                      {lean, "Lean filter time",
+                                       "Smoothing of the speed and turn commands from the lean, to stop the chair and the "
+                                       "rider rocking each other. 0 = off. Larger is smoother and slower. Never saved.",
+                                       "s", false, /*persistent=*/false},
+                                      common::LEAN_FILTER_TAU_S, 0.0f, 0.5f);
+    ConfigField<float> launchLeanComp(registry(), 123,
+                                      {lean, "Launch lean compensation",
+                                       "Speeding up leaves the upper body behind, which reads as a back lean. This moves "
+                                       "the centre of pressure forward by this much per m/s2 of measured acceleration. "
+                                       "0 = off. Raise in steps of 0.1: too much feeds itself. Never saved.",
+                                       "in per m/s2", false, /*persistent=*/false},
+                                      common::LAUNCH_COMP_DEFAULT, 0.0f, 1.5f);
+
+    // Turn lean compensation (brake_lean_comp.h, 2026-12-05). 0 = off.
+    ConfigField<float> turnLeanComp(registry(), 125,
+                                    {lean, "Turn lean compensation",
+                                     "Turning throws the upper body outward, which reads as leaning out of the turn. This "
+                                     "moves the centre of pressure back toward the turn per m/s2 of sideways acceleration. "
+                                     "0 = off. Steps of 0.05. Never saved.",
+                                     "in per m/s2", false, /*persistent=*/false},
+                                    // 0.235 = the 0.15 Mason called "feels great" (2026-12-05), which was set
+                                    // while the track width was still the 0.60 m guess: x 0.94 / 0.60.
+                                    0.235f, 0.0f, brakecomp::MaxLateralGain);
+
+    // Turn carry speed (lean_wheel_targets.h, 2026-12-05). 0 = the 12/02 rule.
+    ConfigField<float> turnCarrySpeed(registry(), 126,
+                                      {lean, "Turn carry speed",
+                                       "Fraction of the measured speed the chair keeps when the rider leans sideways with "
+                                       "little forward lean. 0 = as before: it slows to what the turn needs. Never saved.",
+                                       "", false, /*persistent=*/false},
+                                      // 0.8: ridden 2026-12-05 13:36, "slightly better", Charles: make it the default.
+                                      0.8f, 0.0f, common::LEAN_CARRY_MAX_FRACTION);
+    // Crawl pivot speed (lean_wheel_targets.h, 2026-12-05). 0 = as before.
+    ConfigField<float> crawlPivotSpeed(registry(), 127,
+                                       {lean, "Crawl pivot speed",
+                                        "Rolling speed up to which the inside wheel may run backward in a turn, so slow "
+                                        "turns pivot about the chair. 0 = as on 12/02. Never saved.",
+                                        "RPM", false, /*persistent=*/false},
+                                       // 17 at power-on (2026-12-05 14:30): the ride of 14:22 was meant to
+                                       // test the pivot and had it OFF, because a profile selection 2.5 min
+                                       // after boot put every unsaved setting back to its default. Sent by
+                                       // hand it does not survive that; as the default it does.
+                                       // 45 with the continuous rule of 14:50 (lean_wheel_targets.h): the whole asked turn
+                                       // is allowed up to 1.4 m/s. Above about 1.6 m/s the turn asked is smaller
+                                       // than the forward part anyway, so nothing changes there.
+                                       45.0f, 0.0f, common::LEAN_PIVOT_HOLD_MAX_RPM);
+    ConfigField<float> pivotSpinSpeed(registry(), 128,
+                                      {lean, "Pivot spin speed",
+                                       "Each wheel's speed in a spin at full side lean and low speed. 52 = no extra. "
+                                       "Smaller leans are not changed. Never saved.",
+                                       "RPM", false, /*persistent=*/false},
+                                      common::LEAN_PIVOT_SPIN_DEFAULT_RPM, 30.0f, 90.0f);
+    ConfigField<float> pivotTurnRate(registry(), 129,
+                                     {lean, "Pivot turn rate",
+                                      "The fastest the wheel difference may change in a pivot turn (half difference). "
+                                      "Never below Turn max rate. Never saved.",
+                                      "RPM/s", false, /*persistent=*/false},
+                                     common::LEAN_PIVOT_RATE_DEFAULT_RPM_S, 50.0f, 1000.0f);
+    ConfigField<float> pivotLeadLimit(registry(), 130,
+                                      {lean, "Pivot lead limit",
+                                       "In a pivot, how far one wheel may run ahead of the other. Smaller keeps the "
+                                       "chair on the spot (or backing, if leaning back) and spins up later. 0 = off.",
+                                       "RPM", false, /*persistent=*/false},
+                                      // 20: ridden 2026-12-05 15:21, "much, much better", but he still cut into
+                                      // the defender a little. 10 from 16:10: the wheel that is ahead may lead by
+                                      // half as much, so the chair's middle creeps half as far, and the spin
+                                      // waits that much more on the wheel that has to reverse.
+                                      10.0f, 0.0f, 80.0f);
+    ConfigField<float> pivotDriftGain(registry(), 131,
+                                      {lean, "Pivot drift gain",
+                                       "In a slow far-over turn, how fast the chair backs off (or creeps forward) per "
+                                       "inch of back (or forward) lean. 0 = off. Never saved.",
+                                       "RPM/in", false, /*persistent=*/false},
+                                      // Off from 16:00 to 16:15: three versions of the back-off each made the
+                                      // pivot worse (the last cut the spin from 158 to 36-56 deg/s).
+                                      // 25 from 16:15, with the one-sided lead limit (lean_wheel_targets.h):
+                                      // a flick straight to the side backs off at about 12 RPM (0.4 m/s).
+                                      25.0f, 0.0f, 120.0f);
+    ConfigField<float> pivotDriftSetPoint(registry(), 132,
+                                          {lean, "Pivot drift set point",
+                                           "Forward lean, inches from neutral, at which a slow far-over turn stays on "
+                                           "the spot. Less forward than this backs off. Never saved.",
+                                           "in", false, /*persistent=*/false},
+                                          common::LEAN_PIVOT_DRIFT_OFFSET_IN, -1.0f, 1.5f);
+
+    ConfigField<float> wheelHoldBrakeGain(registry(), 124,
+                                          {drive, "Wheel hold brake gain",
+                                           "How hard a held wheel is braked per RPM it is away from what the rider asked "
+                                           "for, up to the Wheel hold brake limit. Higher stops the inside wheel sooner in a "
+                                           "turn. Never saved.",
+                                           "A/RPM", false, /*persistent=*/false},
+                                          common::STOP_GUARD_BRAKE_A_PER_RPM_DEFAULT, 0.1f, 3.0f);
+
+    PidProfile::PidProfile(Group &group, uint16_t firstId, float lowTauDefault)
         : lowTau(registry(), firstId,
-                 {group, "Low-speed time constant", "Response time near zero wheel speed. A larger value makes the command respond more gradually.", "s"}, DefaultPid.lowSpeedTauS, 0.005f, 0.5f),
+                 {group, "Low-speed time constant", "Response time near zero wheel speed. A larger value makes the command respond more gradually.", "s"}, lowTauDefault, 0.005f, 0.5f),
           highTau(registry(), firstId + 1,
                   {group, "High-speed time constant", "Response time near the wheel speed limit. The smoother blends between the two time constants.", "s"}, DefaultPid.highSpeedTauS, 0.03f, 1.50f),
           ki(registry(), firstId + 2,
@@ -152,8 +386,8 @@ namespace settings
                 common::MAX_ACCEL, common::MAX_ACCEL, maxJerk.get()};
     }
 
-    PidProfile normalPid(normal, 70);
-    PidProfile transitionPid(transition, 80);
+    PidProfile normalPid(normal, 70, common::LEAN_FORWARD_LOW_TAU_DEFAULT_S);
+    PidProfile transitionPid(transition, 80, DefaultPid.lowSpeedTauS);
 
     static bool validDriveSettings() { return leftVesc.get() != rightVesc.get(); }
 

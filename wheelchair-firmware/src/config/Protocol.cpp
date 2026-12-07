@@ -49,6 +49,8 @@ size_t Protocol::reply(uint8_t (&response)[MaxResponseSize], bool disarmed) {
 
 Status Protocol::execute(Command command, const uint8_t *body, size_t size,
                          bool disarmed, Writer &out) {
+    if (static_cast<uint8_t>(command) >= ExtensionBase)
+        return extension_ ? extension_(static_cast<uint8_t>(command), body, size, disarmed, out) : Status::Unknown;
     // Check the current mode at execution time, before touching RAM or EEPROM.
     const bool modifiesConfiguration = command == Command::Set || command == Command::Save ||
                                        command == Command::Revert || command == Command::Defaults ||
@@ -153,6 +155,10 @@ bool Protocol::selectProfile(uint8_t slot) {
     uint8_t old[Persistence::PayloadCapacity];
     const size_t oldLength = snapshot(registry_, old, sizeof(old));
     if (!oldLength) return false;
+    // Like Persistence::load(): a profile saved by older firmware lacks newer
+    // fields, and those must take their defaults rather than whatever the
+    // previously active profile held. Incompatible records also stay at default.
+    registry_.defaults();
     applyTlvs(registry_, payload, length);
     if (validate_ && !validate_()) {
         applyTlvs(registry_, old, oldLength);
@@ -219,25 +225,44 @@ Status Protocol::profiles(Command command, const uint8_t *body, size_t size, Wri
     if (!oldLength) return Status::Storage;
 
     // Validate the candidate synchronously, then restore the active registry
-    // before touching EEPROM or returning to the control loop.
-    size_t fields = 0;
-    uint16_t seen[Persistence::ProfileCapacity / 5];
+    // before touching EEPROM or returning to the control loop. The dashboard
+    // uploads every field it discovered; RAM-only fields (the bench-test
+    // trigger) are dropped here, so a profile can never carry one.
+    size_t fields = 0, kept = 0;
+    uint16_t seen[sizeof(upload_) / 5]; // the shortest record is 5 bytes
     bool valid = true;
     for (size_t offset = 0; offset < length && valid;) {
         const auto id = read<uint16_t>(upload_ + offset);
         auto *field = registry_.find(id);
-        const auto width = upload_[offset + 3];
+        const size_t recordSize = 4 + upload_[offset + 3];
         for (size_t i = 0; i < fields; ++i)
             if (seen[i] == id) valid = false;
         seen[fields++] = id;
-        valid = valid && field && static_cast<uint8_t>(field->type) == upload_[offset + 2] &&
-                field->update(upload_ + offset + 4, width);
-        offset += 4 + width;
+        valid = valid && field && static_cast<uint8_t>(field->type) == upload_[offset + 2];
+        if (valid && !field->info.persistent) {
+            offset += recordSize; // skipped, not validated: update() would change RAM
+            continue;
+        }
+        valid = valid && field->update(upload_ + offset + 4, recordSize - 4);
+        memmove(upload_ + kept, upload_ + offset, recordSize); // compact in place (kept <= offset)
+        kept += recordSize;
+        offset += recordSize;
     }
-    valid = valid && fields == registry_.fieldCount() && (!validate_ || validate_());
+    size_t persistentFields = 0;
+    for (auto *field = registry_.fields(); field; field = field->next())
+        persistentFields += field->info.persistent;
+    size_t uploadedPersistent = 0;
+    for (size_t i = 0; i < fields; ++i) {
+        const auto *field = registry_.find(seen[i]);
+        uploadedPersistent += field && field->info.persistent;
+    }
+    valid = valid && kept && uploadedPersistent == persistentFields && (!validate_ || validate_());
     applyTlvs(registry_, old, oldLength);
     if (!valid) return Status::Invalid;
-    return persistence_.writeProfile(uploadSlot_, uploadName_, upload_, length) ? Status::Ok : Status::Storage;
+    // The upload buffer is larger than a slot (ProfileUploadCapacity); what is
+    // left after dropping the RAM-only records must fit the slot itself.
+    if (kept > Persistence::ProfileCapacity) return Status::TooLarge;
+    return persistence_.writeProfile(uploadSlot_, uploadName_, upload_, kept) ? Status::Ok : Status::Storage;
 }
 
 Status Protocol::update(Field &field, const uint8_t *data, size_t size, Writer &out) {

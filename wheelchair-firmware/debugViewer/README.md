@@ -30,7 +30,8 @@ pseudo-terminal and PlatformIO (`pio` on PATH). Bluetooth also works here.
     .venv/bin/pip install -r requirements.txt
     .venv/bin/python app.py --replay device-monitor-261106-101548.log
 
-On Windows, use `.venv\Scripts\python.exe` in place of `.venv/bin/python`.
+On Windows, use `.venv\Scripts\python.exe -X utf8` in place of `.venv/bin/python`
+(Windows Python otherwise reads and writes files as cp1252).
 On WSL, create the environment in your Linux home directory if a virtual
 environment under `/mnt/c` has broken Python links.
 
@@ -48,7 +49,7 @@ For Bluetooth telemetry:
 2. Pair the wheelchair's HC-06 using the Bluetooth settings on the computer running your browser. Disconnect the handheld controller from the HC-06 first; it uses the same Bluetooth connection.
 3. Start the dashboard as usual and open **http://localhost:8000** in desktop Chrome 117 or later. If accessing a server on another computer, use HTTPS; plain LAN HTTP cannot access Web Serial.
 4. Choose **Bluetooth** in the connection dropdown, click **Connect**, and select the paired HC-06. Selecting Bluetooth pauses the USB monitor and its reconnect attempts. The browser's computer must have Bluetooth; the server's USB connection is not needed for this source.
-5. The graphs and badges now use Bluetooth data. **Disconnect** closes the selected connection without switching transports. To return to wired telemetry, choose **USB / replay** and click **Connect**. Switching dropdown options disconnects the old transport and waits for Connect. Live sensor readings continue in every mode. They use the configured sensor floors, gains, and calibrated saturation limits; before calibration they use the default floor. Sensor sampling outside LEAN does not generate lean motor commands. Data becomes stale after two seconds without telemetry; the last mode shown is then only the last observed mode.
+5. The graphs and badges now use Bluetooth data. **Disconnect** closes the selected connection without switching transports. To return to wired telemetry, choose **USB / replay** and click **Connect**. Switching dropdown options disconnects the old transport and waits for Connect. Live sensor readings continue in every mode. On the plus layout they use the configured sensor floors and gains; before calibration they use the default floor. On the corner layout (reported by the firmware's `DBG SENSORS layout=`) the four tiles sit at the corners they measure and show force above the empty plate, and a plate diagram shows the live centre of pressure, the calibrated neutral and relaxed posture, the no-output box and the full-lean box. Sensor sampling outside LEAN does not generate lean motor commands. Data becomes stale after two seconds without telemetry; the last mode shown is then only the last observed mode.
 
 ## Configuration over Bluetooth
 

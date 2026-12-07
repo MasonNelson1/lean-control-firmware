@@ -21,6 +21,9 @@ static void sensors(int f, int b, int l, int r) {
 static bool near(float a, float b) { return std::fabs(a - b) < 0.00001f; }
 
 int main() {
+    // These tests cover the plus layout's math (the corner layout is the default).
+    const auto plus = static_cast<uint8_t>(lean::SensorLayout::Plus);
+    assert(settings::sensorLayout.update(&plus, 1));
     setGain(settings::frontGain, 1);
     setGain(settings::rearGain, 1);
     setGain(settings::leftGain, 1);
@@ -67,6 +70,22 @@ int main() {
     sensors(1000, 4095, 1000, 1000);
     mode.getTargets();
     assert(near(mode.getTelemetry().speed, -1));
+
+    // A raw reading at either ADC rail on any one sensor is flagged; resting readings are not.
+    sensors(372, 437, 372, 372);
+    mode.sampleSensors();
+    assert(!mode.sensorAtRail());
+    for (uint8_t pin : {common::PIN_F, common::PIN_B, common::PIN_L, common::PIN_R})
+        for (int stuck : {4095, 0})
+        {
+            sensors(372, 437, 372, 372);
+            sensorInputs[pin] = stuck;
+            mode.sampleSensors();
+            assert(mode.sensorAtRail());
+        }
+    sensors(372, 437, 372, 372);
+    mode.sampleSensors();
+    assert(!mode.sensorAtRail()); // not latched: the disarm in main.cpp is what sticks
 
     // Zero weight cannot cause division by zero or nonfinite commands.
     sensors(0, 0, 0, 0);

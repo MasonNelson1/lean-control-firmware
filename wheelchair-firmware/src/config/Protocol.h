@@ -8,12 +8,30 @@ namespace config {
 constexpr uint8_t RequestTag = 0xC1;
 constexpr uint8_t ResponseTag = 0xC2;
 constexpr uint8_t ProtocolVersion = 1;
-constexpr size_t MaxRequestSize = 48;
+// 104: a VESC patch (vesc_patch.h) carries up to 8 fields with old and new bytes
+// (3 + 8 x 11 = 91 body bytes). Other requests stay within the original 48.
+constexpr size_t MaxRequestSize = 104;
 constexpr size_t MaxResponseSize = 400;
+// The most a dashboard profile upload (Profile Begin/Chunk) may carry. It is
+// larger than what a slot stores (Persistence::ProfileCapacity, 415) because the
+// dashboard sends every field it discovered, RAM-only ones included, and those
+// records are dropped before anything is written; what is left must still fit
+// the slot. Until 2026-12-01 the upload buffer was ProfileCapacity too, which
+// refused an upload 2 bytes over although its stored part fitted with room to
+// spare. RAM only: the EEPROM layout and stored profiles are untouched.
+// debugViewer/configuration.js holds the same number (ProfileUploadCapacity).
+// 560 since 2026-12-05: the RAM-only live settings (112, 113, 120-125) had the
+// upload near 480 bytes and the next one (125) went over.
+constexpr size_t ProfileUploadCapacity = 560;
+static_assert(ProfileUploadCapacity >= Persistence::ProfileCapacity, "An upload must be able to fill a slot");
 
 // Preserve numeric values because config-protocol.js uses the same identifiers.
 enum class Command : uint8_t { Hello = 1, Group, Describe, Read, Set, Save, Revert, Defaults, Preview, ProfileList, ProfileRead, ProfileBegin, ProfileChunk, ProfileCommit, ProfileMove };
 enum class Status : uint8_t { Ok, Version, Malformed, Unknown, Invalid, NotDisarmed, Storage, TooLarge };
+// Command ids from here up go to the extension handler (setExtension), so a
+// feature outside the settings registry can add commands without renumbering
+// the enum above. 0x40-0x4F: VESC settings over CAN (vesc_patch.h).
+constexpr uint8_t ExtensionBase = 0x40;
 
 // CRC-16/CCITT-FALSE. Covers the decoded packet except its final two CRC bytes.
 uint16_t crc16(const uint8_t *data, size_t size);
@@ -58,6 +76,11 @@ public:
     // refresh motor IDs, response exponents, and controller tuning once.
     uint32_t revision() const { return revision_; }
 
+    // Handler for command ids >= ExtensionBase (nullptr: Unknown). It decides
+    // for itself what needs DISARM; a non-Ok status discards its body.
+    using Extension = Status (*)(uint8_t command, const uint8_t *body, size_t size, bool disarmed, Writer &out);
+    void setExtension(Extension extension) { extension_ = extension; }
+
 private:
     Status execute(Command command, const uint8_t *body, size_t size,
                    bool disarmed, Writer &out);
@@ -66,7 +89,7 @@ private:
     void changed();
     Status profiles(Command command, const uint8_t *body, size_t size, Writer &out);
 
-    uint8_t upload_[Persistence::ProfileCapacity];
+    uint8_t upload_[ProfileUploadCapacity];
     uint8_t uploadName_[Persistence::ProfileNameSize];
     uint16_t uploadLength_ = 0, uploadReceived_ = 0;
     uint8_t uploadSlot_ = 0;
@@ -75,6 +98,7 @@ private:
     Registry &registry_;
     Persistence &persistence_;
     bool (*validate_)();
+    Extension extension_ = nullptr;
     uint8_t pending_[MaxRequestSize];
     size_t pendingSize_ = 0;
     uint32_t revision_ = 0;

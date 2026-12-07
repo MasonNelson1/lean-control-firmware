@@ -1,0 +1,436 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>charles/dev-setup vs main — what changed</title>
+<style>
+:root{
+  --bg:#f7f6f2; --panel:#ffffff; --ink:#1d1d1b; --mute:#6b6a64; --line:#e2e0d8;
+  --main:#8a8778; --main-bg:#efeee8; --dev:#1f6f5c; --dev-bg:#e3f1ec;
+  --warn:#a3501b; --warn-bg:#fbeee3; --bad:#a32727; --bad-bg:#fbe7e7;
+  --code-bg:#f0efe9; --accent:#2c5aa0;
+}
+@media (prefers-color-scheme: dark){
+  :root{
+    --bg:#151514; --panel:#1e1e1c; --ink:#ecebe6; --mute:#9d9b92; --line:#33332f;
+    --main:#a19e90; --main-bg:#2a2a26; --dev:#5cc3a4; --dev-bg:#183129;
+    --warn:#f0a36b; --warn-bg:#3a2617; --bad:#f08080; --bad-bg:#3b1c1c;
+    --code-bg:#262623; --accent:#8fb4ee;
+  }
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.55 -apple-system,"Segoe UI",Inter,system-ui,sans-serif}
+main{max-width:1120px;margin:0 auto;padding:40px 28px 80px}
+h1{font-size:30px;line-height:1.2;margin:0 0 6px;letter-spacing:-.01em}
+h2{font-size:21px;margin:56px 0 12px;padding-top:14px;border-top:1px solid var(--line)}
+h3{font-size:16px;margin:28px 0 8px}
+p{margin:8px 0}
+.sub{color:var(--mute);margin:0 0 24px}
+code,.mono{font-family:"Cascadia Code",Consolas,"SF Mono",monospace;font-size:.88em}
+code{background:var(--code-bg);padding:1px 5px;border-radius:4px}
+pre{background:var(--code-bg);padding:12px 14px;border-radius:8px;overflow:auto;font-size:13px;line-height:1.45;margin:10px 0}
+nav{display:flex;flex-wrap:wrap;gap:6px 14px;font-size:13.5px;margin:0 0 8px}
+nav a{color:var(--accent);text-decoration:none}
+nav a:hover{text-decoration:underline}
+.verdict{background:var(--panel);border:1px solid var(--line);border-left:4px solid var(--dev);border-radius:8px;padding:16px 20px;margin:18px 0}
+.verdict ul{margin:6px 0 0;padding-left:20px}
+.verdict li{margin:4px 0}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin:20px 0}
+.stat{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:12px 14px}
+.stat b{display:block;font-size:24px;font-variant-numeric:tabular-nums;letter-spacing:-.01em}
+.stat span{color:var(--mute);font-size:12.5px}
+table{width:100%;border-collapse:collapse;background:var(--panel);border:1px solid var(--line);border-radius:8px;overflow:hidden;margin:10px 0;font-size:14px}
+th,td{text-align:left;vertical-align:top;padding:9px 12px;border-bottom:1px solid var(--line)}
+th{font-size:12px;text-transform:uppercase;letter-spacing:.04em;color:var(--mute);background:var(--main-bg)}
+tr:last-child td{border-bottom:0}
+td.num{font-variant-numeric:tabular-nums;white-space:nowrap}
+.m{color:var(--main)}
+.d{color:var(--dev);font-weight:600}
+.tag{display:inline-block;font-size:11px;font-weight:600;padding:1px 7px;border-radius:10px;vertical-align:1px;white-space:nowrap}
+.t-new{background:var(--dev-bg);color:var(--dev)}
+.t-chg{background:var(--warn-bg);color:var(--warn)}
+.t-gone{background:var(--bad-bg);color:var(--bad)}
+.t-log{background:var(--main-bg);color:var(--main)}
+.callout{border-radius:8px;padding:12px 16px;margin:14px 0}
+.callout.warn{background:var(--warn-bg);border:1px solid color-mix(in srgb,var(--warn) 35%,transparent)}
+.callout.bad{background:var(--bad-bg);border:1px solid color-mix(in srgb,var(--bad) 35%,transparent)}
+.callout.good{background:var(--dev-bg);border:1px solid color-mix(in srgb,var(--dev) 35%,transparent)}
+.callout b:first-child{display:block;margin-bottom:2px}
+.cols{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+@media (max-width:820px){.cols{grid-template-columns:1fr}}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:14px 18px}
+.card h3{margin-top:0}
+.card.main{border-top:3px solid var(--main)}
+.card.dev{border-top:3px solid var(--dev)}
+.pipe{width:100%;height:auto;display:block;margin:8px 0}
+.pipe text{font-family:-apple-system,"Segoe UI",system-ui,sans-serif;fill:var(--ink)}
+.pipe .lbl{font-size:12.5px;font-weight:600}
+.pipe .sm{font-size:10.5px;fill:var(--mute)}
+.pipe .boxm{fill:var(--main-bg);stroke:var(--main)}
+.pipe .boxd{fill:var(--dev-bg);stroke:var(--dev)}
+.pipe .boxs{fill:var(--panel);stroke:var(--line)}
+.pipe .arr{stroke:var(--mute);stroke-width:1.4;fill:none;marker-end:url(#ah)}
+.pipe .hd{font-size:13px;font-weight:700;letter-spacing:.04em}
+.legend{display:flex;gap:16px;font-size:12.5px;color:var(--mute);margin:4px 0 0}
+.legend i{display:inline-block;width:12px;height:12px;border-radius:3px;vertical-align:-2px;margin-right:5px}
+details{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:10px 16px;margin:10px 0}
+summary{cursor:pointer;font-weight:600}
+.foot{color:var(--mute);font-size:12.5px;margin-top:48px}
+</style>
+</head>
+<body>
+<main>
+
+<h1><code>charles/dev-setup</code> vs <code>main</code></h1>
+<p class="sub">LEAN control firmware · 160 commits from 2026-11-21 to 2026-12-03 · merge base <code>7e90334</code>, main tip <code>e46f76b</code> ("add liscense", 11-24), branch tip <code>dc88673</code> · generated 2026-12-05</p>
+
+<nav>
+  <a href="#tldr">TL;DR</a><a href="#arch">Architecture</a><a href="#pipeline">Control pipeline</a>
+  <a href="#sensing">Sensing &amp; lean math</a><a href="#turning">Turning</a><a href="#speed">Speed &amp; smoothing</a>
+  <a href="#braking">Braking</a><a href="#safety">Safety &amp; faults</a><a href="#vesc">VESC integration</a>
+  <a href="#settings">Settings</a><a href="#rest">Tools, tests, docs</a><a href="#merge">Merging this</a>
+</nav>
+
+<section id="tldr">
+<div class="verdict">
+<b>The short version:</b> the control algorithm on main is gone, not tweaked. Main steers from two sensor differences (front−back, right−left) put through a curve and a turn mix, then smooths each wheel on its own. The branch steers from the rider's <b>centre of pressure on a four-corner plate</b>, measured in inches. It then runs the command through a <b>seven-stage wheel pipeline</b> built from what happened on the court: inertia compensation, momentum-carried turns, a split forward/turn smoother, a brake-the-inside-wheel hold, and a stop-band guard so the VESCs never get a setpoint that shorts a rolling motor.
+<ul>
+  <li>Firmware <code>src/</code>: +6,754 / −222 lines. <code>setMotorPower</code> grew from about 25 lines to about 125. <code>main.cpp</code> went from 513 to 1,534 lines.</li>
+  <li>Nine new pure-logic headers, each with host tests (10 → 21 native test files).</li>
+  <li>The Teensy now <b>reads and writes VESC config over CAN</b> (probe, monitor, compare-and-swap patcher, live regen limit). Main only ever sent setpoints.</li>
+  <li><b>Read this before merging:</b> sensor-fault disarms are <b>log-only</b> on this branch (<code>SENSOR_FAULTS_LOG_ONLY = true</code>), and the settings storage is full (408 of 415 bytes). Both are fine on a test branch. On main, without a note, they're a trap.</li>
+</ul>
+</div>
+
+<div class="stats">
+  <div class="stat"><b>160</b><span>commits ahead of main</span></div>
+  <div class="stat"><b>+6.8k</b><span>firmware src lines (32 files)</span></div>
+  <div class="stat"><b>+6.3k</b><span>native test lines (10 → 21 suites)</span></div>
+  <div class="stat"><b>+10.4k</b><span>laptop tool lines (30 new files)</span></div>
+  <div class="stat"><b>25</b><span>new live settings (ids 90–124)</span></div>
+  <div class="stat"><b>2,182</b><span>committed build/venv junk deleted</span></div>
+</div>
+</section>
+
+<!-- ============================================================ -->
+<h2 id="arch">Architecture</h2>
+
+<p>Main is a single loop: read four pins, compute a command in <code>LeanDriveMode</code>, smooth each wheel, send RPM. The branch keeps that skeleton and mode state machine. Around it there are now three new layers: a <b>pure-math layer</b> that's unit-tested on the host, a <b>VESC management layer</b> on the CAN bus, and a much bigger <b>telemetry surface</b> for the laptop tools.</p>
+
+<svg class="pipe" viewBox="0 0 1060 430" role="img" aria-label="Module map, main vs branch">
+  <defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="var(--mute)"/></marker></defs>
+  <!-- main column -->
+  <text x="20" y="22" class="hd" fill="var(--main)" style="fill:var(--main)">MAIN</text>
+  <rect class="boxm" x="20" y="36" width="300" height="44" rx="6"/><text x="34" y="56" class="lbl">main.cpp loop</text><text x="34" y="71" class="sm">knobs · buttons (ezButton + ISR) · CAN read · drive · LEDs</text>
+  <rect class="boxm" x="20" y="92" width="300" height="44" rx="6"/><text x="34" y="112" class="lbl">ModeStateMachine</text><text x="34" y="127" class="sm">LEAN · REMOTE · ASSIST · DISARM</text>
+  <rect class="boxm" x="20" y="148" width="300" height="44" rx="6"/><text x="34" y="168" class="lbl">LeanDriveMode (plus layout)</text><text x="34" y="183" class="sm">F−B, R−L ÷ weight → curve → turn mix</text>
+  <rect class="boxm" x="20" y="204" width="300" height="44" rx="6"/><text x="34" y="224" class="lbl">RPMSetpointPID ×2</text><text x="34" y="239" class="sm">per-wheel smoothing, ±50 RPM of measured</text>
+  <rect class="boxm" x="20" y="260" width="300" height="44" rx="6"/><text x="34" y="280" class="lbl">vesc_can.h</text><text x="34" y="295" class="sm">send RPM / current · decode STATUS_1</text>
+  <rect class="boxm" x="20" y="316" width="300" height="44" rx="6"/><text x="34" y="336" class="lbl">config/ + telemetry/</text><text x="34" y="351" class="sm">settings over Bluetooth · DBG lines</text>
+
+  <!-- branch column -->
+  <text x="370" y="22" class="hd" style="fill:var(--dev)">CHARLES/DEV-SETUP</text>
+  <rect class="boxs" x="370" y="36" width="210" height="44" rx="6"/><text x="384" y="56" class="lbl">main.cpp loop</text><text x="384" y="71" class="sm">+ updateRegen · safety brake · bench</text>
+  <rect class="boxs" x="370" y="92" width="210" height="44" rx="6"/><text x="384" y="112" class="lbl">ModeStateMachine</text><text x="384" y="127" class="sm">DISARM works with empty seat</text>
+  <rect class="boxd" x="370" y="148" width="210" height="44" rx="6"/><text x="384" y="168" class="lbl">LeanDriveMode</text><text x="384" y="183" class="sm">corner CoP · median-3 · comps</text>
+  <rect class="boxs" x="370" y="204" width="210" height="44" rx="6"/><text x="384" y="224" class="lbl">RPMSetpointPID</text><text x="384" y="239" class="sm">forward only in LEAN</text>
+  <rect class="boxd" x="370" y="260" width="210" height="44" rx="6"/><text x="384" y="280" class="lbl">vesc_can + vesc_decode</text><text x="384" y="295" class="sm">STATUS 1–5, brake current</text>
+  <rect class="boxs" x="370" y="316" width="210" height="44" rx="6"/><text x="384" y="336" class="lbl">config/ + telemetry/</text><text x="384" y="351" class="sm">Registry, RAM-only fields</text>
+
+  <!-- pure layer -->
+  <text x="610" y="22" class="hd" style="fill:var(--dev)">NEW · PURE LOGIC (host-tested)</text>
+  <rect class="boxd" x="610" y="36" width="210" height="34" rx="6"/><text x="622" y="58" class="lbl">lean_layout.h/.cpp</text>
+  <rect class="boxd" x="610" y="76" width="210" height="34" rx="6"/><text x="622" y="98" class="lbl">lean_wheel_targets.h</text>
+  <rect class="boxd" x="610" y="116" width="210" height="34" rx="6"/><text x="622" y="138" class="lbl">brake_lean_comp.h</text>
+  <rect class="boxd" x="610" y="156" width="210" height="34" rx="6"/><text x="622" y="178" class="lbl">turn_brake_hold.h</text>
+  <rect class="boxd" x="610" y="196" width="210" height="34" rx="6"/><text x="622" y="218" class="lbl">stop_band_guard.h</text>
+  <rect class="boxd" x="610" y="236" width="210" height="34" rx="6"/><text x="622" y="258" class="lbl">button_guard.h</text>
+  <rect class="boxd" x="610" y="276" width="210" height="34" rx="6"/><text x="622" y="298" class="lbl">bench_test.h</text>
+
+  <!-- vesc layer -->
+  <text x="850" y="22" class="hd" style="fill:var(--dev)">NEW · VESC ON CAN</text>
+  <rect class="boxd" x="850" y="36" width="190" height="34" rx="6"/><text x="862" y="58" class="lbl">vesc_monitor.h</text>
+  <rect class="boxd" x="850" y="76" width="190" height="34" rx="6"/><text x="862" y="98" class="lbl">vesc_probe.h</text>
+  <rect class="boxd" x="850" y="116" width="190" height="34" rx="6"/><text x="862" y="138" class="lbl">vesc_patch.h</text>
+  <rect class="boxd" x="850" y="156" width="190" height="34" rx="6"/><text x="862" y="178" class="lbl">vesc_apply.h <tspan class="sm">(retired)</tspan></text>
+  <rect class="boxd" x="850" y="196" width="190" height="34" rx="6"/><text x="862" y="218" class="lbl">regen_limit.h</text>
+
+  <path class="arr" d="M580 170 H604"/>
+  <path class="arr" d="M580 282 H844"/>
+  <text x="610" y="345" class="sm">Every new header is Arduino-free: main.cpp feeds inputs,</text>
+  <text x="610" y="360" class="sm">the header returns a decision, tests/native/*_test.cpp covers it.</text>
+  <text x="610" y="380" class="sm">That pattern is the best architectural call on the branch.</text>
+</svg>
+<div class="legend"><span><i style="background:var(--main-bg);border:1px solid var(--main)"></i>main</span><span><i style="background:var(--panel);border:1px solid var(--line)"></i>kept, extended</span><span><i style="background:var(--dev-bg);border:1px solid var(--dev)"></i>new or rewritten</span></div>
+
+<h3>Structural changes worth knowing</h3>
+<table>
+<tr><th style="width:26%">Area</th><th>Main</th><th>Branch</th></tr>
+<tr><td>Sensor layout</td><td class="m">Plus only: one sensor front, back, left, right</td><td><span class="tag t-new">new</span> <code>SensorLayout</code> enum (setting 90). <b>Corner</b> is the default, Plus is kept bit-for-bit for the old math</td></tr>
+<tr><td>Where the math lives</td><td class="m">Inline in <code>LeanDriveMode.cpp</code></td><td>Moved to <code>driveModes/lean_layout.{h,cpp}</code>: pure functions that the tests and <code>experiments/tools/replay_cop.py</code> both read</td></tr>
+<tr><td>Smoothing in LEAN</td><td class="m">One PID smoother per wheel</td><td><span class="tag t-chg">changed</span> The forward (mean) part goes through the PID. The turn (half-difference) part has its own <code>TurnSmoother</code></td></tr>
+<tr><td>Buttons</td><td class="m">FALLING-edge ISR + ezButton 50 ms debounce</td><td><span class="tag t-chg">changed</span> CHANGE ISR timestamps every pulse. A press qualifies after 20 ms of continuous LOW (5 ms for DISARM). CAL needs a 1 s hold while stopped. Glitches are classified and logged</td></tr>
+<tr><td>VESC relationship</td><td class="m">Write-only: RPM and current setpoints</td><td><span class="tag t-new">new</span> Two-way: status frames 1–5, GET_VALUES polling, config probe, and compare-and-swap config writes from the laptop</td></tr>
+<tr><td>Build reproducibility</td><td class="m"><code>platform = teensy</code>, floating libs, <code>.pio/</code> and a whole <code>.venv</code> committed</td><td><code>teensy@6.0.0</code> pinned, libs pinned to exact versions/SHA, build stamp in every hex, junk removed, <code>.gitignore</code>/<code>.gitattributes</code></td></tr>
+<tr><td>Bench programs</td><td class="m"><code>can_test</code> and <code>simple</code> PlatformIO envs</td><td><span class="tag t-gone">removed</span> Replaced by an in-firmware wheels-off bench routine (setting 110)</td></tr>
+<tr><td>Settings</td><td class="m">All persistent</td><td>RAM-only fields (<code>persistent=false</code>) for experiments. A <code>RaiseLimitedField</code> for regen. A <code>Registry.h</code> index</td></tr>
+</table>
+
+<!-- ============================================================ -->
+<h2 id="pipeline">The control pipeline, end to end</h2>
+<p>This is the heart of the diff. Each row is one stage of a 5 ms LEAN tick, from the ADC to the CAN frame.</p>
+
+<svg class="pipe" viewBox="0 0 1060 300" role="img" aria-label="LEAN control pipeline comparison">
+  <text x="10" y="20" class="hd" style="fill:var(--main)">MAIN</text>
+  <g>
+    <rect class="boxm" x="10" y="30" width="140" height="50" rx="6"/><text x="22" y="52" class="lbl">4 × analogRead</text><text x="22" y="68" class="sm">− calibrated floor</text>
+    <rect class="boxm" x="170" y="30" width="150" height="50" rx="6"/><text x="182" y="52" class="lbl">F−B, R−L ÷ weight</text><text x="182" y="68" class="sm">deadband · power curve</text>
+    <rect class="boxm" x="340" y="30" width="150" height="50" rx="6"/><text x="352" y="52" class="lbl">turn mix by lean</text><text x="352" y="68" class="sm">flip turn if speed &lt; −0.3</text>
+    <rect class="boxm" x="510" y="30" width="150" height="50" rx="6"/><text x="522" y="52" class="lbl">× knob speed</text><text x="522" y="68" class="sm">knob rescales everything</text>
+    <rect class="boxm" x="680" y="30" width="170" height="50" rx="6"/><text x="692" y="52" class="lbl">PID smoother per wheel</text><text x="692" y="68" class="sm">clamp each to meas ± 50</text>
+    <rect class="boxm" x="870" y="30" width="170" height="50" rx="6"/><text x="882" y="52" class="lbl">SET_RPM × 2</text><text x="882" y="68" class="sm">any value, incl. near 0</text>
+    <path class="arr" d="M150 55 H166"/><path class="arr" d="M320 55 H336"/><path class="arr" d="M490 55 H506"/><path class="arr" d="M660 55 H676"/><path class="arr" d="M850 55 H866"/>
+  </g>
+  <text x="10" y="122" class="hd" style="fill:var(--dev)">BRANCH</text>
+  <g>
+    <rect class="boxd" x="10" y="132" width="120" height="58" rx="6"/><text x="20" y="152" class="lbl">median-of-3</text><text x="20" y="167" class="sm">per channel</text><text x="20" y="180" class="sm">− empty plate × gain</text>
+    <rect class="boxd" x="140" y="132" width="120" height="58" rx="6"/><text x="150" y="152" class="lbl">centre of</text><text x="150" y="166" class="lbl">pressure (in)</text><text x="150" y="180" class="sm">jump check</text>
+    <rect class="boxd" x="270" y="132" width="120" height="58" rx="6"/><text x="280" y="152" class="lbl">− brake shift</text><text x="280" y="166" class="lbl">+ launch shift</text><text x="280" y="180" class="sm">from wheel accel</text>
+    <rect class="boxd" x="400" y="132" width="120" height="58" rx="6"/><text x="410" y="152" class="lbl">neutral zone</text><text x="410" y="166" class="lbl">÷ reach</text><text x="410" y="180" class="sm">curve · filter(off)</text>
+    <rect class="boxd" x="530" y="132" width="120" height="58" rx="6"/><text x="540" y="152" class="lbl">turn authority</text><text x="540" y="166" class="sm">by ROLLING speed</text><text x="540" y="180" class="sm">rev-steer · brake fade</text>
+    <rect class="boxd" x="660" y="132" width="120" height="58" rx="6"/><text x="670" y="152" class="lbl">wheel targets</text><text x="670" y="166" class="sm">carry turn · pivot cap</text><text x="670" y="180" class="sm">knob = cap only</text>
+    <rect class="boxd" x="790" y="132" width="120" height="58" rx="6"/><text x="800" y="152" class="lbl">split smoother</text><text x="800" y="166" class="sm">fwd: PID</text><text x="800" y="180" class="sm">turn: τ 40 ms, 120/s</text>
+    <rect class="boxd" x="920" y="132" width="130" height="58" rx="6"/><text x="930" y="152" class="lbl">mean ± 50 clamp</text><text x="930" y="166" class="sm">turn kept on top</text><text x="930" y="180" class="sm">outside-wheel hold</text>
+    <path class="arr" d="M130 161 H136"/><path class="arr" d="M260 161 H266"/><path class="arr" d="M390 161 H396"/><path class="arr" d="M520 161 H526"/><path class="arr" d="M650 161 H656"/><path class="arr" d="M780 161 H786"/><path class="arr" d="M910 161 H916"/>
+    <path class="arr" d="M985 190 V214"/>
+    <rect class="boxd" x="790" y="218" width="260" height="58" rx="6"/><text x="800" y="238" class="lbl">stop-band guard → RPM or brake A</text><text x="800" y="253" class="sm">rolling wheel never gets |cmd| &lt; 8 or reverse;</text><text x="800" y="266" class="sm">held wheel braked at 0.5 A/RPM, ≤ 24 A</text>
+  </g>
+  <text x="10" y="240" class="sm">Wheel speeds feed back into stages 3, 5, 6, 8 and 9. Main used</text>
+  <text x="10" y="254" class="sm">measured speed only in the final ±50 RPM clamp. The branch makes</text>
+  <text x="10" y="268" class="sm">the chair's real motion a first-class input to the lean math.</text>
+</svg>
+
+<div class="callout good"><b>The one idea that ties it together</b>
+Main treats the lean as the only truth. The branch learned on the court (E14–E16) that the lean is <i>contaminated by the chair's own motion</i>: braking throws the rider forward, launching leaves them behind, a turn shifts them sideways. Parker can't brace with their legs. So almost every new stage asks one question: how is the chair actually rolling right now? That's the right model for this user. It's also why the pipeline got long.</div>
+
+<!-- ============================================================ -->
+<h2 id="sensing">Sensing &amp; lean math</h2>
+
+<div class="cols">
+<div class="card main"><h3>Main: plus layout</h3>
+<pre>speed = clamp((F−B) / W, ±1)
+turn  = clamp((R−L) / W, ±1)
+W     = mean of the 4 calibrated floors
+deadband → |x|^k (k from knee 0.21→0.09)
+if speed &lt; −0.3: turn = −turn
+if speed &lt; −0.9: turn = 0</pre>
+<p>Dimensionless and weight-normalised. The "dynamic calibration" sets per-sensor gains from the peak differences.</p>
+</div>
+<div class="card dev"><h3>Branch: corner layout (centre of pressure)</h3>
+<pre>fᵢ   = max(0, (rawᵢ − emptyᵢ) × gainᵢ)
+CoP  = Σ fᵢ·posᵢ / Σ fᵢ            (inches)
+speed= ramp(CoP.y − neutral.y, deadzone 0.25", reach fwd/back)
+turn = ramp(CoP.x − neutral.x, deadzone 0.25", reach L/R)
+then |x|^k curve (fwd knee 0.5→0.25 = square law)</pre>
+<p>Physical units: the reach is "inches of lean for full command". Sensor positions are measured on the plate and compile-time.</p>
+</div>
+</div>
+
+<table>
+<tr><th style="width:28%">Change</th><th>What it does</th><th style="width:30%">Why (from the commit / experiment)</th></tr>
+<tr><td><b>Median-of-3 per channel</b></td><td>Every ADC channel is the median of the last three ticks. Adds 5 ms of lag</td><td>Under motor load ~40% of ticks above 15 A had a garbage sample that moved the CoP ~2.8". These showed up as left/right lurches</td></tr>
+<tr><td><b>Neutral zone + relaxed posture</b></td><td>A first CAL press takes the upright neutral. A second press within 10 s records a relaxed slump, and there's no speed anywhere between the two (±0.15")</td><td>E9: the relaxed posture sat 0.74" forward of active. Without this, slumping drives you forward</td></tr>
+<tr><td><b>Reach calibration</b></td><td>Hold CAL for 4 s and lean all four ways. Full command comes at 85% of each peak, and both sides share the smaller side reach. Reach is written to settings 92–95 and saved</td><td>Riders couldn't reach full right turn (0.71 max). E-stops power-cycle the chair, so the reach has to survive</td></tr>
+<tr><td><b>Empty-plate auto-zero</b></td><td>While disarmed with the seat empty, 3 s of steady readings becomes the new baseline (RAM only, ±30 count sanity bound)</td><td>Baseline drift after re-seating the plate</td></tr>
+<tr><td><b>Dead-channel check</b></td><td>Calibration is refused if any raw channel reads &lt; 382, the amp's zero</td><td>Replaced two earlier rules that rejected real riders sitting back</td></tr>
+<tr><td><b>Forward curve</b></td><td><span class="m">knee (0.21, 0.09), exponent ≈ 1.54</span> → <span class="d">(0.5, 0.25), exponent 2</span></td><td>Finer low-speed control under the hoop. The turn curve stays (0.35, 0.20); a square law there felt "awful"</td></tr>
+<tr><td><b>Lean filter</b> (122)</td><td>Optional first-order filter on speed and turn. <b>Default off</b></td><td>0.06 s made the rider–chair rocking worse (0.34 → 0.80"). The plumbing stays</td></tr>
+</table>
+
+<div class="callout warn"><b>The reach trap</b>
+Every reach calibration rewrites settings 92–95. On 12/02 the reach changed nine times between rides that were being compared (side 1.57–2.55", forward 1.27–2.79"). The firmware got blamed for what the reach did. This isn't a bug in the diff, but it's the biggest confound in the tuning data. <code>WHERE-WE-ARE.md</code> pins the reach before the next ride for exactly this reason.</div>
+
+<!-- ============================================================ -->
+<h2 id="turning">Turning</h2>
+<p>This is the most re-worked part of the controller. It went through about six versions between 11-22 and 12-02.</p>
+
+<table>
+<tr><th style="width:24%">Aspect</th><th style="width:30%">Main</th><th>Branch</th></tr>
+<tr><td>Turn gain</td><td class="m">Piecewise-linear mix (setting 36) that <i>grows</i> with lean speed</td><td>Authority 0.45 up to ~1 m/s of <b>measured</b> rolling speed, then a straight fade to 0.25 at ~2.5 m/s. Scaled to a fixed 75% reference, so the knob doesn't change turning</td></tr>
+<tr><td>Reverse steering</td><td class="m">Hard flip at speed &lt; −0.3 (lean), zeroed below −0.9</td><td>Off by default (113). When on, the turn multiplier goes <b>smoothly</b> from +1 to −1 between 0.10 and 0.40 m/s of measured reverse speed. The old lean-based flip caused a "death spiral": lurch → lean crosses the threshold → turn flips → lurch</td></tr>
+<tr><td>Inside wheel while rolling</td><td class="m">Can be asked to reverse (seen: outside +52, inside −31 RPM at 35 RPM rolling)</td><td><code>|half-diff| ≤ |forward| + pivot</code>. The pivot allowance is 52 RPM at standstill and fades to 0 by 25 RPM of rolling. Rolling, the chair carves around a slowing inside wheel instead of fighting itself</td></tr>
+<tr><td>Turn with no forward lean</td><td class="m">Forward drops to ~0, so the turn has nothing to ride on</td><td><b>Carry on momentum</b>: when the rider leans sideways while rolling, forward is held up to what the turn needs, capped at 80% of the measured speed. The chair never speeds up for a turn and bleeds speed, so a held lean tightens into a spin</td></tr>
+<tr><td>At the speed cap</td><td class="m">n/a (knob scaled everything)</td><td>Forward and turn shrink by the <b>same</b> factor, so every knob position follows the same curve, only slower</td></tr>
+<tr><td>Turn smoothing</td><td class="m">Inside the per-wheel PID</td><td>Its own first-order follow: τ = 0.04 s (120), rate-limited to 120 RPM/s (121). 200 and 400 were jerky; 120 is where S-turns "felt great"</td></tr>
+<tr><td>Turning while braking</td><td class="m">Each wheel clamped to its own meas ± 50: the turn got erased</td><td>Only the <b>mean</b> is clamped and the turn difference goes back on top. Plus the outside-wheel hold (next section)</td></tr>
+<tr><td>Braking turn fade</td><td class="m">—</td><td>Setting 98, off by default: takes up to 90% of the turn away in hard decel, to stop the side-to-side swing in a hard stop</td></tr>
+</table>
+
+<!-- ============================================================ -->
+<h2 id="speed">Speed, the knob &amp; smoothing</h2>
+<table>
+<tr><th style="width:24%">Aspect</th><th style="width:30%">Main</th><th>Branch (LEAN only; REMOTE unchanged)</th></tr>
+<tr><td>Speed knob</td><td class="m">Lean × knob speed. The knob rescales the whole lean→speed curve (4× between positions 1 and 4) <i>and</i> the smoother's low/high blend</td><td>Lean × <b>MAX_SPEED</b>; the knob is only a <b>cap</b>. Every position drives exactly like position 4 until it hits the cap. The smoother always blends against MAX_SPEED</td></tr>
+<tr><td>Forward smoother low-speed τ (70)</td><td class="num m">0.03 s</td><td class="num d">0.07 s <span class="mute">(0.15 on the ride Mason liked)</span></td></tr>
+<tr><td>Launch compensation (123)</td><td class="m">—</td><td>Measured forward acceleration × 0.3 in/(m/s²) is <i>added</i> to CoP.y (accel ≤ 4 m/s², shift ≤ 1"). Speeding up leaves the body behind, which reads as a back lean and eases off the launch</td></tr>
+</table>
+
+<!-- ============================================================ -->
+<h2 id="braking">Braking</h2>
+<p>Main has no braking logic beyond "command a lower RPM". The branch's braking work came out of two VESC <code>ABS_OVER_CURRENT</code> faults on 11-22, a battery-protection investigation (E15) and the forward lurch on stops.</p>
+
+<table>
+<tr><th style="width:24%">Mechanism</th><th>Behaviour</th><th style="width:28%">Problem it solves</th></tr>
+<tr><td><b>Stop-band guard</b><br><code>stop_band_guard.h</code></td><td>While a wheel rolls faster than 14 RPM (releases at 11), any command under ±8 RPM or of the opposite sign becomes ±8 RPM in the wheel's own direction. It's the very last step before CAN</td><td>The VESC forces duty 0 (shorts the motor) below <code>s_pid_min_erpm</code>. At speed that tripped the over-current fault and the wheel went limp for ~0.6 s</td></tr>
+<tr><td><b>Wheel hold brake</b> (112/124)</td><td>A guarded wheel is braked <i>by current</i>: 0.5 A per RPM of error, up to 24 A. It gets no floor setpoint</td><td>The speed loop alone coasted held wheels down too slowly, so turns at low speed felt mushy</td></tr>
+<tr><td><b>Outside-wheel hold</b><br><code>turn_brake_hold.h</code></td><td>Turning while slowing, the outside wheel is held at its measured speed (never above last tick's command), so the inside wheel's braking does the turning. Only when both wheels roll the same way</td><td>Both wheels sit on the regen limit, so the chair went straight. The first version <b>ratcheted to a runaway</b> in a spin (68 → 108 RPM while asked for full reverse). It's fixed, and has a regression test</td></tr>
+<tr><td><b>Braking lean compensation</b> (97)<br><code>brake_lean_comp.h</code></td><td>Deceleration from the wheel speeds (90 ms low-pass, ≤ 4 m/s² believed) × gain is subtracted from CoP.y, fading in from 0.2 m/s. Default 0.1 in/(m/s²)</td><td>On a stop the body lurches forward, which reads as "go", so the chair un-brakes. Logged: target 155 → 46 → back to 118 RPM mid-stop</td></tr>
+<tr><td><b>Live regen limit</b><br><code>regen_limit.h</code></td><td>The Teensy sets each VESC's battery regen limit to 8.5 A at boot, using the non-storing CAN frame. It falls back to 3 A by itself on a suspected BMS trip (Vin rise, a VESC going silent, a read-back mismatch)</td><td>The battery's protection board trips on charge current. 3 A of regen meant weak stops</td></tr>
+<tr><td><b>Safety brake on auto-disarm</b></td><td>A fault disarm brakes the wheels (15 A moving, hold current when still) and blinks the DISARM LED; a DISARM press releases. Main just cut to 0 A</td><td>A freewheeling chair after a fault disarm</td></tr>
+</table>
+
+<div class="callout bad"><b>Open control bug, documented but unfixed</b>
+Braking compensation can feed itself: slowing reads as a back lean, which brakes harder, which reads as more back lean. At 0.3 there were 47 self-braked stops in one 3-minute ride. The default is down to 0.1 and nobody has done a clean ride at 0.1. The fix in <code>WHERE-WE-ARE.md</code> is right: clamp it so it can remove a false "go" but never manufacture "reverse". I'd build that before anyone tunes this setting again. The current code relies on the speed fade to avoid reverse, and that isn't the same guarantee.</div>
+
+<!-- ============================================================ -->
+<h2 id="safety">Safety &amp; fault handling</h2>
+<table>
+<tr><th style="width:28%">Check</th><th style="width:16%">Main</th><th style="width:16%">Branch</th><th>Note</th></tr>
+<tr><td>Sensor at ADC rail</td><td>—</td><td><span class="tag t-log">log only</span></td><td><code>DBG EVT would-disarm why=rail</code>. The real disarm path exists behind <code>SENSOR_FAULTS_LOG_ONLY</code></td></tr>
+<tr><td>CoP jump (sensor dropout)</td><td>—</td><td><span class="tag t-log">log only</span></td><td>Threshold raised 0.75" → 2.5" after it misfired. It only fires with a dead channel; a jump on live channels just zeroes that one tick</td></tr>
+<tr><td>Seat empty while armed</td><td>disarm</td><td><span class="tag t-log">log only</span></td><td><code>would-disarm why=seat-empty</code>. Two fired on 12/02, both real seat unloading</td></tr>
+<tr><td>DISARM with an empty seat</td><td>ignored</td><td><span class="tag t-new">works</span></td><td>Good fix. On main, DISARM was discarded when the seat was empty</td></tr>
+<tr><td>Reach floor</td><td>—</td><td><span class="tag t-new">1.2"</span></td><td>A lazy calibration can't turn a slump into full speed</td></tr>
+<tr><td>VESC writes</td><td>n/a</td><td><span class="tag t-new">gated</span></td><td>Only in DISARM with the wheels still and fresh status. Compare-and-swap, allowlist plus bounds mirrored in <code>tools/vesc_set.py</code>, re-read and verify</td></tr>
+<tr><td>Bench routine</td><td>separate env</td><td><span class="tag t-new">in firmware</span></td><td>DISARM, empty seat, still wheels. It aborts on a fault or when someone sits down; buttons are deliberately ignored (CAL-line noise)</td></tr>
+</table>
+<div class="callout warn"><b>Merging this means merging disabled safety checks</b>
+That's deliberate and correct for now. Nothing gets to disarm a moving chair under a paralysed rider until it has zero false positives. But on main it reads as "safety turned off". If this merges, the PR description needs to say so plainly, and someone should own flipping <code>SENSOR_FAULTS_LOG_ONLY</code> once the would-disarm log is clean.</div>
+
+<!-- ============================================================ -->
+<h2 id="vesc">VESC integration (all new)</h2>
+<table>
+<tr><th style="width:22%">Module</th><th>What it does</th></tr>
+<tr><td><code>vesc_decode.h</code></td><td>Decodes CAN STATUS_1–5 and COMM_GET_VALUES (VESC 6.06 layouts). Keeps peaks so a 1 Hz log still shows a 20 ms spike</td></tr>
+<tr><td><code>vesc_monitor.h</code></td><td>Read-only GET_VALUES poll at 10 Hz, alternating sides. Emits <code>DBG VVAL</code> / <code>VFAULT</code> / <code>VESC</code>. It owns the one-GET-at-a-time rule, because FILL_RX frames carry no sender id</td></tr>
+<tr><td><code>vesc_probe.h</code></td><td>Firmware version and full mcconf/appconf dump, streamed over Bluetooth and decoded on the laptop</td></tr>
+<tr><td><code>vesc_patch.h</code> + Patcher</td><td>Compare-and-swap byte-range writes requested from <code>tools/vesc_set.py</code>. This is how <code>s_pid_kp/ki</code>, <code>min_erpm</code> and <code>l_current_min</code> got tuned on the court</td></tr>
+<tr><td><code>vesc_apply.h</code></td><td>The one-shot approved config write from 11-22. <b>Retired</b> (<code>VESC_APPLY_ENABLED=false</code>) but still compiled. I'd delete it; git keeps the record</td></tr>
+<tr><td><code>regen_limit.h</code></td><td>Live regen limit with a BMS-trip detector (see Braking)</td></tr>
+</table>
+<p>VESC flash today (both sides): <code>s_pid_kp 0.012</code>, <code>s_pid_ki 0.006</code>, <code>s_pid_min_erpm 150</code>, <code>l_current_min −24 A</code>. <b>None of that is in the repo's firmware.</b> It lives in the VESCs and in the <code>logs/vesc-snapshots/</code> JSON. Flash main onto this chair and those VESC settings stay as they are.</p>
+
+<!-- ============================================================ -->
+<h2 id="settings">Settings</h2>
+<h3>New settings (all on the branch only)</h3>
+<table>
+<tr><th style="width:9%">id</th><th style="width:30%">Setting</th><th style="width:16%">Default</th><th style="width:12%">Saved?</th><th>Group</th></tr>
+<tr><td class="num">90</td><td>Sensor layout</td><td>CORNER</td><td>yes</td><td>Lean</td></tr>
+<tr><td class="num">91</td><td>Deadzone</td><td class="num">0.25 in</td><td>yes</td><td>Corner reach</td></tr>
+<tr><td class="num">92–95</td><td>Full lean fwd / back / left / right</td><td class="num">2.0 / 1.9 / 1.7 / 1.6 in</td><td>yes*</td><td>Corner reach</td></tr>
+<tr><td class="num">96</td><td>Relaxed posture margin</td><td class="num">0.15 in</td><td>yes</td><td>Corner reach</td></tr>
+<tr><td class="num">97</td><td>Braking lean compensation</td><td class="num">0.1 in/(m/s²)</td><td>yes</td><td>Corner reach</td></tr>
+<tr><td class="num">98</td><td>Braking turn fade</td><td class="num">0 (off)</td><td>yes</td><td>Corner reach</td></tr>
+<tr><td class="num">100–107</td><td>Empty plate F/B/L/R · corner gains</td><td class="num">427/391/406/400 · 1.0</td><td>yes</td><td>Corner sensors</td></tr>
+<tr><td class="num">110</td><td>Bench test</td><td>OFF</td><td>RAM</td><td>Bench</td></tr>
+<tr><td class="num">111</td><td>Regen limit per side</td><td class="num">8.5 A</td><td>RAM</td><td>Regen</td></tr>
+<tr><td class="num">112 / 124</td><td>Wheel hold brake / gain</td><td class="num">24 A / 0.5 A/RPM</td><td>RAM</td><td>Drive</td></tr>
+<tr><td class="num">113</td><td>Reverse steering flip</td><td>off</td><td>RAM</td><td>Lean</td></tr>
+<tr><td class="num">120 / 121</td><td>Turn response time / max rate</td><td class="num">0.04 s / 120 RPM/s</td><td>RAM</td><td>Lean</td></tr>
+<tr><td class="num">122</td><td>Lean filter time</td><td class="num">0 (off)</td><td>RAM</td><td>Lean</td></tr>
+<tr><td class="num">123</td><td>Launch lean compensation</td><td class="num">0.3 in/(m/s²)</td><td>RAM</td><td>Lean</td></tr>
+</table>
+<p style="font-size:13px;color:var(--mute)">* Rewritten by every reach calibration. Removed: setting 41 "Button debounce" (replaced by the button guard).</p>
+
+<h3>Changed defaults</h3>
+<table>
+<tr><th>Setting</th><th>Main</th><th>Branch</th></tr>
+<tr><td>Forward curve knee (30)</td><td class="num m">0.21, 0.09</td><td class="num d">0.5, 0.25</td></tr>
+<tr><td>Forward smoother low-speed τ (70)</td><td class="num m">0.03 s</td><td class="num d">0.07 s</td></tr>
+<tr><td>Turn curve knee (31)</td><td class="num">0.35, 0.20</td><td class="num">unchanged</td></tr>
+</table>
+<div class="callout warn"><b>Storage is full</b>
+The profile EEPROM is at 408 of 415 bytes. That's why 112, 113 and 120–124 are RAM-only and their only permanent value is the compiled default. The next tuned setting that needs to persist won't fit. Fix it before the next round of tuning, not during one: drop the plus-layout gains from the profile, or give the corner settings their own block.</div>
+
+<!-- ============================================================ -->
+<h2 id="rest">Tools, tests, docs &amp; repo</h2>
+<div class="cols">
+<div class="card dev"><h3>Firmware tests</h3>
+<p>10 → 21 native suites. New: corner layout and calibration, brake comp, stop-band guard, turn-brake hold, regen limit, button guard, bench, VESC decode/monitor/patch, config-exhaustive, and a <b>plus-layout golden test</b> that proves the old math is bit-for-bit intact. There's a cached, parallel <code>tools/run_tests.py</code> (Zig as the host C++ compiler on Windows) and a pinned glibc <code>logf/powf</code> so host results match across machines.</p>
+</div>
+<div class="card dev"><h3>Laptop tools (<code>tools/</code>, 30 files)</h3>
+<p><code>chair_tap</code> (Bluetooth capture), <code>chair_status</code>/<code>chair_watch</code> (live state), <code>chair_config</code> (settings), <code>vesc_set</code>, <code>chair_sql</code>/<code>chair_lines</code> (log → SQLite), and the brake/bench/low-speed/drag-asymmetry reports. Each has tests.</p>
+</div>
+<div class="card dev"><h3>Dashboard (<code>debugViewer/</code>)</h3>
+<p>Plate view with a live CoP and dead/full boxes, a VESC panel, and a VESC config decoder with real-capture fixtures. About 2,000 committed <code>.venv</code> files removed.</p>
+</div>
+<div class="card dev"><h3>Docs &amp; records</h3>
+<p><code>WHERE-WE-ARE.md</code>, <code>building-with-charles.md</code>, experiments E1–E16 (46 files), the braking-story site, the CDR text, datasheets, VESC firmware reference sources, KiCad PCB (68 files), meeting notes, and 31 exported Claude sessions.</p>
+</div>
+</div>
+
+<!-- ============================================================ -->
+<h2 id="merge">Merging this into main: my take</h2>
+<p><b>Don't merge it as one PR.</b> 160 commits mixing a controller rewrite, 80k lines of KiCad, 210k lines of experiment data and session logs will never get a real review. Main hasn't moved since 11-24 apart from a licence, so there's no conflict pressure. Split it:</p>
+<table>
+<tr><th style="width:6%">#</th><th style="width:30%">PR</th><th>Contents</th><th style="width:22%">Review effort</th></tr>
+<tr><td class="num">1</td><td>Repo hygiene</td><td>Delete <code>.pio/</code>, <code>.venv</code>, <code>.DS_Store</code>, <code>.vscode</code>. Add <code>.gitignore</code>/<code>.gitattributes</code>, pinned <code>platformio.ini</code></td><td>Minutes. Merge today</td></tr>
+<tr><td class="num">2</td><td>Hardware &amp; reference</td><td><code>pcb/</code>, <code>docs/datasheets</code>, <code>docs/vesc-firmware-ref</code>, <code>docs/cdr</code></td><td>Skim</td></tr>
+<tr><td class="num">3</td><td>Firmware + tests</td><td><code>src/</code>, <code>tests/</code>. State the log-only faults and full EEPROM in the description</td><td>The real review. Mason should own it</td></tr>
+<tr><td class="num">4</td><td>Tools &amp; dashboard</td><td><code>tools/</code>, <code>debugViewer/</code></td><td>Light</td></tr>
+<tr><td class="num">5</td><td>Records</td><td><code>experiments/</code>, <code>notes/</code>, <code>logs/</code>, braking story. Consider whether 31 raw Claude session exports belong in the team repo at all</td><td>Judgment call</td></tr>
+</table>
+
+<h3>Before PR 3, in priority order</h3>
+<ol>
+  <li><b>Get a clean ride on the branch defaults</b> (the plan in <code>WHERE-WE-ARE.md</code>). Today the defaults on main would be ones that never got a clean ride on a working drivetrain.</li>
+  <li><b>Build the braking-compensation clamp</b> (it can remove "go", never create "reverse").</li>
+  <li><b>Free EEPROM</b> so the tuned values can be saved and don't depend on compiled defaults.</li>
+  <li><b>Delete <code>vesc_apply.h</code>'s Applier</b> and the dead plus-layout reverse-flip constants (<code>CornerReverseEngage/Release</code>, <code>CornerReverseFlipEnabled</code>). A controller this layered shouldn't also carry the previous two versions of itself.</li>
+  <li><b>Refactor <code>setMotorPower</code></b> into a pure <code>leantargets::pipeline()</code> with the same host-test treatment as everything else. Right now the most safety-critical function on the branch is the one piece of logic that <i>isn't</i> unit-tested end to end. Each stage is tested; the composition isn't.</li>
+</ol>
+
+<details><summary>Commit timeline of firmware changes (52 commits touching <code>src/</code>)</summary>
+<pre class="mono" style="font-size:12px">2026-12-03 a303068 firmware defaults match where the 12/02 session ended
+2026-12-02 40a67c0 stronger braking of a held wheel as a live setting
+2026-12-02 aa1ac12 turning: carry the turn on the chair's momentum
+2026-12-02 2b83baf lean filter, launch compensation and turn response as live settings
+2026-12-02 08a0867 turning: its own fast channel, no inside-wheel reversal while rolling
+2026-12-02 76cc35b turning: the same from standstill and while rolling, up to ~1 m/s
+2026-12-02 6080ff9 low speed: brake held wheels by current, reverse steering switch, float RPM
+2026-12-02 67295ce the speed knob only caps the top speed
+2026-12-02 bc381e7 regen limit: 8.5 A per side by itself after every power-on
+2026-12-01 7b919d3 braking turn fade (off by default)
+2026-12-01 0c4c63f braking lean comp: believe at most 4 m/s² of deceleration
+2026-12-01 3c23520 braking lean compensation (off by default)
+2026-12-01 aa6d0f1 median-of-3 per seat channel
+2026-12-01 ed07aeb empty seat while armed only logs
+2026-12-01 f94c5ab sensor-fault disarms log only (SENSOR_FAULTS_LOG_ONLY)
+2026-12-01 0c99b03 fix runaway: turn-brake outside-wheel hold ratcheted
+2026-12-01 86818a8 regen trip: ignore discharge sag, require −2 A regen
+2026-12-01 60854d4 CoP jump disarms only with a dead channel
+2026-12-01 e1cd77b buttons: qualify on continuous LOW, CAL 1 s hold
+2026-12-01 e7109f2 VESC settings over Bluetooth: compare-and-swap writes
+2026-12-01 1c9346c regen limit test: live per-side limit with trip fallback
+2026-12-01 e2a3ab7 sensors re-mapped to corners after the rewire (E13)
+2026-11-25 ee2557c stop-band guard
+2026-11-22 b79c07c / 945a394 bench test routine
+2026-11-22 13edc43 reverse-turn flip off
+2026-11-22 753cf58 turning independent of the speed knob
+2026-11-22 7573214 turning while slowing brakes only the inside wheel
+2026-11-22 ccf0e31 steer while braking: clamp only the mean
+2026-11-22 b9cc0a3 turn authority 0.45 → 0.25 by half speed
+2026-11-22 a02e0f4 safety brake on automatic disarm
+2026-11-22 2543ddd symmetric turn reach at 85% · VESC braking −32.68 → −20 A
+2026-11-22 e405dd0 / c32de4d one-shot approved VESC write
+2026-11-22 b7a1a53 telemetry: all VESC status frames, GET_VALUES, fault lines
+2026-11-22 27506dd corner sensor layout: centre-of-pressure steering
+2026-11-21 40bb3b7 DISARM works with an empty seat
+…plus ~15 smaller telemetry/calibration commits</pre>
+</details>
+
+<p class="foot">Diff base: <code>origin/main</code> (fetched 2026-12-05) … <code>HEAD</code>. Line counts exclude <code>.venv/</code>, <code>.pio/</code> and <code>__pycache__/</code>. Behaviour descriptions come from the source and its comments in <code>src/main.cpp</code>, <code>src/driveModes/</code>, and the <code>src/*.h</code> modules. "Why" columns quote the commit messages and experiments E9–E16.</p>
+</main>
+</body>
+</html>

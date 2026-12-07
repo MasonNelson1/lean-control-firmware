@@ -166,7 +166,8 @@
     }
 
     .force-map {
-      height: 240px;
+      /* min-height, not height: corner-layout labels wrap to two lines */
+      min-height: 240px;
       display: grid;
       grid-template: repeat(3, 1fr)/repeat(3, 1fr);
       gap: 10px;
@@ -240,6 +241,20 @@
       color: #93a2b2;
       font-size: 10px;
       letter-spacing: 1px
+    }
+
+    .plate {
+      width: 100%;
+      height: 320px;
+      display: block;
+      background: white
+    }
+
+    .plate-legend {
+      margin-top: 6px;
+      font-size: 11px;
+      color: #718095;
+      text-align: center
     }
 
     .seat svg {
@@ -786,6 +801,34 @@
         margin-bottom: 12px
       }
     }
+    .vesc-health { margin-bottom: 20px }
+    .vesc-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); gap: 14px; padding: 16px 22px 20px }
+    .vesc-empty { margin: 0 }
+    .vesc-card { border: 1px solid #dce3ea; border-left: 5px solid #22a280; border-radius: 10px; padding: 12px 14px }
+    .vesc-card.stale { border-left-color: #cc9244 }
+    .vesc-card.none { border-left-color: #aab4c0; opacity: .75 }
+    .vesc-card.fault { border-left-color: #c0392b; background: #fdf3f2 }
+    .vesc-card header { display: flex; justify-content: space-between; align-items: flex-start; margin: 0 0 10px; gap: 10px }
+    .vesc-card h3 { margin: 0; font-size: 15px }
+    .vesc-state { font-size: 12px; font-weight: 650; padding: 4px 10px; border-radius: 12px; background: #e3f4ee; color: #17714f; white-space: nowrap }
+    .vesc-state.stale { background: #f8ecd9; color: #8a5a17 }
+    .vesc-state.none { background: #eceff3; color: #5d6a79 }
+    .vesc-state.fault { background: #c0392b; color: white }
+    .vesc-metrics { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px 12px; margin-bottom: 10px }
+    .vesc-metric span, .vesc-line span { display: block; color: #8691a0; font-size: 11px; text-transform: uppercase; letter-spacing: .3px }
+    .vesc-metric strong { font-size: 20px; font-variant-numeric: tabular-nums }
+    .vesc-metric em { display: block; font-style: normal; color: #6b7685; font-size: 12px; font-variant-numeric: tabular-nums }
+    .vesc-metric.warn strong { color: #c0392b }
+    .vesc-line { font-size: 13px; padding: 6px 0; border-top: 1px solid #eef1f5; font-variant-numeric: tabular-nums }
+    .vesc-line.warn { color: #a93226 }
+    .vesc-settings-wrap { padding: 0 22px 22px; overflow-x: auto }
+    .vesc-settings { border-collapse: collapse; width: 100%; font-size: 13px; font-variant-numeric: tabular-nums }
+    .vesc-settings th, .vesc-settings td { text-align: left; padding: 5px 10px; border-bottom: 1px solid #eef1f5; vertical-align: top }
+    .vesc-settings thead th { position: sticky; top: 0; background: white; font-size: 13px }
+    .vesc-settings td:first-child { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px }
+    .vesc-settings tr.group th { background: #f5f7fa; font-size: 12px; color: #5d6a79 }
+    .vesc-settings tr.differs td { background: #fff8e6 }
+    #vesc-filter { min-width: 200px }
   </style>
 </head>
 
@@ -795,6 +838,7 @@
       <button type="button" data-page="telemetry" aria-current="page">Dashboard / Telemetry</button>
       <button type="button" data-page="configuration">Configuration</button>
       <button type="button" data-page="advanced">Advanced Configuration</button>
+      <button type="button" data-page="vesc">VESC settings</button>
     </nav>
     <div class="dashboard-content">
       <header>
@@ -804,6 +848,7 @@
         <div class="controls"><select id="connection-mode" aria-label="Connection mode">
             <option value="usb">USB / replay</option>
             <option value="bluetooth" selected>Bluetooth</option>
+            <option value="tap">Bluetooth via Claude's tap</option>
           </select><button id="connection-connect" title="Connect to wheelchair">Connect</button><button
             id="connection-disconnect" title="Disconnect from wheelchair.">Disconnect</button><span id="mode"
             class="badge off" role="status">Mode: Unknown</span><span id="status" class="badge off"
@@ -812,6 +857,15 @@
       <div id="telemetry-page">
         <p id="bluetooth-help" class="sub">Pair the HC-06 in your system Bluetooth settings and connect using desktop
           Chrome at localhost or HTTPS. Live sensor telemetry is available in every drive mode.</p>
+        <section class="panel vesc-health" aria-labelledby="vesc-health-heading">
+          <div class="panelhead">
+            <div>
+              <h2 id="vesc-health-heading">Motor controllers</h2>
+              <div class="sub">VESC status frames and GET_VALUES polls · read-only · full settings under VESC settings</div>
+            </div>
+          </div>
+          <div id="vesc-cards" class="vesc-cards" aria-live="polite"></div>
+        </section>
         <main>
           <section class="panel">
             <div class="panelhead">
@@ -843,7 +897,7 @@
             <div class="panelhead">
               <div>
                 <h2>Sensor & lean input</h2>
-                <div class="sub">Four-point force distribution</div>
+                <div class="sub" id="layout-name" title="From the firmware's Sensor layout setting">Four-point force distribution</div>
               </div><span id="drive" class="badge off">Waiting</span>
             </div>
             <div class="sensor-body">
@@ -893,6 +947,15 @@
                   </div>
                 </div>
               </div>
+              <div id="plate-block" hidden>
+                <div style="margin-top:24px" class="direction-title">Centre of pressure · seat plate, inches</div>
+                <canvas id="plate" class="plate" aria-label="Centre of pressure on the seat plate, with the neutral zone and full-lean box"></canvas>
+                <div class="plate-legend">● centre of pressure · + neutral · ○ relaxed · grey box: no output · blue box: full lean · sensor dots sized by load</div>
+                <div class="coordinates">
+                  <div>CoP x / y (in)<strong id="cop-xy">—</strong></div>
+                  <div>From neutral (in)<strong id="cop-offset">—</strong></div>
+                </div>
+              </div>
               <div class="metrics">
                 <div>Total force<strong id="total">—</strong></div>
                 <div>User weight reference<strong id="weight">—</strong></div>
@@ -914,6 +977,19 @@
           <pre aria-live="polite"></pre>
         </section>
       </div>
+      <section id="vesc-page" class="panel vesc-page" hidden aria-labelledby="vesc-heading">
+        <div class="panelhead">
+          <div>
+            <h2 id="vesc-heading">VESC settings</h2>
+            <div class="sub">Every setting each VESC reports (COMM_GET_MCCONF / COMM_GET_APPCONF, firmware 6.06 layout).
+              Read-only: this dashboard never changes VESC settings. The chair resends each VESC's settings every 30 s.</div>
+          </div>
+          <div class="controls"><input id="vesc-filter" type="search" placeholder="Filter settings"
+              aria-label="Filter settings by name"><label><input id="vesc-only-different" type="checkbox"> Only
+              differences</label></div>
+        </div>
+        <div id="vesc-settings" class="vesc-settings-wrap"></div>
+      </section>
       <section id="config-page" class="panel configuration" hidden aria-labelledby="config-heading">
         <header>
           <h2 id="config-heading">Configuration</h2>
@@ -943,8 +1019,13 @@
       </section>
     </div>
   </div>
+  <script src="./plate-view.js"></script>
+  <script src="./vesc-conf-layout.js"></script>
+  <script src="./vesc-panel.js"></script>
   <script>
     let ws, paused = false, displayed = [], latest = [], lastRow = null, bluetoothActive = false, connectionMode = 'bluetooth', usbConnected = false, dynamicGains = null;
+    // Seat layout and centre of pressure from the DBG SENSORS/CORNER/COP lines (plate-view.js).
+    let plate = PlateView.createState();
     const $ = s => document.querySelector(s);
     function appendConsole(line) { const p = $('pre'); p.textContent = (p.textContent + line + '\n').split('\n').slice(-400).join('\n'); if ($('#scroll').checked) p.scrollTop = p.scrollHeight }
     function applyTelemetry(rows, stale, source) { latest = rows; lastRow = latest.at(-1) || null; showMode(lastRow, stale); $('#status').textContent = `${source} · ${stale ? 'Waiting for telemetry' : 'Receiving telemetry'}`; $('#status').classList.toggle('off', stale); if (!paused) { displayed = latest; graphs() } sensors(lastRow) }
@@ -1126,6 +1207,40 @@
       g.fill();
     }
 
+    // Channel tiles follow the firmware's layout: on CORNER they sit at the
+    // corners they measure, and the plate diagram appears.
+    function applyLayout() {
+      const layout = PlateView.layoutOf(plate);
+      for (const el of document.querySelectorAll('.sensor')) {
+        const channel = layout.channels[el.dataset.key];
+        el.querySelector('label').textContent = channel.label;
+        el.style.gridArea = channel.area;
+      }
+      $('#layout-name').textContent = `Four-point force distribution · ${plate.layout ? layout.name : 'layout not reported'}`;
+      $('#plate-block').hidden = plate.layout !== 'CORNER';
+    }
+    function drawPlate() {
+      if (plate.layout !== 'CORNER') return;
+      const [g, w, h] = surface('plate');
+      PlateView.draw(g, w, h, plate, lastRow, performance.now());
+      const cop = plate.latest;
+      const fixed = (a, b) => a === null || b === null || a === undefined || b === undefined ? '—' : `${a.toFixed(2)} / ${b.toFixed(2)}`;
+      $('#cop-xy').textContent = fixed(cop?.x, cop?.y);
+      $('#cop-offset').textContent = fixed(cop?.dx, cop?.dy);
+    }
+    // Every firmware line goes through here; only plate lines change anything.
+    function plateLine(line) {
+      const before = plate.layout;
+      if (!PlateView.handleLine(plate, line, performance.now())) return;
+      if (plate.layout !== before) applyLayout();
+      drawPlate();
+    }
+    function resetPlate() {
+      plate = PlateView.createState();
+      applyLayout();
+    }
+
+
     function sensors(r) {
       for (const el of document.querySelectorAll('.sensor')) {
         const value = r?.[el.dataset.key];
@@ -1146,13 +1261,15 @@
       $('#smoothed-turn').textContent = smoothed?.turn.toFixed(3) ?? '—';
       drawDirection('vector', Number.isFinite(r?.speed) && Number.isFinite(r?.turn) ? r : null);
       drawDirection('smoothed-vector', smoothed);
+      drawPlate();
     }
+
     function connect() {
       ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws`);
       ws.onopen = () => { if (typeof syncUsbMonitoring === 'function') syncUsbMonitoring() };
       ws.onclose = () => {
         if (connectionMode === 'usb') {
-          setDynamicGains(null);
+          resetConnectionStatus();
           showMode(lastRow, true);
           $('#status').textContent = 'Server disconnected';
           $('#status').classList.add('off');
@@ -1163,12 +1280,37 @@
         const d = JSON.parse(e.data);
         if (connectionMode !== 'usb' || !usbConnected) return;
         if ('dynamicGains' in d) setDynamicGains(d.dynamicGains);
+        if (d.plate) plateLine(d.plate);
+        if (d.vesc) vescLine(d.vesc);
         if (d.console) appendConsole(d.console);
         if (d.history) applyTelemetry(d.history, !!d.stale, 'USB / replay');
       };
     }
     $('#variable-scaling').onchange = graphs;
-    $('#pause').onclick = () => { paused = !paused; $('#pause').textContent = paused ? 'Resume graphs' : 'Pause graphs'; if (!paused) { displayed = latest; graphs() } }; $('#window').onchange = graphs; window.addEventListener('resize', () => { graphs(); sensors(lastRow) }); graphs(); sensors(null); if (dashboardBackend) connect();
+    $('#pause').onclick = () => { paused = !paused; $('#pause').textContent = paused ? 'Resume graphs' : 'Pause graphs'; if (!paused) { displayed = latest; graphs() } }; $('#window').onchange = graphs; window.addEventListener('resize', () => { graphs(); sensors(lastRow) }); applyLayout(); graphs(); sensors(null); if (dashboardBackend) connect();
+  </script>
+  <script>
+    // VESC health cards and the VESC settings page (vesc-panel.js), read-only.
+    let vesc = VescPanel.createState(), vescRenderPending = false;
+    function renderVesc() {
+      vescRenderPending = false;
+      if (!$('#telemetry-page').hidden) $('#vesc-cards').innerHTML = VescPanel.renderHealth(vesc, performance.now());
+      if (!$('#vesc-page').hidden)
+        $('#vesc-settings').innerHTML = VescPanel.renderDetails(vesc, {filter: $('#vesc-filter').value, onlyDifferent: $('#vesc-only-different').checked});
+    }
+    function vescLine(line) {
+      if (!VescPanel.handleLine(vesc, line, performance.now()) || vescRenderPending) return;
+      vescRenderPending = true;
+      requestAnimationFrame(renderVesc);
+    }
+    function resetVesc() {
+      vesc = VescPanel.createState();
+      renderVesc();
+    }
+    $('#vesc-filter').oninput = renderVesc;
+    $('#vesc-only-different').onchange = renderVesc;
+    setInterval(() => { if (!$('#telemetry-page').hidden) renderVesc() }, 500); // ages and staleness tick on
+    renderVesc();
   </script>
   <script src="./vendor/fflate-0.8.3.js"></script>
   <script src="./profile-files.js"></script>

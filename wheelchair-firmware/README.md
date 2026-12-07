@@ -1,5 +1,7 @@
 # lean-control-firmware
 
+Full reference for the control system as it stands: [docs/CONTROL-SYSTEM.md](docs/CONTROL-SYSTEM.md).
+
 See [RPM setpoint PID documentation](docs/RPM_SETPOINT_PID.md) for the controller API, equations, tuning, limits and current firmware integration.
 
 ## Mode and telemetry components
@@ -19,17 +21,19 @@ output. Bluetooth retains headerless CSV and drops whole lines if its transmit
 buffer is full. Binary configuration responses keep their PacketSerial framing
 and run before periodic telemetry.
 
-Run the native regression tests in PowerShell after creating `.pio` (requires
-`g++`):
+Run all host-side tests (native C++ with `g++`, plus the dashboard's JS and
+Python tests) from this folder:
+
+```sh
+./run-tests.sh           # everything
+./run-tests.sh native    # firmware only
+```
+
+On Windows (no `g++`), run it inside WSL against the Windows clone; sourcing
+nvm puts `node` on the PATH for the dashboard tests:
 
 ```powershell
-g++ -std=c++17 -Wall -Wextra -Werror -I src tests/native/mode_state_machine_test.cpp src/ModeStateMachine.cpp -o .pio/mode_state_machine_test.exe
-if ($LASTEXITCODE -ne 0) { throw 'State machine test compilation failed' }
-& ./.pio/mode_state_machine_test.exe
-
-g++ -std=c++17 -Wall -Wextra -Werror -I tests/native/telemetry_stubs -I src tests/native/telemetry_test.cpp src/telemetry/TelemetryFrame.cpp src/telemetry/Telemetry.cpp -o .pio/telemetry_test.exe
-if ($LASTEXITCODE -ne 0) { throw 'Telemetry test compilation failed' }
-& ./.pio/telemetry_test.exe
+wsl -e bash -c 'source ~/.nvm/nvm.sh && cd /mnt/c/Users/CharlesFriley/Projects/LEAN-Codebase/wheelchair-firmware && ./run-tests.sh'
 ```
 
 Coverage includes button priorities, debounce latches, seat recovery, hold and

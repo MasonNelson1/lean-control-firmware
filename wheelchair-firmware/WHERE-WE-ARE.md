@@ -14,7 +14,7 @@ session.
 
 | Thing | State |
 |---|---|
-| Branch | `charles/dev-setup`, pushed to `origin` (MasonNelson1/lean-control-firmware) on 2026-12-03. Pushes from this laptop go out as FriChaFri through the Windows credential manager (set in this clone's git config); the `gh` login is the Alturas account, which GitHub blocks here. |
+| Branch | `main`. `charles/dev-setup` was merged into `main` and deleted on 2026-12-07. Pushes from this laptop go out as FriChaFri through the Windows credential manager (set in this clone's git config); the `gh` login is the Alturas account, which GitHub blocks here. |
 | Firmware on the chair | Build `4f2416b7` (commit `40a67c0`). |
 | Firmware on the branch | One commit newer in behaviour: the defaults below. **Not flashed.** Check the stamp with `pio run`, then `src/build_stamp.h`. |
 | VESC flash, both sides | `s_pid_kp` 0.012, `s_pid_ki` 0.006, `s_pid_min_erpm` 150, `l_current_min` −24 A. Last snapshot `logs/vesc-snapshots/2026-12-02-201057.json` was taken before ki went 0.012 → 0.006. |

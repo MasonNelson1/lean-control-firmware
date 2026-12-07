@@ -367,7 +367,7 @@ def main(argv=None):
     ap.add_argument("suite", nargs="?", default="all", choices=["native", "tools", "viewer", "all"])
     ap.add_argument("--changed", action="store_true", help="only tests affected by uncommitted changes (vs HEAD)")
     ap.add_argument("--since", metavar="REF", help="with --changed: compare against REF instead of HEAD, "
-                    "so commits after REF count too (e.g. --since origin/charles/dev-setup)")
+                    "so commits after REF count too (e.g. --since origin/main)")
     ap.add_argument("-j", "--jobs", type=int, default=os.cpu_count() or 4)
     ap.add_argument("--cxx", default=os.environ.get("LEAN_CXX"), help='compiler command, e.g. "clang++"')
     args = ap.parse_args(argv)

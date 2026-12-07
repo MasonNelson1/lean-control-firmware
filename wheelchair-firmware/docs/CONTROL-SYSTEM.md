@@ -1,6 +1,6 @@
 # LEAN Control System Reference
 
-**What this is:** a complete description of the LEAN wheelchair's control system as it stands on branch `charles/dev-setup` at commit `fe9a681` (2026-12-07). It covers the lean sensing, the command pipeline from seat to wheels, every guard and compensation, the mode state machine, the settings system, telemetry, the VESC/CAN layer, the hardware, the ESP32 remote, the laptop tooling, the tests and the build.
+**What this is:** a complete description of the LEAN wheelchair's control system as it stands on `main` (merged from `charles/dev-setup` on 2026-12-07; firmware as of commit `fe9a681`). It covers the lean sensing, the command pipeline from seat to wheels, every guard and compensation, the mode state machine, the settings system, telemetry, the VESC/CAN layer, the hardware, the ESP32 remote, the laptop tooling, the tests and the build.
 
 **How it was written:** from the code, not the older docs. Where a comment, a doc or `WHERE-WE-ARE.md` disagrees with the code, this file describes the code and lists the disagreement. All paths are relative to `wheelchair-firmware/` unless they start with `../`. Line numbers are for `fe9a681` and will drift.
 
@@ -577,7 +577,7 @@ All at the code defaults, with seeded values where the chair differs.
 
 ## Settings system
 
-Code is the reference here. Paths are relative to `wheelchair-firmware/` and line numbers are from branch `charles/dev-setup` at `fe9a681`. Where `docs/CONFIGURATION.md` or a code comment disagrees with the code, the disagreement is listed in [Discrepancies and suspicious findings](#settings-modes-and-telemetry-discrepancies-and-suspicious-findings).
+Code is the reference here. Paths are relative to `wheelchair-firmware/` and line numbers are from commit `fe9a681`. Where `docs/CONFIGURATION.md` or a code comment disagrees with the code, the disagreement is listed in [Discrepancies and suspicious findings](#settings-modes-and-telemetry-discrepancies-and-suspicious-findings).
 
 ### Architecture in one paragraph
 

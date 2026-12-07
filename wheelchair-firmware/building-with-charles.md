@@ -4,7 +4,7 @@ How Claude connects to the chair, reads its data, and runs experiments with the 
 
 ## Working rules
 - **Live sessions:** Charles records with the `live` skill. Answer from `~/live/current/transcript.md` (it runs ≈6 s behind the data), say who you're responding to, and write findings to `notes/<date>-meeting-findings.md` as you go.
-- **Commits:** commit freely on `charles/dev-setup`. Push only when asked.
+- **Commits:** `charles/dev-setup` was merged into `main` and deleted on 2026-12-07; work happens on `main`. Push only when asked.
 - **Uploads:**
   - Telemetry-only firmware: just upload.
   - Anything that changes how the chair behaves: flag it first. A change Charles asked for needs no re-confirmation.

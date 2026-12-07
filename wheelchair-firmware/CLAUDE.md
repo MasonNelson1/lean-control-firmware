@@ -3,6 +3,7 @@
 Teensy 4.1 firmware for a lean-driven wheelchair (Boise State capstone). Read
 the code; the docs can be stale.
 
+- **How the whole control system works** (seat to wheels, every guard, settings, VESC/CAN, tools, known issues): `docs/CONTROL-SYSTEM.md`.
 - **Picking up the tuning work? Read `WHERE-WE-ARE.md` first:** what is on the chair, what is on the branch, the plan, and the traps.
 - Build `pio run` · Upload `pio run -t upload` · Tests `python -X utf8 tools\run_tests.py [native|tools|viewer] [--changed]` (native Windows, cached and parallel; needs `uv tool install ziglang`; Linux: `./run-tests.sh`; see `building-with-charles.md`)
 - Laptop tools: Windows Python, `python -X utf8 tools\<tool>.py`

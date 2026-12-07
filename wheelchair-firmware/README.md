@@ -1,5 +1,7 @@
 # lean-control-firmware
 
+Full reference for the control system as it stands: [docs/CONTROL-SYSTEM.md](docs/CONTROL-SYSTEM.md).
+
 See [RPM setpoint PID documentation](docs/RPM_SETPOINT_PID.md) for the controller API, equations, tuning, limits and current firmware integration.
 
 ## Mode and telemetry components

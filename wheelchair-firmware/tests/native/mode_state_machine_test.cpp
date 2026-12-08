@@ -54,7 +54,7 @@ int main()
         assert(t.changed && t.resetLean && !t.seatDisarm);
         assert(!sm.applySeat(true, 41).changed);
     }
-    { // Unseated presses other than DISARM are discarded, including delayed debounce events.
+    { // Unseated LEAN presses are discarded, including delayed debounce events.
         SM sm;
         auto in = press(LEAN);
         in.seated = false;
@@ -63,6 +63,21 @@ int main()
         in.lean.pressed = true;
         sm.update(in, 50);
         assert(sm.selected() == REMOTE);
+    }
+    { // Enter REMOTE from DISARM with an empty seat and a debounced press.
+        SM sm;
+        sm.begin(DISARM);
+        SM::Inputs in;
+        in.remote.edge = true;
+        assert(!sm.needsSeatSample(in));
+        assert(!sm.update(in, 10).resetRemote);
+        in = {};
+        in.remote.pressed = true;
+        assert(!sm.needsSeatSample(in));
+        assert(sm.update(in, 50).resetRemote);
+        const auto transition = sm.applySeat(false, 50);
+        assert(transition.changed && !transition.seatDisarm && sm.current() == REMOTE);
+        assert(!sm.applySeat(false, 51).changed);
     }
     { // DISARM works with an empty seat, e.g. an empty chair driving in REMOTE.
         SM sm;

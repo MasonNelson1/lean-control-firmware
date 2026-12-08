@@ -152,9 +152,12 @@ static void logStopGuard(int side, float measured, float command, uint32_t now)
                                    measured, command, static_cast<unsigned long>(g.engagements()));
 }
 
-// Every control tick that sends no RPM command: the guard lets go (logs "off" if it was on).
-static void idleStopGuards(uint32_t now)
+static leantargets::TurnSmoother turnSmoother;
+
+// Clear RPM-drive state when there is no RPM command.
+static void idleRpmDrive(uint32_t now)
 {
+    turnSmoother = {};
     for (int side = 0; side < 2; ++side)
     {
         stopGuard[side].reset();
@@ -172,99 +175,50 @@ static brakecomp::Compensator brakeComp;
 constexpr bool VESC_IMU_SLIP_LOG = true;
 static gyroyaw::Estimator gyroYaw[2]; // 0 = left VESC's IMU, 1 = right
 
-// knobCapsOnly (LEAN; Charles/Mason 2026-12-02): left/right are fractions of
-// MAX_SPEED and the speed knob only caps the top speed. Before this they were
-// fractions of the knob's speed, so the knob rescaled the whole lean-to-speed
-// response (4x between positions 1 and 4) and the smoother's low/high-speed
-// blend with it, and the chair felt different on every position. Now every
-// position drives exactly like position 4 until the cap is reached.
-// false (REMOTE): as before, fractions of the knob's speed.
-static float leanPivotWeight = 0.0f; // 0..1 from leantargets::shape, this tick (0 outside LEAN)
-static float leanForwardInches = 0.0f; // LeanDriveMode::getForwardLeanInches(), from the last LEAN tick
-void setMotorPower(double left, double right, float dt, bool knobCapsOnly = false)
+// Both modes request fractions of MAX_SPEED. The knob caps the shaped targets.
+static void setMotorPower(MotorTargets targets, float dt, float leanForwardInches, float pivotDriftGain)
 {
-    leanPivotWeight = 0.0f;
     // Turning the speed knob up takes effect at once (the PID still limits
-    // acceleration). Turning it down lowers the cap no faster than the design
-    // braking rate, so the smoother never sees a step drop in its speed limit.
+    // acceleration). Turning it down lowers the cap at the design braking rate.
     speedLimitMS = knobs::slewDown(speedLimitMS, userMaxSpeedMS, MAX_ACCEL, dt);
 
-    float leftTargetRPM, rightTargetRPM;
-    if (knobCapsOnly)
-    {
-        const float fullRPM = MAX_SPEED * LINEAR_TO_RPM;
-        const float capRPM = speedLimitMS * LINEAR_TO_RPM;
-        // lean_wheel_targets.h: the inside wheel is not asked to reverse while
-        // the chair rolls, and at the cap forward and turn shrink together.
-        const float measuredMeanRPM =
-            0.5f * (measuredMotors[0].erpm + measuredMotors[1].erpm) / VESC_ERPM_PER_WHEEL_RPM;
-        const leantargets::Wheels w = leantargets::shape(constrain(left, -1.0f, 1.0f) * fullRPM,
-                                                         constrain(right, -1.0f, 1.0f) * fullRPM, measuredMeanRPM,
-                                                         fmaxf(capRPM, 1.0f), settings::turnCarrySpeed.get(),
-                                                         settings::crawlPivotSpeed.get(), settings::pivotSpinSpeed.get(),
-                                                         leanForwardInches, settings::pivotDriftGain.get(),
-                                                         settings::pivotDriftSetPoint.get());
-        leanPivotWeight = w.pivot;
-        leftTargetRPM = w.left;
-        rightTargetRPM = w.right;
-    }
-    else
-    {
-        leftTargetRPM = constrain(left, -1.0f, 1.0f) * speedLimitMS * LINEAR_TO_RPM;
-        rightTargetRPM = constrain(right, -1.0f, 1.0f) * speedLimitMS * LINEAR_TO_RPM;
-    }
+    const float fullRPM = MAX_SPEED * LINEAR_TO_RPM;
+    const float maxRPM = speedLimitMS * LINEAR_TO_RPM;
     const float leftMeasuredRPM = measuredMotors[0].erpm / VESC_ERPM_PER_WHEEL_RPM;
     const float rightMeasuredRPM = measuredMotors[1].erpm / VESC_ERPM_PER_WHEEL_RPM;
-    // The smoother blends its low- and high-speed tuning by speed / this limit,
-    // so in LEAN it gets MAX_SPEED: the same response on every knob position.
-    const float smootherLimitMS = knobCapsOnly ? MAX_SPEED : speedLimitMS;
-    float leftSmoothed, rightSmoothed;
-    if (knobCapsOnly)
-    {
-        // The forward part (the mean) keeps the sprint smoother and its
-        // acceleration limits; the turn (half the difference) has its own fast
-        // one (drive_constants.h LEAN_TURN_*). Both wheel smoothers are fed the
-        // same forward target, so their states and the DBG M line stay alike.
-        static leantargets::TurnSmoother turnSmoother;
-        const float forwardTarget = 0.5f * (leftTargetRPM + rightTargetRPM);
-        const float forward = 0.5f * (leftRPMSetpointPID.smoothRPM(forwardTarget, dt, smootherLimitMS, MAX_ACCEL) +
-                                      rightRPMSetpointPID.smoothRPM(forwardTarget, dt, smootherLimitMS, MAX_ACCEL));
-        // In a pivot turn the rate limit goes over to the pivot's own (faster) one.
-        const float turnRate = settings::turnMaxRate.get() +
-                               leanPivotWeight * fmaxf(settings::pivotTurnRate.get() - settings::turnMaxRate.get(), 0.0f);
-        const float turn = turnSmoother.update(0.5f * (leftTargetRPM - rightTargetRPM), dt, millis(),
-                                               settings::turnResponseTime.get(), turnRate);
-        leftSmoothed = forward + turn;
-        rightSmoothed = forward - turn;
-    }
-    else
-    {
-        leftSmoothed = leftRPMSetpointPID.smoothRPM(leftTargetRPM, dt, smootherLimitMS, MAX_ACCEL);
-        rightSmoothed = rightRPMSetpointPID.smoothRPM(rightTargetRPM, dt, smootherLimitMS, MAX_ACCEL);
-    }
+    const float measuredMean = 0.5f * (leftMeasuredRPM + rightMeasuredRPM);
+    const float shapingMean = 0.5f * (measuredMotors[0].erpm + measuredMotors[1].erpm) / VESC_ERPM_PER_WHEEL_RPM;
+    const leantargets::Wheels wheels = leantargets::shape(targets.left * fullRPM, targets.right * fullRPM,
+                                                         shapingMean, fmaxf(maxRPM, 1.0f),
+                                                         settings::turnCarrySpeed.get(), settings::crawlPivotSpeed.get(),
+                                                         settings::pivotSpinSpeed.get(), leanForwardInches, pivotDriftGain,
+                                                         settings::pivotDriftSetPoint.get());
+
+    // Shape the mean with the acceleration- and jerk-limited RPM smoother and
+    // give the half difference its own response time and turn rate limit.
+    const float forwardTarget = 0.5f * (wheels.left + wheels.right);
+    const float forward = 0.5f * (leftRPMSetpointPID.smoothRPM(forwardTarget, dt, MAX_SPEED, MAX_ACCEL) +
+                                  rightRPMSetpointPID.smoothRPM(forwardTarget, dt, MAX_SPEED, MAX_ACCEL));
+    const float turnRate = settings::turnMaxRate.get() +
+                           wheels.pivot * fmaxf(settings::pivotTurnRate.get() - settings::turnMaxRate.get(), 0.0f);
+    const float turn = turnSmoother.update(0.5f * (wheels.left - wheels.right), dt, millis(),
+                                           settings::turnResponseTime.get(), turnRate);
+    const float leftSmoothed = forward + turn;
+    const float rightSmoothed = forward - turn;
     // Steering while braking (court 2026-11-22): clamping each wheel to its own
     // measured RPM +- MAX_RPM_COMMAND_DIFF pinned both wheels at "measured - 50"
     // while slowing down and erased the turn. Clamp only the forward (mean) part
     // to the measured mean +- the limit, then put the commanded turn (half the
     // difference) back on top, so leaning to turn works while braking.
-    const float measuredMean = 0.5f * (leftMeasuredRPM + rightMeasuredRPM);
     const float mean = constrain(0.5f * (leftSmoothed + rightSmoothed),
                                  measuredMean - common::MAX_RPM_COMMAND_DIFF, measuredMean + common::MAX_RPM_COMMAND_DIFF);
     const float halfDiff = 0.5f * (leftSmoothed - rightSmoothed);
-    const float maxRPM = speedLimitMS * LINEAR_TO_RPM;
-    float leftRpms = constrain(mean + halfDiff, -maxRPM, maxRPM);
-    float rightRpms = constrain(mean - halfDiff, -maxRPM, maxRPM);
-    // Pivot lead limit (lean_wheel_targets.h): in a pivot the wheel that is ahead
-    // waits for the one that is behind, so the chair's middle goes where the
-    // lean says. LEAN only; 0 = off.
-    if (knobCapsOnly)
-    {
-        const leantargets::Wheels b = leantargets::balancePivot(leftRpms, rightRpms, leftMeasuredRPM, rightMeasuredRPM,
-                                                                settings::pivotLeadLimit.get(), leftTargetRPM,
-                                                                rightTargetRPM);
-        leftRpms = b.left;
-        rightRpms = b.right;
-    }
+    // In a pivot the wheel that is ahead waits for the other wheel.
+    const leantargets::Wheels balanced = leantargets::balancePivot(
+        constrain(mean + halfDiff, -maxRPM, maxRPM), constrain(mean - halfDiff, -maxRPM, maxRPM),
+        leftMeasuredRPM, rightMeasuredRPM, settings::pivotLeadLimit.get(), wheels.left, wheels.right);
+    float leftRpms = balanced.left;
+    float rightRpms = balanced.right;
     // Court 2026-11-22 18:03: (1) slowing from speed, both wheels sit on the
     // battery's regen limit, so commanding the inside wheel even lower can't make
     // it slow more: the chair just went straight. While turning and slowing, the
@@ -316,7 +270,7 @@ void setMotorPower(double left, double right, float dt, bool knobCapsOnly = fals
     sendWheel(1, motors.rightId, rightRpms, rightWanted, rightMeasuredRPM);
     lastSent[0] = leftRpms;
     lastSent[1] = rightRpms;
-    motorTelemetry = {leftTargetRPM, rightTargetRPM, leftRpms, rightRpms};
+    motorTelemetry = {wheels.left, wheels.right, leftRpms, rightRpms};
 }
 
 ModeStateMachine modeState;
@@ -343,6 +297,7 @@ static void applyRuntimeSettings()
     motors = {settings::leftVesc.get(), settings::rightVesc.get()};
     // Buttons qualify on fixed times (button_guard.h); the debounce setting (ID 41) is retired.
     leanMode.updateResponseCurve();
+    remoteMode.updateResponseCurve();
     leanMode.settingsChanged();
     const auto tuning = settings::normalPid.tuning();
     leftRPMSetpointPID.setTuning(tuning);
@@ -929,10 +884,11 @@ static void applySeatedLatch()
     // Charles 2026-12-01 (riders are seatbelted, e-stop in hand): an empty seat
     // while armed only logs (DBG EVT would-disarm why=seat-empty, at most 1/s); the
     // chair stays in its mode. LEAN itself commands nothing without a valid seat
-    // load. Arming from DISARM still needs a real seat reading.
+    // load. REMOTE is available with an empty seat.
     bool seated = leanMode.isSeated();
     static uint32_t lastWouldSeat = 0;
-    if (!seated && common::SENSOR_FAULTS_LOG_ONLY && modeState.current() != DISARM)
+    if (!seated && common::SENSOR_FAULTS_LOG_ONLY &&
+        modeState.current() != DISARM && modeState.current() != REMOTE)
     {
         if (millis() - lastWouldSeat >= 1000)
         {
@@ -1065,7 +1021,7 @@ static void updateDrive()
         vescSetCurrent(can1, motors.leftId, 0.0f);
         vescSetCurrent(can1, motors.rightId, 0.0f);
         assistBoostCurrent = {};
-        idleStopGuards(now);
+        idleRpmDrive(now);
         return;
     }
 
@@ -1112,30 +1068,24 @@ static void updateDrive()
             leanMode.setLateralLeanShift(yawCount ? brakeComp.lateralShiftFromYaw(gain, yawSum / yawCount)
                                                   : brakeComp.lateralShift(gain));
         }
-        // For the pivot drift (lean_wheel_targets.h): the lean in inches, as of the last tick.
-        leanForwardInches = modeState.current() == LEAN ? leanMode.getForwardLeanInches() : 0.0f;
         // Lean filter: cleared outside LEAN, so it starts from zero on the next entry.
         const float filterTau = settings::leanFilterTime.get();
         leanMode.setLeanFilterAlpha(filterTau > 0.0f ? dt / (filterTau + dt) : 1.0f);
         if (modeState.current() != LEAN)
             leanMode.clearLeanFilter();
     }
+    // The lean pivot drift uses the previous tick's forward lean.
+    const bool leanDriving = modeState.current() == LEAN;
+    const float leanForwardInches = leanDriving ? leanMode.getForwardLeanInches() : 0.0f;
+    const float rollingMS =
+        0.5f * (measuredMotors[0].erpm + measuredMotors[1].erpm) / VESC_ERPM_PER_WHEEL_RPM / LINEAR_TO_RPM;
     MotorTargets targets;
     switch (modeState.current())
     {
     case LEAN:
-        // LEAN targets are fractions of MAX_SPEED (setMotorPower knobCapsOnly), so
-        // the turn's reference speed is a constant, not divided by the knob's speed.
         leanMode.setTurnKnobScale(lean::TurnReferenceKnobFraction);
-        // The chair's real rolling speed, m/s forward positive: the mean of the two
-        // measured wheel speeds. Reverse steering (lean_layout.h reverseSteerFor,
-        // exactly 1 with the setting off) and the turn authority fade both go by it.
-        {
-            const float rollingMS =
-                0.5f * (measuredMotors[0].erpm + measuredMotors[1].erpm) / VESC_ERPM_PER_WHEEL_RPM / LINEAR_TO_RPM;
-            leanMode.setReverseSteer(lean::reverseSteerFor(rollingMS, settings::reverseSteer.get()));
-            leanMode.setRollingFraction(rollingMS / MAX_SPEED);
-        }
+        leanMode.setReverseSteer(lean::reverseSteerFor(rollingMS, settings::reverseSteer.get()));
+        leanMode.setRollingFraction(rollingMS / MAX_SPEED);
         targets = leanMode.getTargetsFromSample();
         // Corner layout: a CoP step no body can make in one tick is a sensor
         // dropping out (lean::MaxCopStep). getTargetsFromSample already returned
@@ -1178,7 +1128,7 @@ static void updateDrive()
         break;
 
     case REMOTE:
-        targets = remoteMode.getTargets();
+        targets = remoteMode.getShapedTargets(rollingMS / MAX_SPEED);
         break;
     case DISARM:
         targets = disarmMode.getTargets();
@@ -1217,7 +1167,8 @@ static void updateDrive()
     }
     else if (modeState.current() == LEAN || modeState.current() == REMOTE)
     {
-        setMotorPower(targets.left, targets.right, dt, modeState.current() == LEAN);
+        setMotorPower(targets, dt, leanForwardInches,
+                      leanDriving ? settings::pivotDriftGain.get() : 0.0f);
         rpmDrive = true;
     }
     else if (modeState.current() == DISARM && safetyBrake)
@@ -1239,7 +1190,7 @@ static void updateDrive()
         vescSetCurrent(can1, motors.rightId, targets.right);
     }
     if (!rpmDrive)
-        idleStopGuards(now);
+        idleRpmDrive(now);
 }
 
 // Regen limit test (regen_limit.h), every loop: the setting, and per VESC whether

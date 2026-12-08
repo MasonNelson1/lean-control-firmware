@@ -1,7 +1,10 @@
 #include "RemoteDriveMode.h"
+#include "lean_layout.h"
 #include "Arduino.h"
 #include "../config/DriveSettings.h"
+#include "../drive_constants.h"
 #include "../telemetry/Telemetry.h"
+#include <cstring>
 
 void RemoteDriveMode::onPacketReceived(const uint8_t *buffer, size_t size)
 {
@@ -61,6 +64,29 @@ MotorTargets RemoteDriveMode::getTargets()
     }
 
     return {static_cast<float>(requestedLeftPower), static_cast<float>(requestedRightPower)};
+}
+
+void RemoteDriveMode::updateResponseCurve()
+{
+    const auto &speedKnee = settings::leanForewardBackResponse.get();
+    const auto &turnKnee = settings::leanSideToSideResponse.get();
+    speedResponseExponent = lean::responseExponent(speedKnee[0], speedKnee[1]);
+    turnResponseExponent = lean::responseExponent(turnKnee[0], turnKnee[1]);
+}
+
+MotorTargets RemoteDriveMode::getShapedTargets(float rollingFraction)
+{
+    const MotorTargets wheels = getTargets();
+    // The handset already mixes and clips its axes. Recover the mean and half
+    // difference of the transmitted wheels, preserving the steering sign.
+    const lean::Command command = lean::applyResponseCurves(
+        {0.5f * (wheels.left + wheels.right), 0.5f * (wheels.left - wheels.right)},
+        speedResponseExponent, turnResponseExponent);
+    const float turn = command.turn * lean::turnAuthority(lean::turnAuthorityFade(rollingFraction)) *
+                       lean::TurnReferenceKnobFraction;
+    // Wheel-target shaping applies the speed cap proportionally after mixing.
+    return {common::CONTROLLER_MAX_SPEED * (command.speed + turn),
+            common::CONTROLLER_MAX_SPEED * (command.speed - turn)};
 }
 
 void RemoteDriveMode::reset()

@@ -104,9 +104,9 @@ lean::Reach LeanDriveMode::activeReach() const
 void LeanDriveMode::updateResponseCurve()
 {
     const auto &speedKnee = settings::leanForewardBackResponse.get();
-    speedResponseExponent = logf(speedKnee[1]) / logf(speedKnee[0]);
+    speedResponseExponent = lean::responseExponent(speedKnee[0], speedKnee[1]);
     const auto &turnKnee = settings::leanSideToSideResponse.get();
-    turnResponseExponent = logf(turnKnee[1]) / logf(turnKnee[0]);
+    turnResponseExponent = lean::responseExponent(turnKnee[0], turnKnee[1]);
 }
 
 void LeanDriveMode::sampleSensors(bool seatOnly)
@@ -280,7 +280,7 @@ MotorTargets LeanDriveMode::getTargetsFromSample()
     {
         const float fade = rollingFraction >= 0.0f ? lean::turnAuthorityFade(rollingFraction)
                                                    : std::min(speedMagnitude / lean::TurnAuthorityFadeSpeed, 1.0f);
-        const float authority = lean::TurnAuthorityStopped + fade * (lean::TurnAuthorityFast - lean::TurnAuthorityStopped);
+        const float authority = lean::turnAuthority(fade);
         // Turning must feel the same on every speed-knob position (Charles, court
         // 2026-11-22). Since 2026-12-02 the wheel targets are fractions of
         // MAX_SPEED on every position (the knob only caps the top speed, in

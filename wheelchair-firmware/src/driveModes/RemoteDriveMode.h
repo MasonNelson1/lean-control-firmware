@@ -18,10 +18,14 @@ private:
     bool softStopLatched = false;
     double requestedLeftPower = 0.0;
     double requestedRightPower = 0.0;
+    float speedResponseExponent = 2.0f;
+    float turnResponseExponent = 2.0f;
 
 public:
     void onPacketReceived(const uint8_t *buffer, size_t size);
     MotorTargets getTargets() override;
+    MotorTargets getShapedTargets(float rollingFraction);
+    void updateResponseCurve();
     const telemetry::RemoteTelemetry &getTelemetry() const { return telemetry; }
 
     void reset();

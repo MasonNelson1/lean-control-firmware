@@ -140,6 +140,12 @@ namespace lean
                 normalizeSensorPair(rightMinusLeft, userWeightEstimate)};
     }
 
+    Command applyResponseCurves(Command command, float speedExponent, float turnExponent)
+    {
+        return {copysignf(powf(fabsf(command.speed), speedExponent), command.speed),
+                copysignf(powf(fabsf(command.turn), turnExponent), command.turn)};
+    }
+
     Command shapeCommand(Command command, float deadband, float speedExponent, float turnExponent, float reverseFlipAt)
     {
         float speed = command.speed, turn = command.turn;
@@ -151,8 +157,9 @@ namespace lean
             turn = 0.0f;
 
         // Shape speed and turn separately before wheel mixing and PID smoothing.
-        speed = copysignf(powf(fabsf(speed), speedExponent), speed);
-        turn = copysignf(powf(fabsf(turn), turnExponent), turn);
+        const Command shaped = applyResponseCurves({speed, turn}, speedExponent, turnExponent);
+        speed = shaped.speed;
+        turn = shaped.turn;
         // Reversing: flip turn so leaning back-left still swings the chair left the way
         // it feels natural. Threshold -0.3, not 0, was picked by feel on the chair; at 0
         // turning near a standstill felt wrong. Below -0.9 (hard reverse) turning is off.

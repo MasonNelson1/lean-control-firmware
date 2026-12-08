@@ -268,7 +268,7 @@ inline Wheels balancePivot(float left, float right, float leftMeasured, float ri
 
 // The turn's own smoother (drive_constants.h LEAN_TURN_*): a first-order follow
 // of the asked half difference with a rate limit. Starts from zero again after a
-// gap in the calls (the chair left LEAN, or a calibration paused driving).
+// gap in the calls (RPM driving paused).
 class TurnSmoother
 {
 public:

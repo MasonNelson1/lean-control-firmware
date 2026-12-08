@@ -18,8 +18,7 @@ void ModeStateMachine::requestDisarm()
 
 bool ModeStateMachine::needsSeatSample(const Inputs &in) const
 {
-    return in.lean.edge || in.remote.edge || in.disarm.edge ||
-           leanPending_ || remotePending_ || disarmPending_ ||
+    return in.lean.edge || in.disarm.edge || leanPending_ || disarmPending_ ||
            assistHoldPending_ || confirmingProfile_ != NoProfile;
 }
 
@@ -43,14 +42,11 @@ ModeStateMachine::Actions ModeStateMachine::update(const Inputs &in, uint32_t no
         !in.leanHeld || currentMode_ != DISARM || selectedMode_ != DISARM)
         confirmingProfile_ = NoProfile;
 
-    if ((leanPending_ || remotePending_ || disarmPending_ || assistHoldPending_ ||
-         confirmingProfile_ != NoProfile) && !in.seated)
+    // REMOTE and DISARM are available with an empty seat.
+    if (!in.seated)
     {
-        leanPending_ = remotePending_ = assistHoldPending_ = false;
+        leanPending_ = assistHoldPending_ = false;
         confirmingProfile_ = NoProfile;
-        // DISARM must work with an empty seat; every other press is discarded.
-        if (!disarmPending_)
-            return actions;
     }
 
     const bool leanPressed = in.lean.pressed && leanPending_;

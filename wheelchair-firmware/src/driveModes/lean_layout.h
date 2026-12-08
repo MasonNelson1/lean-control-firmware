@@ -219,6 +219,11 @@ namespace lean
         const float f = (std::fabs(rollingFraction) - TurnAuthorityFlatSpeed) / (TurnAuthorityFadeSpeed - TurnAuthorityFlatSpeed);
         return f > 0.0f ? (f < 1.0f ? f : 1.0f) : 0.0f; // a nan gives 0: full authority
     }
+    inline float turnAuthority(float fade)
+    {
+        return TurnAuthorityStopped + fade * (TurnAuthorityFast - TurnAuthorityStopped);
+    }
+
     // Turning is scaled to this fraction of MAX_SPEED whatever the speed knob says
     // (the court tuning was done on knob 3 = 75%).
     constexpr float TurnReferenceKnobFraction = 0.75f;
@@ -337,6 +342,13 @@ namespace lean
     Command plusCommand(int frontMinusBack, int rightMinusLeft, int userWeightEstimate);
 
     // ---- Shared by every layout -----------------------------------------------
+
+    inline float responseExponent(float input, float output)
+    {
+        return std::log(output) / std::log(input);
+    }
+
+    Command applyResponseCurves(Command command, float speedExponent, float turnExponent);
 
     // Deadband, response curves and the reverse-turn flip, in that order.
     // deadband is in normalised units; pass 0 to skip it.

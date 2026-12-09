@@ -155,6 +155,14 @@ constexpr float LEAN_REVERSE_EXPONENT = OPTION_A_RUNG >= 1 ? 1.2f : 2.0f;
 constexpr float LEAN_SIDE_FORWARD_START = 0.6f;
 constexpr float LEAN_SIDE_FORWARD_FULL = 0.9f;
 constexpr float LEAN_SIDE_FORWARD_TAU_S = OPTION_A_RUNG >= 1 ? 0.15f : 0.0f;
+// Rider intent estimator (src/lean_intent.h, docs/tuning-options/OPTION-D-intent.md,
+// 2026-12-08 overnight study). OFF by default, and off the chair runs exactly the
+// code it ran before. ON, it replaces, for the corner layout only: the braking,
+// launch and turn lean compensation shifts (their settings are ignored, the
+// DBG BLC line still logs), the reverse curve above, the far-side-lean forward
+// smoothing above, and the standstill hold in main.cpp (setting 134 is ignored;
+// the estimator's own gate uses the same 10%). One flash, one change. Not ridden.
+constexpr bool LEAN_INTENT_ESTIMATOR = false;
 constexpr float LEAN_FILTER_TAU_S = 0.0f; // off: 0.06 made the rocking bigger (0.34 -> 0.80 in, ride of 20:57)
 constexpr float LAUNCH_COMP_DEFAULT = 0.2f; // in per m/s^2: 0.2 ridden from 21:32 on 12/02 with no surge (the ride Mason liked) and all of 2026-12-05; 0.3 from 21:52 on 12/02 never had a clean ride
 // Defaults of two saved settings, as the chair stood at the end of 2026-12-02

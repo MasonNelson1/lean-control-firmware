@@ -4,6 +4,7 @@
 #include "../config/DriveSettings.h"
 #include "../telemetry/Telemetry.h"
 #include "../brake_lean_comp.h"
+#include "lean_intent_corner.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -191,6 +192,8 @@ MotorTargets LeanDriveMode::getTargetsFromSample()
     if (!readyToDrive())
     {
         lastDrivenCop = {}; // the jump check only compares consecutive driving ticks
+        if (intentOn)
+            intentEstimator.reset(); // starts over, in Still, when driving resumes
         return {0, 0};
     }
 
@@ -210,10 +213,23 @@ MotorTargets LeanDriveMode::getTargetsFromSample()
         lastDrivenCop = cop;
         if (!cop.valid || copJumped)
         {
+            if (intentOn)
+                intentEstimator.reset();
             telemetry.speed = telemetry.turn = 0.0f;
             telemetry.stopped = true;
             return {0, 0};
         }
+    }
+    if (calibratedLayout == lean::SensorLayout::Corner && intentOn)
+    {
+        // Rider intent estimator (lean_intent.h). Replaces the compensation
+        // shifts, the reverse flip, the reverse curve and the side-lean forward
+        // smoothing below; everything after them (lean filter, turn mixing and
+        // authority, reverse steering, braking turn fade) is shared.
+        command = intentCornerCommand(neutralZone());
+    }
+    else if (calibratedLayout == lean::SensorLayout::Corner)
+    {
         // The corner deadzone is in inches inside cornerCommand, with the output
         // ramping from its edge, so the normalised deadband is skipped (0).
         // Braking lean compensation (brake_lean_comp.h, 2026-12-01): a forward lean
@@ -256,13 +272,15 @@ MotorTargets LeanDriveMode::getTargetsFromSample()
     // Reverse curve (drive_constants.h LEAN_REVERSE_EXPONENT): a back lean gets a
     // straighter curve than a forward one. The forward curve is undone and the
     // reverse one applied, so the dead zone and full lean stay where they are.
-    if (settings::sensorLayout.get() == lean::SensorLayout::Corner && command.speed < 0.0f &&
+    // (Off with the intent estimator on: it has its own back reach and line.)
+    if (settings::sensorLayout.get() == lean::SensorLayout::Corner && !intentOn && command.speed < 0.0f &&
         speedResponseExponent > common::LEAN_REVERSE_EXPONENT)
         command.speed = -powf(powf(-command.speed, 1.0f / speedResponseExponent), common::LEAN_REVERSE_EXPONENT);
     // Forward command in a far side lean (drive_constants.h LEAN_SIDE_FORWARD_*):
     // smoothed, more the further over the rider is. Under START it passes through
-    // bit for bit.
-    if (settings::sensorLayout.get() == lean::SensorLayout::Corner)
+    // bit for bit. (Off with the intent estimator on: its forward neutral moves
+    // forward with the side lean instead, which adds no delay.)
+    if (settings::sensorLayout.get() == lean::SensorLayout::Corner && !intentOn)
     {
         const float over = (fabsf(command.turn) - common::LEAN_SIDE_FORWARD_START) /
                            (common::LEAN_SIDE_FORWARD_FULL - common::LEAN_SIDE_FORWARD_START);
@@ -325,6 +343,18 @@ MotorTargets LeanDriveMode::getTargetsFromSample()
     }
     return {constrain(speed + mixedTurn, -1.0f, 1.0f),
             constrain(speed - mixedTurn, -1.0f, 1.0f)};
+}
+
+// Corner command with the rider intent estimator on (lean_intent_corner.h has the
+// steps). Called only with a valid CoP and a corner neutral.
+lean::Command LeanDriveMode::intentCornerCommand(const lean::NeutralZone &zone)
+{
+    // tickSeconds is set by main.cpp every tick; 5 ms (the control period) if a
+    // caller never set it, as the older tests don't.
+    const float dt = tickSeconds > 0.0f ? tickSeconds : 0.005f;
+    return intent::cornerStep(intentEstimator, dt, cop.at.x - neutral.at.x, cop.at.y - neutral.at.y, intentMotion,
+                              neutral.at, zone, activeReach(), speedResponseExponent, turnResponseExponent,
+                              forwardLeanIn);
 }
 
 void LeanDriveMode::calibrate()

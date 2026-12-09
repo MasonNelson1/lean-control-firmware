@@ -3,6 +3,8 @@
 
 #include "DriveMode.h"
 #include "lean_layout.h"
+#include "../drive_constants.h"
+#include "../lean_intent.h"
 #include "../telemetry/TelemetryTypes.h"
 #include <array>
 
@@ -61,6 +63,17 @@ public:
     // did before 2026-12-02, which is what the older tests drive.
     void setRollingFraction(float fraction) { rollingFraction = fraction < 0.0f ? -fraction : fraction; }
     float getBrakeLevel() const { return brakeLevel; }
+    // Rider intent estimator (lean_intent.h, Option D). On only when
+    // common::LEAN_INTENT_ESTIMATOR is true (default false); off, none of the
+    // calls below change anything. setIntentEnabled is for the tests and the
+    // replay tool. main.cpp sets the chair's motion every tick and resets the
+    // estimator outside LEAN.
+    void setIntentEnabled(bool on) { intentOn = on; }
+    bool intentEnabled() const { return intentOn; }
+    void setIntentMotion(const intent::Motion &m) { intentMotion = m; }
+    void resetIntent() { intentEstimator.reset(); }
+    const intent::Estimator &getIntent() const { return intentEstimator; }
+    intent::Params &intentParams() { return intentEstimator.params; }
     // True once after a hold calibration wrote new reach settings (main.cpp saves them to the active profile).
     bool takeReachSave() { const bool p = reachSavePending; reachSavePending = false; return p; }
     // Raw 12-bit counts outside [SensorRailLow, SensorRailHigh] mean a shorted,
@@ -202,4 +215,9 @@ public:
     float filteredSpeed = 0.0f, filteredTurn = 0.0f;
     float sideForward = 0.0f, tickSeconds = 0.0f; // LEAN_SIDE_FORWARD_*
     float rollingFraction = -1.0f; // |rolling speed| / MAX_SPEED; negative = never set
+    bool intentOn = common::LEAN_INTENT_ESTIMATOR;
+    intent::Motion intentMotion{};
+    intent::Estimator intentEstimator{};
+    // The corner command with the intent estimator on (getTargetsFromSample).
+    lean::Command intentCornerCommand(const lean::NeutralZone &zone);
 };

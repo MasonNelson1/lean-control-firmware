@@ -67,10 +67,15 @@ README = {
 
 
 # ---------------------------------------------------------------- inputs
+def _json(path):
+    with open(path, encoding="utf-8") as f:
+        return json.load(f)
+
+
 def params():
-    p = json.load(open(os.path.join(tc.PARAMS_DIR, "plant.json")))
-    r = json.load(open(os.path.join(tc.PARAMS_DIR, "rider.json")))
-    i = json.load(open(os.path.join(tc.PARAMS_DIR, "intents.json")))
+    p = _json(os.path.join(tc.PARAMS_DIR, "plant.json"))
+    r = _json(os.path.join(tc.PARAMS_DIR, "rider.json"))
+    i = _json(os.path.join(tc.PARAMS_DIR, "intents.json"))
     return p, r, i["intents"]
 
 
@@ -273,14 +278,14 @@ ROWS = [  # (manoeuvre, metric, label)
 
 def table(cols, readme=True):
     """cols: [(title, results)]. Prints the scoreboard."""
-    head = f"{'':48}" + "".join(f"{t:>26}" for t, _ in cols)
+    head = f"{'':52}" + "".join(f"{t:>30}" for t, _ in cols)
     if readme:
         head += f"{'hand (README)':>16}{'chair d655fff7':>22}"
     print(head)
     for man, key, label in ROWS:
-        line = f"{label:48}"
+        line = f"{label:52}"
         for _, res in cols:
-            line += f"{summarize([r.get(key) for r in res.get(man, [])]):>26}"
+            line += f"{summarize([r.get(key) for r in res.get(man, [])]):>30}"
         if readme:
             h, c = README.get(key, ("-", "-")) if not (man == "hard_stop") else ("-", "-")
             line += f"{h:>16}{c:>22}"
@@ -289,10 +294,16 @@ def table(cols, readme=True):
 
 def cmd_score(a):
     settings = dict(s.split("=", 1) for s in a.set or [])
+    cols = []
+    for vs in a.vs or []:  # baselines first, so the candidate is the last column
+        cols.append((f"twin: {vs}", score(tc.build(vs), {}, a.rider, examples=a.examples)))
     exe = tc.build(a.build, a.src)
     res = score(exe, settings, a.rider, examples=a.examples)
     label = a.src or a.build or "this checkout"
-    table([(f"twin: {label}", res)])
+    if settings:
+        label += " +" + ",".join(f"{k}={v}" for k, v in settings.items())
+    cols.append((f"twin: {label}"[:29], res))
+    table(cols)
     print("\nMedian [range] over", a.examples, "of Mason's recorded leans per manoeuvre; 'never' = not reached in the run.")
     print("Hand = the motion wanted (README, a floor); chair = what d655fff7 did with Mason.")
 
@@ -347,7 +358,7 @@ def logged_rows(rd, start_s, dur_s):
 def relive(examples_per_kind=8):
     """Every intent cut from a ridden build, run in the twin from the speed the chair had, against the log."""
     plant, rider, intents = params()
-    where = json.load(open(os.path.join(tc.PARAMS_DIR, "intents.json")))["where"]
+    where = _json(os.path.join(tc.PARAMS_DIR, "intents.json"))["where"]
     rides = {}
     jobs = []
     for man, m in MANOEUVRES.items():
@@ -376,14 +387,14 @@ def relive(examples_per_kind=8):
 
 
 def print_relive(res):
-    print(f"{'':48}{'events':>8}{'chair (log)':>26}{'twin':>26}{'median |twin-chair|':>22}")
+    print(f"{'':52}{'events':>8}{'chair (log)':>30}{'twin':>30}{'median |twin-chair|':>22}")
     for man, key, label in ROWS:
         ev = res.get(man, [])
         meas = [e[2].get(key) for e in ev]
         twin = [e[3].get(key) for e in ev]
         diffs = sorted(abs(a - b) for a, b in zip(meas, twin) if a is not None and b is not None)
         d = f"{diffs[len(diffs) // 2]:.2f}" if diffs else "-"
-        print(f"{label:48}{len(ev):>8}{summarize(meas):>26}{summarize(twin):>26}{d:>22}")
+        print(f"{label:52}{len(ev):>8}{summarize(meas):>30}{summarize(twin):>30}{d:>22}")
     print("\nSame events, same leans: each row runs Mason's lean from a ridden build's log (LEAN0018/19 on a69129e3,"
           "\nLEAN0022/24 on d655fff7) through that build in the twin, from the speed the chair had, and measures the"
           "\nlog over the same window. 'never' = not reached within the window.")
@@ -437,6 +448,8 @@ def main(argv=None):
             p.add_argument("--src", help="a firmware src/ directory to build against instead")
             p.add_argument("--set", action="append", help="name=value: a firmware setting (twin_fw.cpp names, ids, "
                                                           "or display names), repeatable")
+            if name == "score":
+                p.add_argument("--vs", action="append", help="a build or commit to show next to it (repeatable)")
     a = ap.parse_args(argv)
     {"score": cmd_score, "validate": cmd_validate, "trace": cmd_trace, "replay-check": cmd_replay_check,
      "relive": cmd_relive}[a.cmd](a)

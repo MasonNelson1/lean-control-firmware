@@ -90,6 +90,11 @@ SD_EMIT = (["src"], ["tools/tests/sd_emit.cpp"])
 # And tools/tests/test_lean_replay.py builds the lean replay against the firmware's lean code.
 LEAN_REPLAY = (["tests/native/lean_stubs", "tests/native/config_stubs", "src"], ["tools/lean_replay/lean_replay.cpp",
                *LEAN_SRC, *SETTINGS_SRC])
+# And tools/tests/test_twin.py builds the chair twin against src/main.cpp and everything it reaches.
+TWIN = (["tools/twin/stubs", "src"], ["tools/twin/twin_main.cpp", "tools/twin/twin_fw.cpp",
+                                      "tools/twin/stubs/sd_store_stub.cpp", "src/ModeStateMachine.cpp",
+                                      "src/driveModes/LeanDriveMode.cpp", "src/driveModes/lean_layout.cpp",
+                                      "src/driveModes/RemoteDriveMode.cpp", *SETTINGS_SRC, *TELEMETRY_SRC])
 # Editing the runner itself reruns everything under --changed.
 RUNNER_FILES = {"tools/run_tests.py", "run-tests.sh"}
 
@@ -403,7 +408,7 @@ def main(argv=None):
                 native_hits.append((name, incdirs, sources))
         natives = native_hits
         bench_deps = (cache_key("", [], *BENCH_EMIT)[1] | cache_key("", [], *SD_EMIT)[1] |
-                      cache_key("", [], *LEAN_REPLAY)[1])
+                      cache_key("", [], *LEAN_REPLAY)[1] | cache_key("", [], *TWIN)[1])
         if any(f.startswith("tools/") for f in changed) or bench_deps & changed:
             affected.add("tools")
         if any(f.startswith("debugViewer/") for f in changed):

@@ -498,7 +498,7 @@ Only the forward part is clamped to within 50 RPM of the measured mean; the turn
 
 ### 8.7 Pivot lead limit: `balancePivot()` (LEAN only)
 
-"Pivot lead limit" (130, default 20 RPM since 2026-12-08, 10 before; 0 = off). In a pivot (the two targets of opposite sign), the forward wheel answers at once while the reversing one must brake, pass zero and spin up; the right one takes about twice as long as the left. Until it has, the chair's middle drives **forward** whatever was asked. Logged 2026-12-05: leaning back in a pivot asked the middle for −17 RPM and got −2. Against a defender that pushes the chair into them.
+"Pivot lead limit" (130, default 10 RPM; 0 = off). In a pivot (the two targets of opposite sign), the forward wheel answers at once while the reversing one must brake, pass zero and spin up; the right one takes about twice as long as the left. Until it has, the chair's middle drives **forward** whatever was asked. Logged 2026-12-05: leaning back in a pivot asked the middle for −17 RPM and got −2. Against a defender that pushes the chair into them.
 
 The rule: for the middle to move at the asked mean m, a wheel whose partner measures p should be at 2m − p. **Only the wheel that is ahead** (further from the asked middle, in the direction it is going) is held to at most `lead` past that mirror, and never past the asked middle itself. The wheel that is behind gets its whole command. Pivot and middle come from the **targets** before the smoothers, so the forward wheel drops to the asked middle at once and the stop guard brakes it (§8.9). That made the chair shed speed about twice as fast going into a flick at 1.3 m/s.
 
@@ -706,7 +706,7 @@ Constants used in the table:
 | 127 | Crawl pivot speed (2) | f32 | 45 | 0..80 | RPM | TS | `leantargets::shape` (`main.cpp:204`). |
 | 128 | Pivot spin speed (2) | f32 | 62 | 30..90 | RPM | TS | `leantargets::shape` (`main.cpp:204`). Help text says "52 = no extra" (`LEAN_PIVOT_RPM`). |
 | 129 | Pivot turn rate (2) | f32 | 300 | 50..1000 | RPM/s | TS | Turn slew rate in a pivot, blended by pivot weight (`main.cpp:233-234`). |
-| 130 | Pivot lead limit (2) | f32 | 20 | 0..80 | RPM | TS | `leantargets::balancePivot` (`main.cpp:262-264`). |
+| 130 | Pivot lead limit (2) | f32 | 10 | 0..80 | RPM | TS | `leantargets::balancePivot` (`main.cpp:262-264`). |
 | 131 | Pivot drift gain (2) | f32 | 25 | 0..120 | RPM/in | TS | `leantargets::shape` (`main.cpp:205`). |
 | 132 | Pivot drift set point (2) | f32 | 0.5 | −1.0..1.5 | in | TS | `leantargets::shape` (`main.cpp:206`). |
 

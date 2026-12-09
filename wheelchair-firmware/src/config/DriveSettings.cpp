@@ -336,8 +336,11 @@ namespace settings
                                       // took 0.55-1.05 s from full side lean to turning (0.2-0.45 s from a
                                       // standstill). Both wheels were braked to the 8 RPM floor for about 0.6 s,
                                       // the outside one from 45 RPM when it needed 54 (18:21:26). Riders: "the
-                                      // 180s feel like they have a delay". Not yet ridden at 20 on this build.
-                                      20.0f, 0.0f, 80.0f);
+                                      // 180s feel like they have a delay". 20 was flashed at 18:27 and never ridden
+                                      // in a 180; back to 10 the same evening, because 10 is what stopped the
+                                      // chair cutting into the defender on 12/05 and the delay is to be fixed in
+                                      // how fast the chair sheds its speed, not by letting it creep.
+                                      10.0f, 0.0f, 80.0f);
     ConfigField<float> pivotDriftGain(registry(), 131,
                                       {lean, "Pivot drift gain",
                                        "In a slow far-over turn, how fast the chair backs off (or creeps forward) per "

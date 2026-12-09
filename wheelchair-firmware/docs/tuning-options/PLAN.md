@@ -111,11 +111,11 @@ log to see what was flashed. Don't ask.
 
 These already build with known stamps. Swapping between them takes about a
 minute. The stamps are only valid while `src/` on the branch is unchanged
-(`options_select.py list` re-checks them). Stamps as of `charles/auto-tune-routine` (2026-12-09: settings 135-139 and the `DBG SET` line added to `src/`). `charles/options-integrated` as checked out in `LEAN-tuning` still builds the earlier stamps (off `edf37082`, D `1d3ece7e`, ...) until this branch is merged there.
+(`options_select.py list` re-checks them). Stamps as of 2026-12-09 evening, after `charles/auto-tune-routine` was merged into `charles/options-integrated`: settings 135-139 (Option D's body constants, live) and the `DBG SET` line were added to `src/`, so every stamp moved. The old stamps (off `edf37082`, D `1d3ece7e`, ...) are gone. Built and checked: `LEAN-tuning` builds off = `ce3cc6d8`.
 
 | Name | Stamp | What it is | Simulator says |
 |---|---|---|---|
-| off | `ce3cc6d8` | mason-fixes-6 + the settings-save fix: reverse curve 1.2, side-lean smoothing, lead limit 30. **The Flash button points at its options-integrated twin, `edf37082`, until this branch is merged** | Big gain on spins and back-up over what was ridden (90 degrees 1.52 -> 0.58 s) |
+| off | `ce3cc6d8` | mason-fixes-6 + the settings-save fix: reverse curve 1.2, side-lean smoothing, lead limit 30. **The Flash button points here (`ce3cc6d8`)**. Drives exactly like `edf37082`, plus the `DBG SET` line | Big gain on spins and back-up over what was ridden (90 degrees 1.52 -> 0.58 s) |
 | A3 | `7f55dd50` | off + pivot drift 10 + smoothing near standstill 0.08 s | Spin start 0.6 -> about 0.4 s |
 | D | `733414de` | Reads intent: subtracts the upper body's swing | Best on reversals (time near zero 0.41 -> 0.19 s; zero to 0.5 m/s back 0.76 -> 0.24 s) |
 | D+C | `54c1902c` | D + spins driven by yaw rate with gyro feedback | Only combination inside the hand range for a 180 on the spot (0.86 s) |
@@ -141,6 +141,38 @@ This is a sprint, not a ladder. Deviate whenever the rider says something.
 | 8 | VESC brake limit 24 -> 32 A, if stops still lag | The only route to a harder stop (24 A is about 1.7 m/s2 at 168 kg) | Stop deceleration | Regen trip or fault: back to 24 |
 
 If you only have one hour, run 1, 2, then two knob flashes.
+
+## Option E: auto-tune the compensation (built 2026-12-09, never ridden)
+
+Caleb's idea: the rider repeats one move that isolates one compensation gain,
+and the chair tunes that gain until the rocking is gone, then saves it to the
+rider's profile. It is **not a flash**. It lives in Pit Wall's **Tune** panel
+and works on any build above: 97/123/125 on builds without D, and D's five
+body settings (135-139) on D builds. The design, what was built, and the session
+recipe are in `docs/AUTO-TUNE-ROUTINE.md`. Read its "How to use the Tune panel"
+section before the session.
+
+What it offers, in the order to try them:
+
+| Idea | Where on the page | State | Use it for |
+|---|---|---|---|
+| **Propose mode**: each rep is scored and the next value goes on a card | Tune panel | Ready. The scorer is **not validated**: on 12/05 free riding it could not tell turn comp 0 from 0.235 | First: turn comp, reps at 0 and at 0.235. Does the score tell them apart? |
+| **Auto mode**: Caleb's version, the value changes by itself between reps | Tune panel | Ready, with caps (0.05 a step, roll back on runaway) | Only once Propose has told a bad value from a good one on this rider |
+| **Rider profiles + re-apply after power-on** | Tune panel, banner | Ready | Every session: Mason 0.2/0.2/0.235, Brian 0.3/0.35/0.3 (braking/launch/turn) |
+| **Fit turn from this ride** (the 12/08 study's free-riding fit) | Tune panel | Ready, rough (±30%) | Is a rider far above the 0.3 cap? (The 12/08 big rider fitted about 1.5) |
+| **Chair drives, rider sits still** (REMOTE script, still fit) | Collapsed "MOVES THE CHAIR · NEVER TRIED" section | Built, never tried. A dropped link stops the chair hard | Last, and only if Charles wants it: **wheels off the ground, empty seat first** |
+
+Where it fits in the sprint: after the build of the day is chosen (rows 1-2),
+spend one 5-minute turn set in Propose mode as a test of the scorer. If the
+rider's feel and the scores agree, carry on with braking and launch, or switch
+on Auto. If they disagree, believe the rider, note it in the history, and use
+the panel only as a tidy way to log a hand-tuning set. A combination worth one
+try if D wins the day: **D + a Tune set on "Intent side gain"**, because D's
+lateral gain (0.35) is a guess and the riders' fits run 0.3-1.5.
+
+Complaints that point here: "turns pulse / come and go" (turn), "the stop eases
+off / it won't stop" (braking), "it surges / sags when I go" (launch), "a new
+rider, nothing feels right" (Option E, all three).
 
 ## Complaint cheat sheet
 

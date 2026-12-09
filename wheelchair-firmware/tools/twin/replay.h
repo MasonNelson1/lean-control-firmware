@@ -10,6 +10,7 @@
 //   K,knob_m_s                       the speed knob (before the first S line)
 //   M,t,mode                         0 LEAN, 1 REMOTE, 2 DISARM, 3 ASSIST
 //   C,t,F,B,L,R                      a short CAL press with the seat at these counts
+//   Q,t,name,value                   a setting changed at t (a reach calibration)
 //   S,t,F,B,L,R,rpmL,rpmR,ageL,ageR,curL,curR,dutyL,dutyR,yawL,yawR   one logged row
 // Output: one CSV row per S line, the firmware's state after its last tick at or before t.
 #include "twin_fw.h"
@@ -17,6 +18,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <deque>
 #include <fstream>
 #include <sstream>
 #include <string>
@@ -31,6 +33,15 @@ inline std::vector<std::string> split(const std::string &s)
     std::string item;
     while (std::getline(ss, item, ','))
         out.push_back(item);
+    return out;
+}
+
+// Fields from i on, joined back with commas (a value like emptyPlate=F,B,L,R).
+inline std::string rest(const std::vector<std::string> &f, size_t i)
+{
+    std::string out;
+    for (; i < f.size(); ++i)
+        out += (out.empty() ? "" : ",") + f[i];
     return out;
 }
 
@@ -58,7 +69,7 @@ inline int run(const char *inPath, const char *outPath, const std::vector<std::s
     for (const auto &f : lines)
         if (f[0] == "P")
         {
-            const std::string err = twinfw::set(f[1], f[2]);
+            const std::string err = twinfw::set(f[1], rest(f, 2));
             if (!err.empty())
             {
                 std::fprintf(stderr, "twin replay: %s\n", err.c_str());
@@ -78,17 +89,20 @@ inline int run(const char *inPath, const char *outPath, const std::vector<std::s
     FILE *out = std::fopen(outPath, "w");
     if (!out)
         return 2;
-    std::fprintf(out, "t,kindL,cmdL,kindR,cmdR,speed,turn,targetL,targetR,sentL,sentR,guardL,guardR,stopped,mode,copDx,copDy\n");
+    // Every control tick's commands too (the plant is fitted on these).
+    FILE *ticks = std::fopen((std::string(outPath) + ".ticks").c_str(), "w");
+    std::fprintf(out, "t,kindL,cmdL,kindR,cmdR,speed,turn,targetL,targetR,sentL,sentR,guardL,guardR,stopped,mode,copDx,copDy,brakeLevel\n");
     const uint32_t period = twinfw::controlPeriodMs();
     uint32_t nextTick = 0;
     int raw[4] = {0, 0, 0, 0};
     long lastFrame[2] = {-1, -1};
+    // Frames wait here until the control tick that would have seen them.
     struct Pending
     {
         double at;
         float rpm, cur, duty;
-        bool have = false;
-    } pending[2];
+    };
+    std::deque<Pending> pending[2];
     float yaw = NAN;
     twinfw::Command cmd[2];
     twinfw::Internals st;
@@ -109,16 +123,20 @@ inline int run(const char *inPath, const char *outPath, const std::vector<std::s
             while (nextTick <= until)
             {
                 for (int s = 0; s < 2; ++s)
-                    if (pending[s].have && pending[s].at <= nextTick)
+                    while (!pending[s].empty() && pending[s].front().at <= nextTick)
                     {
-                        twinfw::vescStatus(s, pending[s].rpm, pending[s].cur, pending[s].duty, nextTick);
-                        pending[s].have = false;
+                        const Pending &p = pending[s].front();
+                        twinfw::vescStatus(s, p.rpm, p.cur, p.duty, static_cast<uint32_t>(p.at - frameLagMs));
+                        pending[s].pop_front();
                     }
                 if (!std::isnan(yaw))
                     twinfw::imuYaw(yaw, nextTick);
                 for (auto &c : cmd)
                     c.fresh = false;
                 twinfw::tick(nextTick, raw, cmd, &st);
+                if (ticks)
+                    std::fprintf(ticks, "%u,%d,%.3f,%d,%.3f\n", nextTick, static_cast<int>(cmd[0].kind), cmd[0].value,
+                                 static_cast<int>(cmd[1].kind), cmd[1].value);
                 nextTick += period;
             }
         };
@@ -126,6 +144,12 @@ inline int run(const char *inPath, const char *outPath, const std::vector<std::s
         {
             runTo(t > 0 ? t - 1 : 0);
             twinfw::setMode(std::atoi(f[2].c_str()), t);
+        }
+        else if (k == 'Q')
+        {
+            // A setting changed mid-ride (a reach calibration wrote the reaches).
+            runTo(t > 0 ? t - 1 : 0);
+            twinfw::set(f[2], rest(f, 3));
         }
         else if (k == 'C')
         {
@@ -147,8 +171,8 @@ inline int run(const char *inPath, const char *outPath, const std::vector<std::s
                 if (arrived != lastFrame[s])
                 {
                     lastFrame[s] = arrived;
-                    pending[s] = {arrived + frameLagMs, rpm, std::strtof(f[10 + s].c_str(), nullptr),
-                                  std::strtof(f[12 + s].c_str(), nullptr), true};
+                    pending[s].push_back({arrived + frameLagMs, rpm, std::strtof(f[10 + s].c_str(), nullptr),
+                                          std::strtof(f[12 + s].c_str(), nullptr)});
                 }
             }
             // The row's seat counts are what its own tick sampled; the ticks since the
@@ -161,12 +185,14 @@ inline int run(const char *inPath, const char *outPath, const std::vector<std::s
             const auto kind = [](const twinfw::Command &c) {
                 return c.kind == twinfw::Command::Rpm ? 'R' : c.kind == twinfw::Command::Brake ? 'B' : c.kind == twinfw::Command::Current ? 'C' : 'D';
             };
-            std::fprintf(out, "%u,%c,%.3f,%c,%.3f,%.4f,%.4f,%.2f,%.2f,%.2f,%.2f,%d,%d,%d,%d,%.4f,%.4f\n", t, kind(cmd[0]),
+            std::fprintf(out, "%u,%c,%.3f,%c,%.3f,%.4f,%.4f,%.2f,%.2f,%.2f,%.2f,%d,%d,%d,%d,%.4f,%.4f,%.3f\n", t, kind(cmd[0]),
                          cmd[0].value, kind(cmd[1]), cmd[1].value, st.speed, st.turn, st.targetL, st.targetR, st.sentL,
-                         st.sentR, st.guardL, st.guardR, st.stopped, st.mode, st.copDx, st.copDy);
+                         st.sentR, st.guardL, st.guardR, st.stopped, st.mode, st.copDx, st.copDy, st.brakeLevel);
         }
     }
     std::fclose(out);
+    if (ticks)
+        std::fclose(ticks);
     return 0;
 }
 } // namespace replay

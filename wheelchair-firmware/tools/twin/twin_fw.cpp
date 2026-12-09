@@ -112,6 +112,18 @@ void boot(float knobMS)
 
 std::string set(const std::string &name, const std::string &value)
 {
+    if (name == "emptyPlate")
+    {
+        int e[4];
+        if (std::sscanf(value.c_str(), "%d,%d,%d,%d", &e[0], &e[1], &e[2], &e[3]) != 4)
+            return "emptyPlate needs F,B,L,R";
+        config::Field *fs[] = {&settings::emptyPlateF, &settings::emptyPlateB, &settings::emptyPlateL, &settings::emptyPlateR};
+        for (int i = 0; i < 4; ++i)
+            if (!put(*fs[i], static_cast<uint16_t>(e[i])))
+                return "the firmware refused emptyPlate=" + value;
+        applyRuntime();
+        return "";
+    }
     config::Field *f = findField(name);
     if (!f)
         return "no setting called '" + name + "'";

@@ -121,16 +121,31 @@ Every ride starts with the three-minute drill at the end of this page.
 
 | Ride | Build | Why this, why now | Number to read | Now -> predicted | If it goes the other way |
 |---|---|---|---|---|---|
-| 0 | A rung 1: save fix + reverse curve 1.2 + side-lean smoothing | Storage first, and the two cheapest fixes for the two biggest complaints | Back-ups whose ask reaches 0.5 m/s within 0.2 s of stopping; forward jumps per minute in a side lean | 0 of 5 -> 3 of 5; 296 -> about 22 | Too eager backward: curve 1.32. Still slow: straight line. Then check the settings survived a power cycle |
-| 1 | A rung 2: lead limit 30 + pivot drift 10 | Removes the 0.17 s the spin loses at the start | Spin: time until the forward wheel passes 10 RPM | 0.6 -> about 0.4 s | Cuts into a defender: drift 15, then lead 20 |
+| 0 | **All options off, stamp `edf37082`**: settings-save fix + reverse curve 1.2 + side-lean smoothing + pivot lead limit 30 | Storage first, plus the two changes the simulator rates highest. (Option A's rung 1 puts the lead limit back to 10 and scores worse on every spin, so it is not the first ride.) | Back-ups whose ask reaches 0.5 m/s within 0.2 s of stopping; spin: first 90 degrees | 0 of 5 -> 3 of 5; 0.7-1.0 -> about 0.6 s | Too eager backward: curve 1.32. Cuts into a defender: lead 20. Then power-cycle and check the settings stayed |
+| 1 | **A rung 3, stamp `d626a8a5`**: adds pivot drift 10 and smoothing near standstill 0.08 s | Removes the rest of the 0.17 s the spin loses at the start; quicker off the mark | Spin: time until the forward wheel passes 10 RPM; back-up from rest: time to 0.5 m/s | 0.6 -> about 0.4 s; 1.03 -> about 0.75 s | No back-off from a defender: drift 15. Launch surges: smoothing 0.10 |
 | 2 | B0 on the bench, then on the court | Most of the reversal gain for two VESC writes; the stop guard stays | Time near zero for a small ask; slow-turn jolts per minute | 0.45 -> about 0.15 s; jolts must not rise | Jolts rise or any fault: back to kp 0.012 |
-| 3 | D on, A's lean knobs off | The root cause: what the chair is asked | Stopped with a back lean (`copDy` under -0.5), the `speed` column | -0.06 -> -0.14 to -0.24 | Moves when he shoots: raise the back threshold. Turn hangs on after a spin: lower the yaw gain |
-| 4 | C on, with D | Faster spins need D to cancel the extra throw | 180 on the spot; 90 degrees; travel in a 180 from a roll | 1.4-1.8 -> 1.06-1.30 s; 0.65-0.9 -> 0.55-0.70 s | Throws him: lower the yaw-acceleration limit (900 deg/s2) before touching D |
-| 5 | B full, bring-up steps 1-5 | The last tenths at zero and a turn axis that follows 3x closer | Reversal dwell; stop from 1.5 m/s | under 0.3 s; under 1.1 s | Any sign-check failure: stop, do not ride |
+| 3 | D on (stamp `1d3ece7e`; with A rung 3 kept under it if ride 1 was good) | The root cause: what the chair is asked | Stopped with a back lean (`copDy` under -0.5), the `speed` column | -0.06 -> -0.14 to -0.24 | Moves when he shoots: raise the back threshold. Turn hangs on after a spin: lower the yaw gain |
+| 4 | C on, with D (stamp `0b874dea`) | Faster spins need D to cancel the extra throw | 180 on the spot; 90 degrees; travel in a 180 from a roll | 1.4-1.8 -> 1.06-1.30 s; 0.65-0.9 -> 0.55-0.70 s | Throws him: lower the yaw-acceleration limit (900 deg/s2) before touching D |
+| 5 | B full with D (stamp `c2252085`), bring-up steps 1-5 | The last tenths at zero and a turn axis that follows 3x closer | Reversal dwell; stop from 1.5 m/s | under 0.3 s; under 1.1 s | Any sign-check failure: stop, do not ride |
 | 6 | VESC brake limit 24 -> 32 A, bench first | The only way to a harder stop | Stop deceleration | 2.5 -> about 3.2 m/s2 | Any fault or regen trip: back to 24 |
 
-Rides 0 and 1 are safe to combine if time is short: they act in different
-moments (reversing, spinning) and each has its own number.
+Every build above is one command on branch `charles/options-integrated`:
+`python -X utf8 tools\options_select.py <name>` writes the selection, prints the
+stamp and the `flash_target.json` to use. Stamps for all ten combinations, and
+the simulator's scores for each, are in `COMBINATIONS.md` there. A stamp changes
+whenever any file in `src/` changes.
+
+What the simulator says about the combinations (ranking only): D is clearly best
+on reversals (near zero 0.41 -> 0.19 s; zero to 0.5 m/s back 0.76 -> 0.24 s). D+B
+stops in 0.52 s, inside the hand range. D+C is the only one inside the hand range
+for a 180 on the spot (0.86 s, drift 0.09 m).
+
+Known rough edges between options: with B and C both on, C's 0.10 s lead is too
+early for B's faster turn response; D does not yet use C's predicted yaw
+acceleration; B0's two Teensy settings (112, 133) are put back to 24 A by any A
+rung flash; and the simulator gives B alone a slower hard stop from 2.5 m/s
+(1.88 s against 1.12 s) than B's own model did (1.00 s). Look at that last one
+before anyone rides B.
 
 ## The other ways through, and when to take them
 
@@ -197,7 +212,7 @@ this path.
 | `tools/intent_replay.py` | `charles/option-d-intent` | The same for D's estimator |
 | `tools/option_b/` | `charles/option-b-torque` | Wheel and motor model fitted to the logs; the torque loop against it |
 | `tools/twin.py`, `tools/twin/` | `charles/chair-twin` | Closed-loop simulator with the firmware's `main.cpp` in the loop; scores a build against the hand targets in seconds. Method and limits in `tools/twin/README.md` |
-| `docs/tuning-options/COMBINATIONS.md` | `charles/options-integrated` | One branch with every option behind its switch, and the build stamp of each combination. In progress when this was written |
+| `src/options.h`, `tools/options_select.py`, `docs/tuning-options/COMBINATIONS.md` | `charles/options-integrated` | One branch with every option behind its switch; the build stamp and simulator score of each combination |
 
 ## What is not known
 

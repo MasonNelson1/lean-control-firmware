@@ -118,6 +118,7 @@ public:
 LockedRing source;
 
 SdFs sd;
+bool mountedAtBoot = false;
 const char CounterFile[] = "LEANSEQ.TXT";
 
 void fileName(char out[24], uint32_t number) { snprintf(out, 24, "LEAN%04lu.BIN", static_cast<unsigned long>(number)); }
@@ -129,6 +130,16 @@ public:
     bool mount() override
     {
         card_ = nullptr;
+        // The first mount is done by begin() on the main thread, before the
+        // scheduler starts (2026-12-08: on the chair sd.begin() never succeeded
+        // from inside the card thread; it does from setup(), as in the build before).
+        if (mountedAtBoot)
+        {
+            mountedAtBoot = false;
+            card_ = static_cast<SdioCard *>(sd.card());
+            error_ = 0;
+            return true;
+        }
         if (!sd.begin(SdioConfig(FIFO_SDIO)))
         {
             // An error code = the card did not answer (none in the slot, most
@@ -713,6 +724,7 @@ void begin(uint32_t buildStamp, bool on)
         return;
     }
     started = true;
+    mountedAtBoot = sd.begin(SdioConfig(FIFO_SDIO));
     logger.begin(buildStamp);
     // The scheduler (sd_store.cpp, top): a 100 µs tick; the control loop 10
     // ticks, every other thread (only this one) one tick at a time.

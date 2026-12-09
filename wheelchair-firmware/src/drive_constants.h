@@ -94,6 +94,20 @@ constexpr float LEAN_TURN_MAX_RATE_RPM_S = 120.0f; // 400 at first; 120 is where
 //    inches per m/s^2 of measured acceleration, to cancel the body being left
 //    behind. Too much feeds itself (speeding up reads as "go faster"), so raise
 //    it from 0.1 in small steps. LAUNCH_COMP_MAX_ACCEL caps what it acts on.
+// Reverse curve (SD log LEAN0022, 2026-12-08 21:07-21:13). Mason: backing up is
+// delayed and slow. Traced at 50 Hz, the chair did what it was asked; it was
+// asked for very little. Stopped and leaning back, his command read -0.05 to
+// -0.13, 7 to 20 RPM backward. He sits against a backrest, so his weight moves
+// back about a third of the back reach at most, and the forward curve (a square
+// law, right for the long forward lean) turns a third into a ninth. Pulled by
+// hand the same evening the team showed what they want: 0.5 m/s backward within
+// 0.02-0.4 s of stopping and 0.8-1.7 m/s at the top.
+// So below neutral the curve's exponent is this, not the forward one. 1.2: the
+// leans he made (a quarter to a third of the reach) ask for 0.19-0.27 of full,
+// 0.9-1.3 m/s, where they asked 0.05-0.13. 1.0 would be a straight line; a
+// little curve keeps the first tenth of the lean gentle (0.1 -> 0.06). The
+// standstill hold (10%) still covers body movement at rest. Not ridden.
+constexpr float LEAN_REVERSE_EXPONENT = 1.2f;
 // Forward command in a far side lean (ride of 21:01-21:05 on 2026-12-08, SD log,
 // build a69129e3). In slow hard turns the wheels still jolted (86 a minute), and
 // 70% of those jolts had no guard on the wheel at all: the FORWARD command was

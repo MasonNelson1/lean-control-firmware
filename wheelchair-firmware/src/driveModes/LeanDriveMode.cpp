@@ -253,6 +253,12 @@ MotorTargets LeanDriveMode::getTargetsFromSample()
         command = lean::shapeCommand(lean::plusCommand(f - b, r - l, userWeightEstimate),
                                      settings::deadband.get(), speedResponseExponent, turnResponseExponent);
     }
+    // Reverse curve (drive_constants.h LEAN_REVERSE_EXPONENT): a back lean gets a
+    // straighter curve than a forward one. The forward curve is undone and the
+    // reverse one applied, so the dead zone and full lean stay where they are.
+    if (settings::sensorLayout.get() == lean::SensorLayout::Corner && command.speed < 0.0f &&
+        speedResponseExponent > common::LEAN_REVERSE_EXPONENT)
+        command.speed = -powf(powf(-command.speed, 1.0f / speedResponseExponent), common::LEAN_REVERSE_EXPONENT);
     // Forward command in a far side lean (drive_constants.h LEAN_SIDE_FORWARD_*):
     // smoothed, more the further over the rider is. Under START it passes through
     // bit for bit.

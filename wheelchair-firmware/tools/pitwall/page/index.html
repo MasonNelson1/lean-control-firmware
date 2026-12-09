@@ -16,6 +16,7 @@
     <div class="chip" id="chip-bt"><label>Bluetooth</label><b>off</b></div>
     <div class="chip" id="chip-usb"><label>USB</label><b>out</b></div>
     <div class="chip" id="chip-ai" title="Whether the agent's watcher is connected right now"><label>AI</label><b>away</b></div>
+    <div class="chip hot" id="chip-fake" hidden title="PITWALL_FAKE_CHAIR=1: settings go to an in-memory chair and REMOTE frames are recorded, never sent"><label>Test</label><b>FAKE CHAIR</b></div>
     <div class="chip rider"><label>Rider</label>
       <select id="rider"><option value="">who?</option><option>Mason</option><option>Brian</option><option>Parker</option><option>Charles</option><option value="__other">other…</option></select>
     </div>
@@ -54,6 +55,63 @@
   </section>
 
   <section class="col deck">
+    <div class="panel tune" id="tune">
+      <div class="panel-head"><h2>Tune</h2><span class="hint">the chair finds the rider's lean compensation, one gain at a time</span>
+        <button id="tn-bigbtn" class="small" title="Show the coach line full screen, to read from the chair">Big coach</button></div>
+      <div id="tn-banner" class="tn-banner" hidden></div>
+      <div class="coach" id="tn-coach"><div class="big" id="tn-big">Pick a rider and a gain, then Start.</div><div class="small" id="tn-small"></div></div>
+      <div class="inforce" id="tn-inforce"></div>
+      <div id="tn-setup">
+        <div class="row"><label>Gain <select id="tn-gain"></select></label>
+          <label>Start from <select id="tn-from">
+            <option value="zero">low (safest: approach from below)</option>
+            <option value="saved">the rider's saved value</option>
+            <option value="current">what is on the chair now</option></select></label></div>
+        <div class="feel" id="tn-feel"></div>
+        <div class="row modes">
+          <label title="Each next value goes on a change card; a person taps 'Set over BT'"><input type="radio" name="tn-mode" value="propose" checked> <b>Propose</b>: a person taps each change</label>
+          <label title="Caleb's 'it tunes itself while you ride': the next value is written right after each rep is scored"><input type="radio" name="tn-mode" value="auto"> <b>Auto</b>: writes the next value after each rep</label>
+        </div>
+        <div class="row"><button id="tn-start" class="primary">Start tuning</button>
+          <button id="tn-still" title="Rider sits still in DISARM for 10 s: measures how much they sway, which sets the noise floor">Measure still (10 s)</button>
+          <span class="hint" id="tn-sway"></span></div>
+      </div>
+      <div id="tn-run" hidden>
+        <div class="row"><button id="tn-stop" class="stopbtn" title="Stops the search and puts back the value from before it started">STOP + REVERT</button>
+          <button id="tn-keep" title="Stops the search and leaves the value in force">Stop, keep value</button>
+          <button id="tn-switch"></button><span class="tn-state" id="tn-state"></span></div>
+      </div>
+      <div class="tn-chartbox"><canvas id="tn-chart" height="150"></canvas>
+        <div class="hint">Each dot is a rep: how much the chair rocked (lower is smoother) at the value it was ridden with. Red = the chair ran away. Arrows: which way the rep says to go.</div></div>
+      <table class="tn-reps" id="tn-reps"></table>
+      <div class="row tn-profile"><span id="tn-profile"></span></div>
+      <div class="row"><button id="tn-save">Save to rider</button><label class="hint"><input type="checkbox" id="tn-force"> save anyway (not converged)</label>
+        <button id="tn-prev" title="Put the rider's previous set back as their profile (nothing is deleted)">Revert rider to previous set</button></div>
+      <details class="tn-fit"><summary>Fit turn from this ride <span class="hint">rough: about ±30%, and it reads low</span></summary>
+        <div class="row"><button id="tn-fit-live">From this ride's live data</button><button id="tn-fit-sd">From the newest SD log</button></div>
+        <div id="tn-fit" class="hint"></div></details>
+      <details class="tn-remote" id="dr"><summary>Chair drives, rider sits still <span class="warn-tag">MOVES THE CHAIR · NEVER TRIED</span></summary>
+        <div class="dr-warn">The laptop drives the wheels by itself over Bluetooth (REMOTE mode) while the rider sits still, so the chair can measure how far the rider is thrown. <b>This has never been tried on the chair.</b> It speeds up, cruises and stops three times, then circles left and right, about a minute in all.</div>
+        <ol class="dr-steps">
+          <li>Clear court, at least 8 m straight and a 3 m circle. A spotter walks beside the chair, hand near it.</li>
+          <li>Rider strapped in as they play, feet on the footrest, knows how to press DISARM.</li>
+          <li>Someone at the chair presses <b>REMOTE</b> (the laptop cannot do it). Bluetooth must be live.</li>
+          <li>Unlock below, then <b>hold</b> the big button (or hold the H key) for the whole run. Let go and it stops sending at once; the chair stops itself within 0.1 s of the last frame (firmware timeout, its own braking rate).</li>
+        </ol>
+        <div class="row"><label>Speeds <select id="dr-preset"><option value="parker">Parker (half): 0.5 m/s, 0.5 m/s², 0.25 rad/s</option><option value="default">Standard: 1.0 m/s, 1.0 m/s², 0.5 rad/s</option></select></label></div>
+        <div class="row dr-checks">
+          <label><input type="checkbox" value="spotter"> Spotter beside the chair</label>
+          <label><input type="checkbox" value="clear"> Court clear</label>
+          <label><input type="checkbox" value="rider"> Rider ready and can reach DISARM</label></div>
+        <div class="row"><label>Type DRIVE <input id="dr-word" autocomplete="off" size="8"></label><button id="dr-arm" class="warm">Unlock</button><span id="dr-msg" class="hint"></span></div>
+        <div id="dr-live" hidden>
+          <button id="dr-hold" class="holdbtn">HOLD TO DRIVE<small>or hold the H key · let go = stop</small></button>
+          <div class="dr-count" id="dr-count"></div>
+          <div class="dr-say" id="dr-say"></div><div class="hint" id="dr-next"></div>
+          <div class="row"><button id="dr-stop" class="stopbtn">STOP</button><label class="hint"><input type="checkbox" id="dr-speak" checked> say it out loud</label><span id="dr-stat" class="hint"></span></div>
+        </div>
+      </details>
+    </div>
     <div class="panel">
       <div class="panel-head"><h2>On deck</h2><span class="hint">changes the AI has proposed: each one says what it does and how it should feel</span></div>
       <div id="cards"><div class="empty">Nothing on deck yet. Tell the AI what you felt, and it will put a change here.</div></div>
@@ -93,6 +151,8 @@
     <div class="cf-row"><button value="cancel">Cancel</button><button id="cf-alt" value="alt" hidden></button><button id="cf-go" value="go" class="primary"></button></div>
   </form>
 </dialog>
+<div id="coach-overlay" hidden><div class="big" id="co-big"></div><div class="small" id="co-small"></div><button id="co-close">Close (Esc)</button></div>
 <script src="/app.js"></script>
+<script src="/tune.js"></script>
 </body>
 </html>

@@ -25,7 +25,11 @@ async function post(body) {
 function connect() {
   const es = new EventSource("/api/stream");
   es.addEventListener("snapshot", (m) => { const d = JSON.parse(m.data); S.events = d.events; S.proposals = d.proposals;
-    S.status = d.status; S.live = d.live; renderAll(); });
+    S.status = d.status; S.live = d.live; renderAll();
+    if (window.onTune) { onTune(d.tune); onDrive(d.drive); } });
+  // The Tune panel (tune.js): the engine's state, and the REMOTE run's.
+  es.addEventListener("tune", (m) => window.onTune && onTune(JSON.parse(m.data)));
+  es.addEventListener("drive", (m) => window.onDrive && onDrive(JSON.parse(m.data)));
   es.addEventListener("event", (m) => { const e = JSON.parse(m.data); S.events.push(e); addFeed(e, true); pending(); });
   es.addEventListener("proposals", (m) => { S.proposals = JSON.parse(m.data); renderCards(); });
   es.addEventListener("status", (m) => { S.status = JSON.parse(m.data); renderStatus(); });
@@ -45,6 +49,7 @@ function renderStatus() {
   chip("chip-bt", s.live ? `${s.rate} Hz` : "off", s.live ? "ok" : "bad");
   chip("chip-usb", s.usb ? "in" : "out", s.usb ? "ok" : "");
   chip("chip-ai", s.agent ? "listening" : "away", s.agent ? "ok" : "bad");
+  $("chip-fake").hidden = !s.fake;
   $("live-hint").textContent = s.live ? `chair clock ${(s.chair_ms / 1000).toFixed(1)} s` : "no Bluetooth data: press Connect BT";
   const ride = $("btn-ride");
   ride.classList.toggle("on", !!s.ride);
@@ -72,6 +77,7 @@ setInterval(() => {
 const ACT = new Set(["apply", "flash", "pull", "tap", "result", "ride", "rider", "propose", "withdraw"]);
 function cat(e) {
   if (e.who === "chair") return "chair";
+  if (e.who === "tuner") return "act";
   if (["note", "mark", "send", "say"].includes(e.kind)) return "talk";
   return ACT.has(e.kind) ? "act" : "chair";
 }
@@ -126,17 +132,17 @@ function actionText(a) {
   if (!a) return "";
   if (a.type === "build") return `Flash build ${a.option} over USB`;
   if (a.type === "flash") return `Flash ${a.expect} over USB`;
-  if (a.type === "settings") return "Bluetooth: " + a.sets.map((s) => `${s.name} = ${s.value}`).join(", ") + (a.save ? " (then save)" : "") + " · DISARM only";
+  if (a.type === "settings") return "Bluetooth: " + a.sets.map((s) => `${s.name} = ${s.value}`).join(", ") + (a.save ? " (then save, DISARM only)" : "") + " · in DISARM or LEAN";
   return a.type;
 }
 function card(p) {
   const lib = p.source === "library";
   const st = lib ? (p.last || "") : p.status;
   const d = document.createElement("div");
-  d.className = `card ${lib ? "lib" : ""} ${lib ? "" : p.status}`;
+  d.className = `card ${lib ? "lib" : ""} ${lib ? "" : p.status} ${p.source === "tuner" ? "tuner" : ""}`;
   const stamp = p.stamp || p.action?.expect || "";
   d.innerHTML = `
-    <div class="card-top"><h3>${esc(p.title)}</h3><span class="badge">${lib ? "LIBRARY" : "AI #" + p.pid}${stamp ? " · " + stamp : ""}</span></div>
+    <div class="card-top"><h3>${esc(p.title)}</h3><span class="badge">${lib ? "LIBRARY" : (p.source === "tuner" ? "AUTO-TUNE #" : "AI #") + p.pid}${stamp ? " · " + stamp : ""}</span></div>
     <div class="sec"><label>What changes</label>${esc(p.change)}</div>
     <div class="sec game"><label>In the game you should feel</label>${esc(p.gameplay)}</div>
     <div class="sec"><label>Watch for / test</label>${esc(p.watch)}</div>
@@ -157,7 +163,7 @@ function card(p) {
   return d;
 }
 function renderCards() {
-  const ai = S.proposals.filter((p) => p.source === "agent" && p.status !== "withdrawn");
+  const ai = S.proposals.filter((p) => p.source !== "library" && p.status !== "withdrawn");
   const box = $("cards"); box.innerHTML = "";
   if (!ai.length) box.innerHTML = `<div class="empty">Nothing on deck yet. Tell the AI what you felt, and it will put a change here.</div>`;
   for (const p of ai) box.appendChild(card(p));

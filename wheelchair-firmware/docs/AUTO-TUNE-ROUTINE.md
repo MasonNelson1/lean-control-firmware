@@ -117,3 +117,89 @@ Reproduce: `python -X utf8 tools\autotune_probe\probe.py turn 0,0.1,0.2,0.3 0,0.
 ## Brief for the Claude that builds this
 
 Start with step 0, not the optimizer. Read this page, `docs/AUTO-LEAN-COMP.md` (branch `charles/auto-lean-comp`), `tools/twin/README.md` and `docs/tuning-options/OPTION-D-intent.md`. The probe scripts show how to drive the twin with a held lean. The twin rider lives in `tools/twin/sim.h` (`Rider::step`); the intent is open loop, and that is the first suspect. Done for step 0 means the twin's lowest-wobble turn comp for Mason's body lands within ±0.1 of 0.235, without breaking `twin.py validate`. Charles approves every motor-commanding change before it runs, and nothing gets flashed without him.
+
+## Built on 2026-12-09: the laptop half (Pit Wall's Tune panel)
+
+Laptop only, nothing flashed. Code: `tools/autotune/` (rep finding and scoring, the step rule, rider profiles, the live session, the REMOTE script), `tools/pitwall/` (the Tune panel), `tools/lean_comp_fit.py` (brought over from `charles/auto-lean-comp`). A CLI reads logs with the same code: `python -X utf8 tools\autotune score LOG --kind turn --value 0.235` (also `fit-turn`, `fit-still`, `bowl`, `script`). Tests: `tools/tests/test_autotune.py`, `test_autotune_engine.py`, `test_lean_comp_fit.py`.
+
+Where it differs from the design above, and why:
+
+- **The signed residual is read in the 1-3 Hz band.** The raw CoP and the chair's acceleration are both band-passed, then the CoP is fitted on the acceleration 0.1-0.6 s earlier, and the throw is the sum of those lag coefficients; residual = gain in force minus that throw. Without the band filter, Mason's 12/05 circles read a *negative* throw (-0.3): he leans further into a turn, the turn gets harder, and a plain fit reads that as the body being thrown inward. With it, the same circles read +0.3 to +0.5, in line with the 12/08 study's arx fit.
+- **A runaway has to happen twice.** On 12/05 the runaway check fired on about 8% of held circles ridden at turn comp 0, where compensation cannot cause one. So the first runaway steps back to the last good value and repeats the rep; the second stops the gain there.
+- **For braking, "rocking" is the rebound** (the speed command climbing back while the rider still leans back). A stop is too short for a 1-3 Hz band.
+- **The braking turn fade and Option D's body frequency and damping** have no direction reading, so they are tuned on rocking alone: walk one way while it improves, turn round from the best with half the step, stop at a quarter of the step.
+
+### Settings over Bluetooth: LEAN or DISARM
+
+The firmware takes settings writes in **DISARM and LEAN** (`main.cpp` `replyToConfiguration`, since af2f394 on 2026-12-05). REMOTE and ASSIST refuse them, and saving to EEPROM waits for DISARM. 123, 125 and Option D's gains go to the tuning store about a second after a change (in DISARM, or in LEAN with both wheels under 3 RPM); 97 is saved into the active profile two seconds into DISARM. So **the rider can keep rolling between reps**: the coach says "roll easy" while a value goes in, and the next rep counts only once the value has been read back. Pit Wall's cards used to say "DISARM only"; they now say "in DISARM or LEAN".
+
+On this branch 123 and 125 are not RAM-only any more: they come back after a restart from the tuning store, unless a flash changes `TUNING_GENERATION` (every Option A rung does). The re-apply banner covers both cases.
+
+### The REMOTE sit-still run: built, guarded, never tried
+
+It works with the firmware as it is. The laptop sends the handset's drive frame (`0x01`, int16 left, int16 right, COBS-framed) through the tap's local bridge, and the firmware zeroes the targets 100 ms after the last frame. The guards, in the order they act:
+
+1. It sits in a collapsed section marked "MOVES THE CHAIR · NEVER TRIED". Unlocking needs three boxes ticked (spotter, court clear, rider ready) and DRIVE typed. The unlock lapses after 2 minutes and after every run.
+2. The server refuses to unlock unless the Bluetooth data is under 0.5 s old, the chair reports REMOTE (someone at the chair pressed the button: the laptop cannot change the mode), the wheels are still, and the response curves (settings 30, 31) were read back.
+3. Nothing moves until someone **holds** the button (or the H key). The page sends a heartbeat every 100 ms; if one is 200 ms late the server stops sending, and the firmware's own 100 ms timeout zeroes the wheels. Letting go, hiding the tab or switching windows all count as letting go.
+4. A five-second spoken countdown, then the script: three straights (speed up, cruise 3 s, stop) and a held circle each way, 56 s in all. Limits: standard 1.0 m/s, 1.0 m/s², 0.5 rad/s; **the Parker preset, the default, is half that**; hard caps of 2 m/s, 2 m/s² and 1 rad/s.
+5. Watchdogs on the chair's own data: it stops sending if the data is 0.5 s old, the mode is not REMOTE, or the measured speed or turn rate is over 130% of the script (plus a margin).
+
+After a full run the still fit (the study's estimator) runs on the captured data and puts up a card with the next values, each at most 0.1 from what is in force, flagged when a fit is above a firmware cap. On a simulated rider doing this exact script it recovers the body within about 10%.
+
+**What the firmware would need for this to be properly safe** (not changed here):
+
+- A gentle stop on link loss. Today a missed frame stops the chair at the wheel smoother's MAX_ACCEL (about 3.7 m/s², jerk-limited), not at the script's 0.5-1 m/s². For Parker that is the biggest risk in the run.
+- A REMOTE speed and acceleration limit of its own. Today the only REMOTE speed cap is 2.46 m/s (half of MAX_SPEED) under the knob, and the acceleration limit is MAX_ACCEL. The script's limits are enforced only on the laptop.
+- A drive frame in m/s and rad/s. Today the frame goes through the response curves, the turn authority and the lean wheel-target shaping, so the laptop inverts all of that open loop (checked against the firmware's code, never against the chair). The frame's budget (speed + turn within one) also limits the circles to 0.64 m/s at 0.5 rad/s, so 0.32 m/s² sideways, well under the study's 0.9-2 m/s²: the turn fit gets less to work with.
+- A run marker (`DBG EVT fit start/stop`), so a log shows the run without a clock window.
+
+**First try with the wheels off the ground and nobody in the chair** (REMOTE works with an empty seat): Parker preset, check the wheel directions and the panel's "max m/s, rad/s" line against the limits. Then a rider.
+
+### The scorer on real logs (12/02, 12/05)
+
+Free riding, not deliberate reps, so this is a weak test. Live CSVs from the main checkout, with the in-force values as given in the brief. Medians, interquartile range in brackets:
+
+| Turn comp (12/05, held circles of 3 s or more) | reps | rocking ×100 | throw read | residual |
+|---|---|---|---|---|
+| 0 (10:31-11:51), "turns pulse" | 39 | 25.8 (22.9-28.7) | +0.32 | -0.32 |
+| 0.235 (11:52-12:48), "feels great" | 40 | 23.9 (19.2-25.8) | +0.45 | -0.21 |
+| 0.15 (12:48-13:36), "feels great" | 28 | 27.1 (23.8-30.6) | +0.52 | -0.38 |
+| 0.235 (13:36-16:21) | 123 | 25.5 (18.1-29.0) | +0.41 | -0.18 |
+
+- **The rocking score does not rank these the way Mason felt them.** 0.235 in the late morning is a little steadier than 0, but 0.15 is the roughest of the four, and every range overlaps. The same holds for 1.5-3 m/s circles only, or for holds of 5 s or more.
+- **The throw reads +0.3 to +0.5 in every window**, so the residual says "too low" at every setting: the search would climb to the 0.3 cap and report that Mason needs more than the firmware allows. That matches the 12/08 study (arx 0.3-0.4, and it reads low) but not "0.235 feels great". The throw should not depend on the setting; it moves from 0.32 to 0.52 between windows, which is the noise of this reading on free riding.
+- **The runaway check fires on 3-10% of circles at every setting, including 0.** False positives, on free riding at least.
+- **Braking can't be ranked.** Stops at 0.1 (10:31-10:58, 12 of them) rebound less than at 0.2 (19 and 278). The throw reads with both signs (-0.5 at 0.1, +0.1 to +0.4 at 0.2). The self-braking counter fires 1.5-2.4 times a minute on 12/05 at 0.2 and 1.7 a minute on 12/02 after 21:52: it does not pick out 12/02's 0.3. (`drive_constants.h` says braking 0.1 was never ridden; the 12/08 study's table says 10:31-10:58 was 0.1. One of them is wrong.)
+- **Launch can't be checked.** Free riding has almost no held take-offs from a standstill: 0 and 8 on 12/05, 0 and 3 on 12/02.
+
+So the scorer is **not validated**. Before trusting Auto mode, ride deliberate reps at turn comp 0 and at 0.235 in Propose mode (the recipe below) and see whether rocking and residual tell them apart. If they don't, the panel is still a good way to run and log a hand-tuning set in Propose mode, with the rider's feel deciding.
+
+## How to use the Tune panel
+
+For Charles and for the AI thread running the session. Pit Wall as usual (`pitwall.py up`, Monitor on `pitwall.py watch`). The Tune panel is at the top of the middle column. **Big coach** puts the coach line full screen, readable from the chair.
+
+**Before the first set**
+
+1. Pick the rider in the top bar. Bluetooth live, chair in DISARM.
+2. If the banner says the chair restarted, or that its values differ from the rider's profile, press **Re-apply**. On a build without the `DBG SET` line the panel only knows what it wrote itself, and says so.
+3. Re-read reach (92-95): it drifts between rides.
+4. **Measure still (10 s)**: the rider sits still in DISARM. This sets the noise floor for this rider.
+
+**A set: one gain, about 8-12 reps, 5 minutes**
+
+1. Order: **turn first** (the clearest symptom), then braking, then launch; the braking turn fade last, if at all. On an Option D build the panel shows only D's gains (D ignores 97/123/125): side gain first, then forward, then yaw (spins).
+2. Start from **low**, the default. Approach from below: over-compensation is the side that runs away.
+3. **Propose mode first**, always for a new rider and for Parker. Each next value is a card: tap **Set over BT**, and the coach says when it has been read back. Do the rep the coach shows ("Rep 3 of ~10: roll, lean right to your mark, hold 8 s, then sit up"): same mark and same speed every time, alternating sides. The rep is scored a second after it ends, and shows in the table and on the chart (a dot per rep, rocking against the value; the arrow is which way that rep says to go).
+4. Switch to **Auto** only after Propose has run a clean set on this rider and the scorer has been seen to tell a bad value from a good one (on the 12/05 data it did not). Auto writes the next value right after each rep, never during one, at most 0.05 a step, inside the firmware's limits. Every write wakes the AI. **STOP + REVERT** puts back the value from before the set; **Stop, keep value** leaves it.
+5. A set ends by itself: **tuned** (two reps in a row inside the noise), **back to the last good value** (a second runaway, or rocking up two reps running), or **needs more than the firmware allows** (pinned at a cap: tell Charles; it is a firmware change, not a setting).
+6. Then two minutes of normal riding, and ask the rider: smoother or worse than their hand-tuned values? **Their feel decides**, not the number.
+7. **Save to rider** stores the result (only a tuned one, unless "save anyway" is ticked). The old set is kept; **Revert rider to previous set** brings it back.
+
+**Comparing with the hand-tuned profile.** Mason 0.2 / 0.2 / 0.235, Brian 0.3 / 0.35 / 0.3 (braking / launch / turn). After a tuned set, re-apply the hand-tuned profile and ride the same reps, then the tuned value again (A-B-A). Mark each ride with Start/End ride and a radio call, then Send to AI.
+
+**Fit turn from this ride.** The 12/08 study's arx fit on this ride's live data or the newest SD log. Rough (about ±30%, and it reads low): use it to see whether a rider is far over the 0.3 cap, not to set the last 0.05.
+
+**For the AI thread.** `tune`, `autoapply`, `profile`, `fit` and `drive` events wake the watcher; rep scores (`tunerep`) wait for the next Send, like notes. After an `autoapply`, say in one line what the rider should feel. After a set finishes, say what the result means and whether to save it. If the rider's feel and the panel disagree, believe the rider and say so in the history. Never start a REMOTE run: only a person at the page can, by holding the button.
+
+**Rehearse without a chair.** In one window: `set PITWALL_HOME=%TEMP%\pw`, `set PITWALL_LIVE=%TEMP%\pw\live.csv`, `set PITWALL_FAKE_CHAIR=1`, then `python -X utf8 tools\pitwall\pitwall.py --port 7799 serve`. In another: `python -X utf8 tools\pitwall\pitwall.py replay sim:turn %TEMP%\pw\live.csv --loop` (also `sim:brake`, `sim:launch`, `sim:still` for the REMOTE panel, or a real log with `--from` and `--to`). The page shows FAKE CHAIR; nothing is sent anywhere.

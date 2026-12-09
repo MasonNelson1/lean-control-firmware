@@ -22,6 +22,16 @@ Run with Windows Python, standard library only (pyserial is optional, for the US
 
 History: logs\pitwall\<date>\events.jsonl in the main checkout (local, never edited,
 only appended). Builds for the library: tools\pitwall\builds.json.
+
+The Tune panel (auto-tuning lean compensation, docs/AUTO-TUNE-ROUTINE.md) runs
+tools/autotune: rep finding and scoring on the live lines, the step rule, rider
+profiles (logs\pitwall\riders.json, seeded from tools\pitwall\riders.json), the
+12/08 study's fits, and the guarded REMOTE sit-still run.
+
+Testing without a chair: PITWALL_HOME (history and profiles), PITWALL_LIVE (a CSV to
+tail; `pitwall.py replay LOG OUT.csv` writes one at real speed), --port 7799, and
+PITWALL_FAKE_CHAIR=1: settings writes go to an in-memory fake chair (read back as
+usual) and REMOTE frames are recorded, never sent. The page says FAKE CHAIR.
 """
 
 import argparse
@@ -42,6 +52,9 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 HERE = os.path.dirname(os.path.abspath(__file__))
 TOOLS = os.path.dirname(HERE)
 ROOT = os.path.dirname(TOOLS)  # wheelchair-firmware in the main checkout
+sys.path.insert(0, TOOLS)
+from autotune import engine as tune_engine, fits as tune_fits, gains as tune_gains  # noqa: E402
+from autotune import profiles as tune_profiles, remote as tune_remote  # noqa: E402
 PAGE = os.path.join(HERE, "page")
 PORT = 7788
 # The folder the option builds come from (branch charles/options-integrated, 2026-12-09).
@@ -53,10 +66,13 @@ SD_DIR = os.path.join(ROOT, "logs", "sd")
 FLASH_TARGET = os.path.join(TOOLS, "flash_target.json")
 PY = sys.executable.replace("pythonw.exe", "python.exe")
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+HOME = os.environ.get("PITWALL_HOME") or os.path.join(ROOT, "logs", "pitwall")
+FAKE = os.environ.get("PITWALL_FAKE_CHAIR") == "1"
 
 # Kinds that wake the agent at once. Notes and marks wait for the team's Send, and
 # go with it; everything that changes the chair or ends a ride wakes it.
-WAKE = {"send", "apply", "flash", "tap", "pull", "ride", "result", "fault", "stamp", "rider", "hello"}
+WAKE = {"send", "apply", "flash", "tap", "pull", "ride", "result", "fault", "stamp", "rider", "hello",
+        "tune", "autoapply", "profile", "drive", "fit"}  # tune reps (tunerep) wait, like notes
 LIVE_KEYS = ["time_ms", "F", "B", "L", "R", "total", "speed", "turn", "leftTargetRPM", "rightTargetRPM",
              "leftSmoothedRPM", "rightSmoothedRPM", "leftActualRPM", "rightActualRPM",
              "leftBoostCurrent", "rightBoostCurrent", "stopped", "mode"]
@@ -71,7 +87,7 @@ def now_iso():
 class Wall:
     def __init__(self):
         day = dt.date.today().isoformat()
-        self.dir = os.path.join(os.environ.get("PITWALL_HOME") or os.path.join(ROOT, "logs", "pitwall"), day)
+        self.dir = os.path.join(HOME, day)
         os.makedirs(self.dir, exist_ok=True)
         self.path = os.path.join(self.dir, "events.jsonl")
         self.lock = threading.RLock()
@@ -92,10 +108,13 @@ class Wall:
         self.ride = None             # {"n":, "start_id":, "t0":}
         self.rider = None
         self.recent_text = {}
+        self.drive = None            # the REMOTE sit-still run (DriveCtl)
+        self.capture = None          # lines kept for the sit-still fit while a run is armed
         self._load()
         self.library = self._library()
         for b in self.library:
             self.proposals[b["pid"]] = b
+        self.tune = tune_engine.Engine(tune_hooks(), tune_profiles.Profiles(os.path.join(HOME, "riders.json")))
         if not self.events:
             self.add("system", "hello", text="Pit Wall opened for the day. History file: " + self.path)
 
@@ -133,7 +152,7 @@ class Wall:
         k = e["kind"]
         if k == "propose":
             p = dict(e["data"])
-            p.update(pid=str(e["id"]), source="agent", status="open", at=e["id"])
+            p.update(pid=str(e["id"]), source=p.get("source", "agent"), status="open", at=e["id"])
             self.proposals[p["pid"]] = p
         elif k in ("withdraw", "apply", "result") and e.get("data", {}).get("pid") in self.proposals:
             p = self.proposals[e["data"]["pid"]]
@@ -167,7 +186,7 @@ class Wall:
             return e
 
     def proposal_list(self):
-        return sorted(self.proposals.values(), key=lambda p: (p["source"] != "agent", -int(p.get("at", 0))))
+        return sorted(self.proposals.values(), key=lambda p: (p["source"] == "library", -int(p.get("at", 0))))
 
     # ---------------------------------------------------------- page stream
     def push(self, kind, payload):
@@ -187,14 +206,18 @@ class Wall:
         alive = time.time() - self.live_at < 3
         return dict(live=alive, rate=round(self.rate, 1) if alive else 0, mode=self.mode if alive else None,
                     stamp=self.stamp, usb=self.usb, staged=dict(expect=target.get("expect"), what=target.get("what")),
-                    agent=time.time() - self.agent_poll < 45, agent_seen=self.agent_seen,
+                    agent=time.time() - self.agent_poll < 45, agent_seen=self.agent_seen, fake=FAKE,
                     job=self.job and dict(title=self.job["title"], lines=self.job["lines"][-6:]),
                     ride=self.ride, rider=self.rider, chair_ms=self.chair_ms if alive else None)
 
     def snapshot(self):
+        # The tune engine and the REMOTE driver have their own locks and call back into
+        # this one, so their status is taken outside it (lock order: theirs, then W's).
+        tune = self.tune.status()
+        drive = self.drive.status() if self.drive else None
         with self.lock:
             return dict(events=self.events[-600:], proposals=self.proposal_list(), status=self.status(),
-                        header=LIVE_KEYS, live=list(self.live)[-20 * 30:])
+                        header=LIVE_KEYS, live=list(self.live)[-20 * 30:], tune=tune, drive=drive)
 
     # ---------------------------------------------------------- agent inbox
     def wake_events(self, after):
@@ -235,7 +258,9 @@ def tail_live():
             continue
         if pos is None or size < pos:
             with open(LIVE, encoding="utf-8", errors="replace") as f:
-                header = f.readline().strip().split(",")
+                head = f.readline().strip()
+            header = head.split(",")
+            W.tune.feed(head)
             pos = size if pos is None else 0
         if size == pos:
             time.sleep(0.05)
@@ -250,6 +275,14 @@ def tail_live():
         pos += cut + 1
         rows = []
         for line in chunk[:cut].decode("utf-8", "replace").splitlines():
+            if line.startswith("host_time,"):
+                # a new tap file (or one that was empty when the server started)
+                header = line.strip().split(",")
+                W.tune.feed(line)
+                continue
+            W.tune.feed(line)
+            if W.capture is not None:
+                W.capture.append(line)
             parts = line.split(",")
             if len(parts) < 2:
                 continue
@@ -340,6 +373,9 @@ def run_job(title, fn, pid=None):
                 W.job = None
             W.add("system", "result", text=f"{title}: {summary}",
                   data=dict(pid=pid, status=status, lines=lines))
+            p = W.proposals.get(pid) if pid else None
+            if p and p.get("source") == "tuner":
+                W.tune.card_done(pid, status, p["action"]["sets"])
     threading.Thread(target=go, daemon=True).start()
     return True
 
@@ -400,27 +436,7 @@ def job_for(p, flash=True):
             return do_flash(p["title"])
         return fn
     if a["type"] == "settings":
-        def fn():
-            if time.time() - W.live_at > 3:
-                return "failed", "no Bluetooth data: connect Bluetooth first (and the chair must be in DISARM)"
-            cfg = os.path.join(TOOLS, "chair_config.py")
-            report = []
-            for s in a["sets"]:
-                code, lines = stream([PY, "-X", "utf8", cfg, "set", s["name"], str(s["value"])], ROOT)
-                code2, got = stream([PY, "-X", "utf8", cfg, "get", s["name"], "--json"], ROOT)
-                try:
-                    val = json.loads(got[-1]).get("value")
-                except (ValueError, IndexError, AttributeError):
-                    val = None
-                ok = val is not None and abs(float(val) - float(s["value"])) < 1e-3 * max(1, abs(float(s["value"])))
-                report.append(f"{s['name']}={val} ({'confirmed' if ok else 'NOT confirmed'})")
-                if not ok:
-                    return "failed", "; ".join(report) + ". " + " ".join(lines[-2:])
-            if a.get("save"):
-                code, lines = stream([PY, "-X", "utf8", cfg, "save"], ROOT)
-                report.append("saved" if code == 0 else "save FAILED")
-            return "applied", "; ".join(report) + " (read back over Bluetooth)"
-        return fn
+        return settings_fn(a["sets"], a.get("save"))
     raise ValueError("unknown action " + a["type"])
 
 
@@ -443,6 +459,351 @@ def job_tap():
     return "failed", "the tap started but no data after 20 s (chair on? HC-06 paired?)"
 
 
+# ===================================================================== settings writes
+# The chair takes Bluetooth settings writes in DISARM and in LEAN (main.cpp
+# replyToConfiguration, since af2f394 on 2026-12-05); saving to EEPROM waits for DISARM.
+# REMOTE and ASSIST refuse. Settings 123/125 and Option D's go to the tuning store a
+# second after a change (DISARM, or LEAN with the wheels under 3 RPM).
+WRITABLE_MODES = ("DISARM", "LEAN")
+
+
+class FakeChair:
+    """PITWALL_FAKE_CHAIR=1: an in-memory chair for testing the page end to end. Refuses
+    outside DISARM/LEAN like the firmware, reads back what was set, and prints a DBG SET
+    line into the tune engine as the new firmware does."""
+
+    def __init__(self):
+        self.values = tune_gains.defaults()
+        self.lock = threading.Lock()
+
+    def set(self, name, value):
+        time.sleep(0.3)
+        if W.mode is not None and W.mode not in WRITABLE_MODES:
+            return False, "refused: switch the chair to DISARM and try again"
+        with self.lock:
+            if name not in self.values and name not in tune_gains.BY_NAME:
+                return False, f"No setting matches '{name}'"
+            self.values[name] = float(value)
+        return True, ""
+
+    def get(self, name):
+        with self.lock:
+            return self.values.get(name)
+
+    def set_line(self):
+        v = self.values
+        g = lambda n: v.get(n, 0.0)  # noqa: E731
+        d = tune_gains.d_build_for_stamp(W.stamp)
+        return (f"DBG SET {W.chair_ms or 0} why=change b={g('Braking lean compensation'):.3f} "
+                f"bf={g('Braking turn fade'):.2f} l={g('Launch lean compensation'):.3f} "
+                f"t={g('Turn lean compensation'):.3f} rf=1.80 rb=1.50 rl=2.00 rr=2.00 "
+                f"ifg={g('Intent forward gain'):.3f} isg={g('Intent side gain'):.3f} iyg={g('Intent yaw gain'):.3f} "
+                f"ihz={g('Intent body frequency'):.2f} iz={g('Intent body damping'):.2f} d={1 if d else 0}")
+
+
+FAKE_CHAIR = FakeChair() if FAKE else None
+
+
+def settings_fn(sets, save=False):
+    """A job: write each setting, read it back, fail on the first mismatch."""
+    def fn():
+        if time.time() - W.live_at > 3:
+            return "failed", "no Bluetooth data: connect Bluetooth first (writes work in DISARM or LEAN)"
+        if W.mode is not None and W.mode not in WRITABLE_MODES:
+            return "failed", f"the chair is in {W.mode}: settings can be written in DISARM or LEAN only"
+        report = []
+        if FAKE_CHAIR:
+            for st in sets:
+                ok, why = FAKE_CHAIR.set(st["name"], st["value"])
+                val = FAKE_CHAIR.get(st["name"])
+                job_line(f"FAKE CHAIR: {st['name']} = {val}")
+                if not ok:
+                    return "failed", f"{st['name']}: {why} (fake chair)"
+                report.append(f"{st['name']}={val} (confirmed)")
+            W.tune.feed(time.strftime("%H:%M:%S.000") + "," + FAKE_CHAIR.set_line())
+            return "applied", "; ".join(report) + " (FAKE CHAIR: nothing was sent)"
+        cfg = os.path.join(TOOLS, "chair_config.py")
+        for st in sets:
+            code, lines = stream([PY, "-X", "utf8", cfg, "set", st["name"], str(st["value"])], ROOT)
+            code2, got = stream([PY, "-X", "utf8", cfg, "get", st["name"], "--json"], ROOT)
+            try:
+                val = json.loads(got[-1]).get("value")
+            except (ValueError, IndexError, AttributeError):
+                val = None
+            ok = val is not None and abs(float(val) - float(st["value"])) < 1e-3 * max(1, abs(float(st["value"])))
+            report.append(f"{st['name']}={val} ({'confirmed' if ok else 'NOT confirmed'})")
+            if not ok:
+                hint = " The chair refuses writes outside DISARM and LEAN." if code == 3 else ""
+                return "failed", "; ".join(report) + ". " + " ".join(lines[-2:]) + hint
+        if save:
+            code, lines = stream([PY, "-X", "utf8", cfg, "save"], ROOT)
+            report.append("saved" if code == 0 else "save FAILED (saving needs DISARM)")
+        return "applied", "; ".join(report) + " (read back over Bluetooth)"
+    return fn
+
+
+def read_setting(name):
+    """One value over Bluetooth (read-only: allowed in any mode). None if unreadable."""
+    if FAKE_CHAIR:
+        return {"30": [0.5, 0.25], "31": [0.35, 0.20]}.get(str(name), FAKE_CHAIR.get(name))
+    code, got = stream([PY, "-X", "utf8", os.path.join(TOOLS, "chair_config.py"), "get", str(name), "--json"], ROOT)
+    try:
+        return json.loads(got[-1]).get("value")
+    except (ValueError, IndexError, AttributeError):
+        return None
+
+
+# ===================================================================== the Tune panel's hooks
+def tune_hooks():
+    def event(kind, text, data):
+        return W.add("tuner", kind, text=text, data=data)
+
+    def apply(sets, title, on_done):
+        if W.job:
+            return f"busy: {W.job['title']}"
+        fn = settings_fn(sets)
+
+        def job():
+            status, summary = fn()
+            on_done(status == "applied", summary)
+            return status, summary
+        return None if run_job(title, job) else "busy"
+
+    def card(title, change, gameplay, watch, undo, sets):
+        e = W.add("tuner", "propose", text=title,
+                  data=dict(title=title, change=change, gameplay=gameplay, watch=watch, undo=undo, risk="",
+                            source="tuner", action=dict(type="settings", sets=sets, save=False)))
+        return str(e["id"])
+
+    def withdraw(pid, why):
+        W.add("tuner", "withdraw", text=why, data=dict(pid=str(pid)))
+
+    return dict(event=event, apply=apply, card=card, withdraw=withdraw,
+                d_build=lambda: tune_gains.d_build_for_stamp(W.stamp), rider=lambda: W.rider,
+                job_busy=lambda: bool(W.job))
+
+
+def tune_loop():
+    """Score reps about twice a second, keep the panel fresh, push the REMOTE status."""
+    last = 0.0
+    while True:
+        time.sleep(0.5)
+        try:
+            changed = W.tune.poll()
+        except Exception as ex:  # the panel must never take the server down
+            changed = True
+            print(now_iso(), "tune poll failed:", repr(ex), flush=True)
+        active = (W.tune.s and W.tune.s["state"] not in ("finished", "stopped")) or W.tune.still
+        if changed or active or time.time() - last > 5:
+            W.push("tune", W.tune.status())
+            last = time.time()
+        if W.drive:
+            W.push("drive", W.drive.status())
+
+
+# ===================================================================== fits
+def live_lines_since(path, since_clock):
+    """The header and the lines of a tap CSV from a time of day on (HH:MM:SS), read fast."""
+    with open(path, encoding="utf-8", errors="replace") as f:
+        head = f.readline().rstrip("\n")
+        out = [head]
+        for line in f:
+            if line[:8] >= since_clock:
+                out.append(line.rstrip("\n"))
+    return out
+
+
+def job_fit_turn(source):
+    """arx turn fit on the latest ride: 'live' (the live CSV from the ride start, or the
+    last 20 minutes) or 'sd' (the newest SD log)."""
+    def go():
+        try:
+            if source == "sd":
+                path = tune_fits.latest_log(os.path.join(SD_DIR, "no-live-here"), SD_DIR)
+                if not path:
+                    raise RuntimeError("no SD logs in " + SD_DIR + " (press Pull SD first)")
+                T, what = tune_fits.tracks_for(path), os.path.basename(path)
+            else:
+                start = W.ride["t0"][11:19] if W.ride else time.strftime("%H:%M:%S",
+                                                                          time.localtime(time.time() - 1200))
+                T, what = tune_fits.tracks_for(lines=live_lines_since(LIVE, start)), f"live data since {start}"
+            r = tune_fits.turn_from_ride(T)
+            r["source"] = what
+            if r.get("turn") is not None:
+                cap = tune_gains.gain("turn")["hi"]
+                flag = " That is ABOVE the firmware's 0.3 cap." if r["turn"] > cap else ""
+                text = (f"Turn throw from {what}: about {r['turn']:.2f} in per m/s² (range {r['lo']} to {r['hi']})."
+                        f"{flag} " + r["why"])
+            else:
+                text = f"Turn fit from {what}: no result. " + r.get("why", "")
+        except Exception as ex:
+            r = dict(kind="arx-turn", ok=False, why=f"{type(ex).__name__}: {ex}")
+            text = "Turn fit failed: " + r["why"]
+        W.tune.fit = r
+        W.tune.changed = True
+        W.add("tuner", "fit", text=text, data=r)
+    threading.Thread(target=go, daemon=True).start()
+
+
+def fit_still_and_card(lines, why):
+    """After a sit-still run: the still fit, an event, and a card with the next values."""
+    try:
+        T = tune_fits.tracks_for(lines=lines)
+        # The next value steps from what is in force; when the chair has not said (no DBG
+        # SET on this build) and nothing was written, from the rider's profile, else the default.
+        prof = W.tune.profiles.current(W.rider) if W.rider else {}
+        cur = {k: next(v for v in (W.tune.in_force.get(n), prof.get(n), tune_gains.BY_NAME[n]["default"])
+                       if v is not None) for k, n in tune_fits.NAMES.items()}
+        r = tune_fits.still(T, cur)
+    except Exception as ex:
+        r = dict(kind="still", ok=False, why=f"{type(ex).__name__}: {ex}", gains={})
+    r["source"] = why
+    W.tune.fit = r
+    W.tune.changed = True
+    if not r["ok"]:
+        W.add("tuner", "fit", text="Sit-still fit: no result. " + r.get("why", ""), data=r)
+        return
+    parts, sets = [], []
+    for k, g in r["gains"].items():
+        if g["fit"] is None:
+            continue
+        rng = f" ({g['lo']} to {g['hi']})" if g["lo"] is not None else ""
+        parts.append(f"{g['name']}: fit {g['fit']:.2f}{rng}" + (" ABOVE the firmware cap" if g["above_cap"] else "")
+                     + ("" if g["sure"] else " (range too wide to use)"))
+        if g["next"] is not None and g["sure"] and (g["now"] is None or abs(g["next"] - g["now"]) > 0.004):
+            sets.append(dict(name=g["name"], value=round(g["next"], 3)))
+    text = "Sit-still fit (rider still, chair driving): " + "; ".join(parts)
+    W.add("tuner", "fit", text=text, data=r)
+    if sets and not tune_gains.d_build_for_stamp(W.stamp):
+        W.add("tuner", "propose", text="Sit-still fit: next values",
+              data=dict(title="Sit-still fit: next values", source="tuner",
+                        change="; ".join(f"{s['name']} -> {s['value']}" for s in sets) +
+                        " (each at most 0.1 from what is in force). " + text,
+                        gameplay="If the fit is right, the chair rocks less in turns, stops and take-offs. "
+                                 "The method was within 5% in simulation and has never been checked on a person.",
+                        watch="Two minutes of normal riding, then ask the rider. Compare with the hand-tuned profile.",
+                        undo="Re-apply the rider's profile from the Tune panel.", risk="",
+                        action=dict(type="settings", sets=sets, save=False)))
+
+
+# ===================================================================== the REMOTE sit-still run
+RPM_MS = 1.899 / 60.0   # m/s per wheel RPM (24 in wheels)
+
+
+def telemetry():
+    """(age s, mode, measured m/s, measured rad/s, left positive) from the newest live row."""
+    with W.lock:
+        r = W.live[-1] if W.live else None
+        age = time.time() - W.live_at if W.live_at else None
+    if not r:
+        return age, None, None, None
+    lA, rA = r[LIVE_KEYS.index("leftActualRPM")], r[LIVE_KEYS.index("rightActualRPM")]
+    if lA is None or rA is None or lA != lA or rA != rA:
+        return age, r[-1], None, None
+    return age, r[-1], 0.5 * (lA + rA) * RPM_MS, (rA - lA) * RPM_MS / tune_remote.TRACK_M
+
+
+class DriveCtl:
+    """One unlocked REMOTE run. Made only by an explicit unlock on the page (three boxes
+    ticked and DRIVE typed), started only while the page holds the dead man, never
+    restarted by itself: after it ends, it must be unlocked again."""
+
+    UNLOCK_WORD = "DRIVE"
+    CHECKS = ("spotter", "clear", "rider")
+
+    def __init__(self, preset):
+        if W.job:
+            raise tune_remote.Refused(f"busy: {W.job['title']}")
+        age, mode, v, w = telemetry()
+        if age is None or age > tune_remote.TELEMETRY_LOST_S:
+            raise tune_remote.Refused("no live data from the chair (connect Bluetooth)")
+        if mode != "REMOTE":
+            raise tune_remote.Refused(f"the chair is in {mode}: press REMOTE on the chair first (the laptop "
+                                      "cannot change the mode)")
+        if v is None or abs(v) > 0.1:
+            raise tune_remote.Refused("the chair must be standing still")
+        knees = [read_setting("30"), read_setting("31")]
+        try:
+            exps = [tune_remote.exponent_from_knee(k) for k in knees]
+        except (TypeError, ValueError, IndexError) as ex:
+            raise tune_remote.Refused(f"could not read the response curves (settings 30, 31): {ex}")
+        self.mapper = tune_remote.Mapper(*exps)
+        self.script = tune_remote.Script.build(preset, self.mapper)
+        self.link = tune_remote.FakeLink() if FAKE else tune_remote.BridgeLink()
+        self.token = os.urandom(8).hex()
+        self.preset = preset
+        self.armed_at = time.time()
+        self.fit_done = False
+        self.driver = tune_remote.Driver(self.script, self.mapper, self.link, telemetry, on_change=self.changed)
+        W.capture = []
+
+    def changed(self, st):
+        W.add("tuner", "drive", text=f"REMOTE run {st['state']}" + (f": {st['why']}" if st["why"] else "") +
+              f" (frames sent {st['frames']}, max {st['max_v']} m/s, {st['max_w']} rad/s)", data=st)
+        if st["state"] in ("done", "stopped") and not self.fit_done:
+            self.fit_done = True
+            lines, W.capture = W.capture or [], None
+            if (self.driver.elapsed() or 0) > tune_remote.COUNTDOWN_S + 15 and lines and W.tune.header:
+                threading.Thread(target=fit_still_and_card,
+                                 args=([W.tune.header] + lines, f"the REMOTE run ({st['state']})"),
+                                 daemon=True).start()
+
+    def start(self):
+        self.driver.start()
+        threading.Thread(target=tune_remote.run_driver, args=(self.driver,), daemon=True).start()
+
+    def status(self):
+        st = self.driver.status()
+        st.update(preset=self.preset, fake=FAKE,
+                  script=[dict(t0=round(p["t0"], 1), dur=round(p["dur"], 1), say=p["say"]) for p in self.script.phases])
+        return st
+
+
+def drive(b):
+    """Every REMOTE-run button. Heartbeats are not history; everything else is."""
+    k = b.get("kind")
+    d = W.drive
+    if k == "beat":
+        if d and b.get("token") == d.token:
+            d.driver.beat()
+            return dict(ok=True, state=d.driver.state)
+        return dict(error="not unlocked")
+    if k == "arm":
+        if d and d.driver.state in ("countdown", "running"):
+            return dict(error="a run is going")
+        checks = b.get("checks") or []
+        if (b.get("word") or "").strip().upper() != DriveCtl.UNLOCK_WORD or \
+                any(c not in checks for c in DriveCtl.CHECKS):
+            return dict(error="Tick all three boxes and type DRIVE to unlock.")
+        preset = b.get("preset") if b.get("preset") in tune_remote.PRESETS else "parker"
+        try:
+            W.drive = DriveCtl(preset)
+        except (tune_remote.Refused, OSError, ConnectionError) as ex:
+            W.add("human", "drive", text=f"REMOTE run: unlock refused: {ex}", data=dict(state="refused"))
+            return dict(error=str(ex))
+        W.add("human", "drive", text=f"REMOTE run unlocked ({tune_remote.PRESETS[preset]['label']}); waiting for "
+              "someone to hold the button", data=dict(state="armed", preset=preset, limits=W.drive.script.limits))
+        return dict(ok=True, token=W.drive.token, status=W.drive.status())
+    if k == "start":
+        if not d or b.get("token") != d.token:
+            return dict(error="unlock first")
+        if time.time() - d.armed_at > 120:
+            return dict(error="the unlock is older than 2 minutes: unlock again")
+        if W.mode != "REMOTE":
+            return dict(error=f"the chair is in {W.mode}, not REMOTE")
+        try:
+            d.start()
+        except tune_remote.Refused as ex:
+            return dict(error=str(ex))
+        W.add("human", "drive", text="REMOTE run: countdown started (button held)", data=dict(state="countdown"))
+        return dict(ok=True)
+    if k == "stop":
+        if d:
+            d.driver.stop(b.get("why") or "stopped from the page")
+        return dict(ok=True)
+    return dict(error="unknown " + str(k))
+
+
 # ===================================================================== HTTP
 
 class Handler(BaseHTTPRequestHandler):
@@ -462,7 +823,7 @@ class Handler(BaseHTTPRequestHandler):
         q = dict(x.split("=", 1) for x in qs.split("&") if "=" in x)
         if path in ("/", "/index.html"):
             return self.file("index.html", "text/html")
-        if path in ("/app.js", "/app.css"):
+        if path in ("/app.js", "/app.css", "/tune.js"):
             return self.file(path[1:], "text/javascript" if path.endswith("js") else "text/css")
         if path == "/api/ping":
             return self.send_json(dict(ok=True, history=W.path))
@@ -532,6 +893,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_json(human(body))
         if path == "/api/agent":
             return self.send_json(agent(body))
+        if path == "/api/drive":
+            return self.send_json(drive(body))
         if path == "/api/agent/ack":
             with W.lock:
                 W.agent_seen = max(W.agent_seen, int(body["upto"]))
@@ -565,7 +928,7 @@ def human(b):
         return dict(event=W.add("human", "rider", text=f"Rider is now {b['name']}", data=dict(name=b["name"])))
     if k == "apply":
         p = W.proposals.get(str(b.get("pid")))
-        if not p or (p["source"] == "agent" and p["status"] not in ("open", "failed", "staged")):
+        if not p or (p["source"] != "library" and p["status"] not in ("open", "failed", "staged")):
             return dict(error="That card is not open any more.")
         flash = b.get("flash", True)
         verb = "Set over Bluetooth" if p["action"]["type"] == "settings" else "Flash" if flash else "Stage"
@@ -588,7 +951,45 @@ def human(b):
     if k == "tap":
         W.add("human", "tap", text="Connect Bluetooth live data")
         return dict(ok=run_job("Connect Bluetooth", job_tap))
+    if k.startswith("tune-") or k == "fit-turn":
+        r = tune_action(k, b)
+        W.push("tune", W.tune.status())
+        return r
     return dict(error="unknown " + str(k))
+
+
+def tune_action(k, b):
+    """The Tune panel's buttons. The engine writes its own history events (who=tuner)."""
+    t = W.tune
+    rider = b.get("rider") or W.rider
+    if k == "tune-start":
+        if not rider:
+            return dict(error="Pick the rider first (top bar).")
+        err = t.start(rider, b.get("key"), b.get("mode", "propose"), b.get("start_from", "zero"))
+    elif k == "tune-stop":
+        err = t.stop(revert=bool(b.get("revert", True)))
+    elif k == "tune-mode":
+        err = t.set_mode(b.get("mode"))
+    elif k == "tune-save":
+        err = t.save(rider, bool(b.get("force")))
+    elif k == "tune-profile-revert":
+        err = t.revert_profile(rider) if rider else "pick a rider"
+    elif k == "tune-reapply":
+        err = t.reapply(rider) if rider else "pick a rider"
+    elif k == "tune-dismiss":
+        t.banner_dismissed = True
+        t.reboot = None
+        err = None
+    elif k == "tune-still":
+        err = t.start_still(W.mode)
+    elif k == "fit-turn":
+        src = "sd" if b.get("source") == "sd" else "live"
+        W.add("human", "press", text=f"Fit turn from {'the newest SD log' if src == 'sd' else 'this ride'}")
+        job_fit_turn(src)
+        err = None
+    else:
+        err = "unknown " + k
+    return dict(error=err) if err else dict(ok=True)
 
 
 def agent(b):
@@ -613,7 +1014,7 @@ def serve(port):
         log = open(os.path.join(ROOT, "logs", "pitwall", "server.log"), "a", encoding="utf-8", buffering=1)
         sys.stdout = sys.stderr = log
     W = Wall()
-    for fn in (tail_live, watch_usb):
+    for fn in (tail_live, watch_usb, tune_loop):
         threading.Thread(target=fn, daemon=True).start()
     srv = ThreadingHTTPServer(("127.0.0.1", port), Handler)
     srv.daemon_threads = True
@@ -675,6 +1076,10 @@ def line_for(e):
         return f"{head} TEAM PRESSED: {e['text']}. Say in plain words what this changes and what to feel."
     if k == "result":
         return f"{head} RESULT: {e['text']}"
+    if k == "autoapply":
+        return f"{head} AUTO-TUNE WROTE: {e['text']}. Say in one line what the rider should feel."
+    if k == "drive":
+        return f"{head} REMOTE RUN: {e['text']}"
     return f"{head} {e['who'].upper()} {k}: {e['text']}"
 
 
@@ -714,6 +1119,68 @@ def show_context(send_id):
           "SD logs", b["files"]["sd"], "(pulled on every flash; same chair clock in time_ms).")
 
 
+def replay(src, out, start=None, end=None, speed=1.0, mode=None, loop=False):
+    """Write a ride log into `out` as the tap would, at real speed, with the laptop
+    clock rewritten to now (so the page and the fits see it as live). src: a live CSV,
+    an SD log (.BIN), or sim:KIND[:comp] for autotune's simulated reps. mode: force the
+    mode column (e.g. REMOTE, to rehearse the sit-still run)."""
+    from autotune import sim as tune_sim
+    if src.startswith("sim:still"):
+        # rehearse the REMOTE run: 20 s standing (time to unlock and hold), the script, 5 s
+        preset = src.split(":")[2] if src.count(":") > 1 else "default"
+        lines = tune_sim.simulate_still(tune_remote.Script.build(preset), lead_s=20.0, tail_s=5.0)
+    elif src.startswith("sim:"):
+        parts = src.split(":")
+        kind = parts[1]
+        comp = float(parts[2]) if len(parts) > 2 else 0.0
+        c = {"turn": (0.2, 0.2, comp), "brake": (comp, 0.2, 0.2), "launch": (0.2, comp, 0.2)}.get(kind, (0.2, 0.2, 0.2))
+        lines = tune_sim.simulate(kind, comp=c, reps=12, drop=0.25)
+    elif src.lower().endswith(".bin"):
+        import sd_decode
+        lines = list(sd_decode.tap_lines(sd_decode.read(src), os.path.basename(src)))
+    else:
+        with open(src, encoding="utf-8", errors="replace") as f:
+            lines = [l.rstrip("\n") for l in f]
+    head, body = lines[0], lines[1:]
+
+    def clock(l):
+        try:
+            h, m, x = l.split(",", 1)[0].split(":")
+            return int(h) * 3600 + int(m) * 60 + float(x)
+        except ValueError:
+            return None
+    lo = parse_hms(start) if start else None
+    hi = parse_hms(end) if end else None
+    body = [l for l in body if clock(l) is not None and (lo is None or clock(l) >= lo) and (hi is None or clock(l) <= hi)]
+    if not body:
+        print("nothing to replay in that window")
+        return 1
+    print(f"replaying {len(body)} lines from {src} into {out} at {speed}x (Ctrl+C stops)", flush=True)
+    while True:
+        with open(out, "w", encoding="utf-8", newline="\n", buffering=1) as f:
+            f.write(head + "\n")
+            t0, w0 = clock(body[0]), time.time()
+            for l in body:
+                due = w0 + (clock(l) - t0) / speed
+                while time.time() < due:
+                    time.sleep(min(0.02, due - time.time()))
+                rest = l.split(",", 1)[1]
+                if mode and rest.split(",", 1)[0].isdigit() and rest.rsplit(",", 1)[-1].strip() in \
+                        ("LEAN", "DISARM", "REMOTE", "ASSIST"):
+                    rest = rest.rsplit(",", 1)[0] + "," + mode
+                now = time.time()
+                f.write(time.strftime("%H:%M:%S", time.localtime(now)) + f".{int(now * 1000) % 1000:03d}," + rest + "\n")
+        if not loop:
+            return 0
+
+
+def parse_hms(text):
+    parts = [float(p) for p in text.split(":")]
+    while len(parts) < 3:
+        parts.append(0.0)
+    return parts[0] * 3600 + parts[1] * 60 + parts[2]
+
+
 def main():
     global PORT
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0], epilog=__doc__,
@@ -746,8 +1213,19 @@ def main():
     p = sub.add_parser("events")
     p.add_argument("--last", type=int, default=40)
     p.add_argument("--json", action="store_true")
+    p = sub.add_parser("replay", help="replay a log into a CSV at real speed (testing: point PITWALL_LIVE at OUT)")
+    p.add_argument("src", help="live CSV, SD .BIN, sim:turn[:comp] / sim:brake / sim:launch / sim:spin, or "
+                                "sim:still[:parker] (a REMOTE sit-still run, to rehearse the drive panel)")
+    p.add_argument("out")
+    p.add_argument("--from", dest="start")
+    p.add_argument("--to", dest="end")
+    p.add_argument("--speed", type=float, default=1.0)
+    p.add_argument("--mode", help="force the mode column, e.g. REMOTE")
+    p.add_argument("--loop", action="store_true")
     a = ap.parse_args()
     PORT = a.port
+    if a.cmd == "replay":
+        return replay(a.src, a.out, a.start, a.end, a.speed, a.mode, a.loop)
     if a.cmd == "serve":
         return serve(PORT)
     if a.cmd == "up":

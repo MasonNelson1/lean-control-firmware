@@ -1,0 +1,30 @@
+{
+ "riders": {
+  "Mason": {
+   "current": {
+    "values": {
+     "Braking lean compensation": 0.2,
+     "Launch lean compensation": 0.2,
+     "Turn lean compensation": 0.235
+    },
+    "at": "2026-12-05T13:36:00",
+    "how": "hand-tuned on the court",
+    "note": "Turn 0.235 = the 0.15 he called 'feels great' on the old 0.60 m track estimate. Braking 0.2 and launch 0.2 ridden all of 12/05."
+   },
+   "history": []
+  },
+  "Brian": {
+   "current": {
+    "values": {
+     "Braking lean compensation": 0.3,
+     "Launch lean compensation": 0.35,
+     "Turn lean compensation": 0.3
+    },
+    "at": "2026-12-08T19:41:00",
+    "how": "hand-tuned on the court",
+    "note": "Much bigger rider. Turn 0.3 is the firmware's cap: the 12/08 study fit his turn throw at about 1.5."
+   },
+   "history": []
+  }
+ }
+}

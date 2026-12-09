@@ -55,6 +55,7 @@ run_native() {
     native regen_limit         -I src -I tests/native tests/native/regen_limit_test.cpp
     native button_guard        -I src tests/native/button_guard_test.cpp src/ModeStateMachine.cpp
     native gyro_yaw            -I src tests/native/gyro_yaw_test.cpp
+    native yaw_turn            -I src tests/native/yaw_turn_test.cpp
     native sd_log              -I src tests/native/sd_log_test.cpp
     native sd_logger           -I src tests/native/sd_logger_test.cpp
     native telemetry           -I tests/native/telemetry_stubs -I src tests/native/telemetry_test.cpp \

@@ -69,6 +69,7 @@ NATIVE = [  # (name, include dirs, sources)
     ("regen_limit", ["src", "tests/native"], ["tests/native/regen_limit_test.cpp"]),
     ("button_guard", ["src"], ["tests/native/button_guard_test.cpp", "src/ModeStateMachine.cpp"]),
     ("gyro_yaw", ["src"], ["tests/native/gyro_yaw_test.cpp"]),
+    ("yaw_turn", ["src"], ["tests/native/yaw_turn_test.cpp"]),
     ("sd_log", ["src"], ["tests/native/sd_log_test.cpp"]),
     ("sd_logger", ["src"], ["tests/native/sd_logger_test.cpp"]),
     ("telemetry", ["tests/native/telemetry_stubs", "src"],

@@ -75,12 +75,16 @@ Tables (SQLite, in memory, rebuilt on every call):
          second = peak regen, A), vinMaxL/R (highest input voltage this second), vmin2s (trip
          reference: bus minimum over the last 2 s at rest or in regen, discharge sag excluded),
          trips (suspected protection trips since boot)
-  sd     1 Hz 'DBG SD' (the SD card ride log, src/sd_log.h): time_ms, st (ok, no-card, bad-format,
-         no-space, full, write-error, stalled, off), file (number, 0 none), kb (written to it), buf
-         (bytes waiting in RAM), peak (most this second), dropRecords/dropBytes (lost since boot: the RAM
-         buffer filled while the chair moved), wr (sectors written), maxUs (slowest sector write, us),
-         slow (writes over 2 ms), cmtUs (slowest commit, us; DISARM only), err (card error code), openMs
-         (time the card took at power-on)
+  sd     1 Hz 'DBG SD' (the SD card ride log, src/sd_log.h): time_ms, st (ok, starting, no-card,
+         bad-format, no-space, write-error, stalled, hung, off; every one but ok/off is retried),
+         file (number, 0 none), kb (written to it), buf (bytes waiting in RAM), peak (most this second),
+         dropRecords/dropBytes (lost since boot: the RAM buffer filled while the card could not keep
+         up), wr (sectors written), maxUs (slowest sector write, us), slow (writes over 2 ms), cmtUs
+         (slowest commit, us), err (card error code), openMs (the last mount-and-open); from 2026-12-08:
+         age / cmt (ms since the last sector write / commit, -1 none), totKb (written since boot),
+         stall (card calls over 100 ms), errs (failures since boot), last (the last failure, ok none),
+         mounts, del (old logs deleted for room), rew (sectors written again after a failure),
+         hung (card thread restarts). Older firmware: those columns NULL.
 Output is capped at 80 rows; aggregate with GROUP BY CAST(s/N AS INT) for trends.
 """
 
@@ -146,7 +150,9 @@ KV = {
     "DBG SD ": ("sd", 12, [
         ("st", ["st"]), ("file", ["file"]), ("kb", ["kb"]), ("buf", ["buf"]), ("peak", ["peak"]),
         ("drop", ["dropRecords", "dropBytes"], slash(2)), ("wr", ["wr"]), ("maxUs", ["maxUs"]), ("slow", ["slow"]),
-        ("cmtUs", ["cmtUs"]), ("err", ["err"]), ("openMs", ["openMs"])]),
+        ("cmtUs", ["cmtUs"]), ("err", ["err"]), ("openMs", ["openMs"]), ("age", ["age"]), ("cmt", ["cmt"]),
+        ("totKb", ["totKb"]), ("stall", ["stall"]), ("errs", ["errs"]), ("last", ["last"]), ("mounts", ["mounts"]),
+        ("del", ["del"]), ("rew", ["rew"]), ("hung", ["hung"])]),
     "DBG IO ": ("io", 8, [
         ("spd", ["spdPos", "spdRaw", "spdState"], slash(3)), ("prof", ["profPos", "profRaw", "profState"], slash(3)),
         ("btn", ["btnLean", "btnRemote", "btnDisarm", "btnCal"], buttons), ("pend", ["pend"]), ("act", ["act"]),

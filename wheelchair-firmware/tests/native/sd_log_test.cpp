@@ -1,6 +1,7 @@
 // SD card ride log (src/sd_log.h): the record and sector format, the RAM buffer
-// with drop-oldest, when the card may be touched, the one-step-per-pass writer,
-// the sample clock and the USB command parser. Pure logic; no card, no hardware.
+// with drop-oldest, the quiet-moment rule, the sector writer (commits, sectors
+// kept for a retry), the sample clock and the USB command parser. Pure logic;
+// no card, no hardware. The card thread's logic: sd_logger_test.cpp.
 #include "sd_log.h"
 #include <cstring>
 #include <functional>
@@ -267,38 +268,34 @@ static void ringBuffer()
 
 static void gates()
 {
-    test("the card may be written: DISARM, wheels stopped, nothing braking them; never while armed", [] {
+    test("a quiet moment: DISARM, wheels stopped, nothing braking them", [] {
         Motion m;
         m.freshL = m.freshR = true;
-        m.rpmL = 1.0f;
-        m.rpmR = -2.9f;
-        CHECK(!mayWrite(m)); // LEAN (or REMOTE, ASSIST), standing still: no
-        m.rpmL = m.rpmR = 0.0f;
-        CHECK(!mayWrite(m)); // ...not even at a dead stop
+        CHECK(!quietMoment(m)); // LEAN (or REMOTE, ASSIST) at a dead stop: no
         m.freshL = m.freshR = false;
-        CHECK(!mayWrite(m)); // ...nor with the VESCs silent
+        CHECK(!quietMoment(m)); // ...nor with the VESCs silent
         m.freshL = m.freshR = true;
         m.disarmed = true;
         m.rpmL = 1.0f;
         m.rpmR = -2.9f;
-        CHECK(mayWrite(m)); // DISARM, standing
+        CHECK(quietMoment(m)); // DISARM, standing
         m.rpmR = -3.0f;
-        CHECK(!mayWrite(m)); // DISARM, one wheel still turning: the chair is coasting
+        CHECK(!quietMoment(m)); // DISARM, one wheel still turning: the chair is coasting
         m.rpmR = 0.0f;
         m.rpmL = 80.0f;
-        CHECK(!mayWrite(m));
+        CHECK(!quietMoment(m));
         m.freshL = false;
-        CHECK(mayWrite(m)); // a VESC that is silent cannot brake: battery off, USB power
+        CHECK(quietMoment(m)); // a VESC that is silent cannot brake: battery off, USB power
         m.freshL = true;
         m.rpmL = 0.0f;
         m.safetyBrake = true;
-        CHECK(!mayWrite(m)); // the safety brake is holding the wheels with current
+        CHECK(!quietMoment(m));
         m.safetyBrake = false;
         m.benchActive = true;
-        CHECK(!mayWrite(m)); // the bench test drives the motors from DISARM, also between its steps
+        CHECK(!quietMoment(m));
         m.benchActive = false;
-        CHECK(mayWrite(m));
-        // One rule for the log and for the USB transfers.
+        CHECK(quietMoment(m));
+        // The laptop's transfers follow the same rule.
         for (int bits = 0; bits < 128; ++bits)
         {
             Motion x;
@@ -309,30 +306,18 @@ static void gates()
             x.freshR = bits & 16;
             x.rpmL = bits & 32 ? 40.0f : 0.5f;
             x.rpmR = bits & 64 ? -40.0f : -0.5f;
-            CHECK(mayWrite(x) == mayTransfer(x));
+            CHECK(quietMoment(x) == mayTransfer(x));
             if (!x.disarmed)
-                CHECK(!mayWrite(x));
+                CHECK(!mayTransfer(x));
         }
     });
 
-    test("files may be listed, fetched and deleted: DISARM and stopped only", [] {
-        Motion m;
-        m.disarmed = true;
-        CHECK(mayTransfer(m)); // battery off, both VESCs silent: the usual way to pull logs
-        m.freshL = m.freshR = true;
-        m.rpmL = 2.0f;
-        CHECK(mayTransfer(m));
-        m.rpmL = 3.5f;
-        CHECK(!mayTransfer(m)); // rolling
-        m.rpmL = 0.0f;
-        m.safetyBrake = true;
-        CHECK(!mayTransfer(m));
-        m.safetyBrake = false;
-        m.benchActive = true;
-        CHECK(!mayTransfer(m));
-        m.benchActive = false;
-        m.disarmed = false;
-        CHECK(!mayTransfer(m)); // LEAN, standing still: no
+    test("states: every one has a name, and only 'off' stops collecting", [] {
+        for (State s : {State::Starting, State::Ready, State::NoCard, State::BadFormat, State::NoSpace,
+                        State::WriteError, State::Stalled, State::Hung})
+            CHECK(collecting(s) && std::string(stateName(s)) != "?");
+        CHECK(!collecting(State::Disabled) && std::string(stateName(State::Disabled)) == "off");
+        CHECK(std::string(stateName(State::Ready)) == "ok" && std::string(stateName(State::Hung)) == "hung");
     });
 }
 
@@ -345,122 +330,167 @@ static void fillRing(Ring &ring, size_t bytes)
     }
 }
 
+// Writes what the writer asks for to `card` (sector index -> 512 bytes).
+static void doWrite(Writer &w, Ring &ring, std::vector<std::vector<uint8_t>> &card, uint32_t now, bool ok = true)
+{
+    const uint32_t index = w.index();
+    const uint8_t *s = w.sector(ring);
+    if (ok)
+    {
+        if (card.size() <= index)
+            card.resize(index + 1);
+        card[index].assign(s, s + SectorSize);
+    }
+    w.wrote(ok, 5, now);
+}
+
 static void writer()
 {
-    test("writer: nothing while moving or while the card is busy; one sector a pass otherwise", [] {
+    test("writer: nothing while the card is busy; a full sector at once, a part-filled one after PartialMs", [] {
         std::vector<uint8_t> storage(4096);
         Ring ring(storage.data(), storage.size());
+        std::vector<std::vector<uint8_t>> card;
         Writer w;
-        CHECK(w.state() == State::Starting);
         fillRing(ring, 1200);
-        CHECK(w.next(10, true, true, false, ring) == Writer::Step::None); // no file yet
+        CHECK(w.next(10, false, ring) == Writer::Step::None); // no file yet
         w.begin(5, 100);
-        CHECK(w.state() == State::Ready && w.index() == 1 && w.bytesInFile() == 512);
-        CHECK(w.next(10, false, false, false, ring) == Writer::Step::None); // moving
-        CHECK(w.next(10, true, false, true, ring) == Writer::Step::None);   // card busy
-        CHECK(w.next(10, true, false, false, ring) == Writer::Step::Write);
-        const uint8_t *s = w.sector(ring);
-        CHECK(dataSectorValid(s, 5, 1) && get16(s + 2) == 496);
-        CHECK(records(s + SectorHeaderSize, get16(s + 2)).size() == 8); // 8 x 62 = 496
-        w.wrote(true, 11, 10);
-        CHECK(w.index() == 2 && w.sectorsWritten() == 1 && w.maxWriteUs() == 11 && w.slowWrites() == 0);
-        CHECK(w.next(11, true, false, false, ring) == Writer::Step::Write);
-        CHECK(dataSectorValid(w.sector(ring), 5, 2));
-        w.wrote(true, 5, 11);
+        CHECK(w.index() == 1 && w.bytesInFile() == 512);
+        CHECK(w.next(10, true, ring) == Writer::Step::None); // card busy
+        CHECK(w.next(10, false, ring) == Writer::Step::Write);
+        doWrite(w, ring, card, 10);
+        CHECK(dataSectorValid(card[1].data(), 5, 1) && get16(card[1].data() + 2) == 496);
+        CHECK(records(card[1].data() + SectorHeaderSize, 496).size() == 8); // 8 x 62 = 496
+        CHECK(w.index() == 2 && w.sectorsWritten() == 1 && w.uncommitted() == 1);
+        CHECK(w.next(11, false, ring) == Writer::Step::Write);
+        doWrite(w, ring, card, 11);
         // 248 bytes left: not a full sector, so it waits...
-        CHECK(ring.used() == 248 && w.next(500, true, false, false, ring) == Writer::Step::None);
-        // ...until nothing has been written for a second.
-        CHECK(w.next(1011, true, false, false, ring) == Writer::Step::Write);
-        s = w.sector(ring);
-        CHECK(dataSectorValid(s, 5, 3) && get16(s + 2) == 248 && ring.used() == 0);
-        w.wrote(true, 5, 1011);
-        CHECK(w.next(5000, true, false, false, ring) == Writer::Step::None); // nothing to write
+        CHECK(ring.used() == 248 && w.next(11 + PartialMs - 1, false, ring) == Writer::Step::None);
+        // ...until nothing has gone out for PartialMs.
+        CHECK(w.next(11 + PartialMs, false, ring) == Writer::Step::Write);
+        doWrite(w, ring, card, 11 + PartialMs);
+        CHECK(dataSectorValid(card[3].data(), 5, 3) && get16(card[3].data() + 2) == 248 && ring.used() == 0);
         CHECK(w.bytesInFile() == 4 * 512);
     });
 
-    test("writer: the stream is ended only when allowed, at most once a second", [] {
-        std::vector<uint8_t> storage(8192);
+    test("writer: commits CommitMs after the first uncommitted write, sooner at HeldMax sectors", [] {
+        std::vector<uint8_t> storage(64 * 1024);
         Ring ring(storage.data(), storage.size());
+        std::vector<std::vector<uint8_t>> card;
         Writer w;
         w.begin(1, 1000);
         fillRing(ring, 3000);
-        CHECK(w.next(2000, true, false, false, ring) == Writer::Step::Write);
-        w.sector(ring);
-        w.wrote(true, 5, 2000);
-        CHECK(w.streamOpen());
-        // Commits not allowed: write on, never commit.
-        CHECK(w.next(2001, true, false, false, ring) == Writer::Step::Write);
-        // Allowed: commit first (none for over a second), with sectors still waiting.
-        CHECK(w.next(2001, true, true, false, ring) == Writer::Step::Commit);
-        w.committed(true, 30000, 2001);
-        CHECK(!w.streamOpen() && w.maxCommitUs() == 30000);
-        CHECK(w.slowWrites() == 0 && w.state() == State::Ready); // a slow commit is allowed
-        CHECK(w.next(2002, true, true, false, ring) == Writer::Step::Write);
-        w.sector(ring);
-        w.wrote(true, 5, 2002);
-        CHECK(w.next(2500, true, true, false, ring) == Writer::Step::Write); // not yet a second
-        w.sector(ring);
-        w.wrote(true, 5, 2500);
-        CHECK(w.next(3001, true, true, false, ring) == Writer::Step::Commit);
-        w.committed(false, 100, 3001);
-        CHECK(w.state() == State::WriteError);
+        CHECK(w.next(2000, false, ring) == Writer::Step::Write);
+        doWrite(w, ring, card, 2000);
+        CHECK(w.next(2000 + CommitMs - 1, false, ring) == Writer::Step::Write);
+        doWrite(w, ring, card, 2000 + CommitMs - 1);
+        // Due, with sectors still waiting: the commit goes first.
+        CHECK(w.next(2000 + CommitMs, false, ring) == Writer::Step::Commit);
+        CHECK(w.next(2000 + CommitMs, true, ring) == Writer::Step::None); // not while busy
+        w.committed(true, 30000, 2000 + CommitMs);
+        CHECK(w.uncommitted() == 0 && w.maxCommitUs() == 30000 && w.stalls() == 0);
+        CHECK(w.next(2600, false, ring) == Writer::Step::Write);
+        // A backlog: HeldMax sectors in a row, then a commit before the next, whatever the time.
+        fillRing(ring, 40000);
+        uint32_t t = 3000;
+        for (size_t i = 0; i < HeldMax; ++i)
+        {
+            CHECK(w.next(t, false, ring) == Writer::Step::Write);
+            doWrite(w, ring, card, t);
+        }
+        CHECK(w.next(t, false, ring) == Writer::Step::Commit);
+        w.committed(true, 7000, t);
+        CHECK(w.next(t, false, ring) == Writer::Step::Write);
     });
 
-    test("writer: file full, write error and a stalled card each end it", [] {
+    test("writer: sectors the card may have dropped go again, first and in order, into the next file", [] {
+        std::vector<uint8_t> storage(64 * 1024);
+        Ring ring(storage.data(), storage.size());
+        std::vector<std::vector<uint8_t>> first, second;
+        std::vector<std::vector<uint8_t>> in, out;
+        uint32_t n = 0;
+        const auto produce = [&](size_t count) {
+            for (size_t i = 0; i < count; ++i)
+            {
+                auto r = textRecord(62, 'a', n++);
+                in.push_back(r);
+                ring.push(r.data(), r.size());
+            }
+        };
+        Writer w;
+        w.begin(7, 1000);
+        produce(16); // two sectors
+        doWrite(w, ring, first, 0);
+        doWrite(w, ring, first, 1);
+        CHECK(w.next(CommitMs, false, ring) == Writer::Step::Commit);
+        w.committed(true, 100, CommitMs);
+        produce(24); // three more, never committed: the third write fails, the commit never comes
+        doWrite(w, ring, first, 600);
+        doWrite(w, ring, first, 601);
+        CHECK(w.next(602, false, ring) == Writer::Step::Write);
+        doWrite(w, ring, first, 602, /*ok=*/false);
+        CHECK(w.uncommitted() == 2 && w.index() == 5);
+        // The card is mounted again and a new file opened.
+        w.begin(8, 1000);
+        CHECK(w.toRewrite() == 3 && w.rewritten() == 3);
+        for (int i = 0; i < 3; ++i)
+        {
+            CHECK(w.next(700, false, ring) == Writer::Step::Write);
+            doWrite(w, ring, second, 700);
+        }
+        CHECK(w.toRewrite() == 0 && ring.used() == 0);
+        // Everything is in the two files, in order: file 7's two committed sectors, then file 8.
+        // (Two sectors that file 7 may also hold are only ever read once: its commit failed.)
+        for (uint32_t i = 1; i <= 2; ++i)
+            for (const auto &r : records(first[i].data() + SectorHeaderSize, get16(first[i].data() + 2)))
+                out.push_back(r);
+        for (uint32_t i = 1; i <= 3; ++i)
+        {
+            CHECK(dataSectorValid(second[i].data(), 8, i));
+            for (const auto &r : records(second[i].data() + SectorHeaderSize, get16(second[i].data() + 2)))
+                out.push_back(r);
+        }
+        CHECK(in == out);
+        // A failed commit keeps them too.
+        produce(8);
+        doWrite(w, ring, second, 800);
+        CHECK(w.next(800 + CommitMs, false, ring) == Writer::Step::Commit);
+        w.committed(false, 100, 800 + CommitMs);
+        w.begin(9, 1000);
+        CHECK(w.toRewrite() == 4);
+    });
+
+    test("writer: a full file gets nothing more; slow and stalled calls are counted, logging carries on", [] {
         std::vector<uint8_t> storage(8192);
         Ring ring(storage.data(), storage.size());
+        std::vector<std::vector<uint8_t>> card;
         fillRing(ring, 4000);
         Writer full;
         full.begin(1, 3); // header + two data sectors
         for (int i = 0; i < 2; ++i)
         {
-            CHECK(full.next(0, true, false, false, ring) == Writer::Step::Write);
-            full.sector(ring);
-            full.wrote(true, 5, 0);
+            CHECK(full.next(0, false, ring) == Writer::Step::Write);
+            doWrite(full, ring, card, 0);
         }
-        CHECK(full.next(0, true, false, false, ring) == Writer::Step::None && full.state() == State::Full);
-        CHECK(collecting(State::Full)); // the next file takes what is still in RAM
-
-        Writer bad;
-        bad.begin(2, 100);
-        CHECK(bad.next(0, true, false, false, ring) == Writer::Step::Write);
-        bad.sector(ring);
-        bad.wrote(false, 1000000, 0);
-        CHECK(bad.state() == State::WriteError && bad.index() == 1 && !collecting(bad.state()));
-        CHECK(bad.next(1, true, true, false, ring) == Writer::Step::None); // no retry
+        CHECK(full.full() && full.next(1, false, ring) == Writer::Step::None);
+        CHECK(full.next(CommitMs, false, ring) == Writer::Step::Commit); // what it holds is still committed
 
         Writer slow;
         slow.begin(3, 100);
         slow.sector(ring);
         slow.wrote(true, SlowUs, 0);
-        CHECK(slow.slowWrites() == 1 && slow.state() == State::Ready); // counted, carries on
+        CHECK(slow.slowWrites() == 1 && slow.stalls() == 0);
         slow.sector(ring);
         slow.wrote(true, StallUs, 1);
-        CHECK(slow.state() == State::Stalled && slow.maxWriteUs() == StallUs);
-        CHECK(slow.next(2, true, true, false, ring) == Writer::Step::None);
-        CHECK(std::string(stateName(slow.state())) == "stalled" && std::string(stateName(State::Ready)) == "ok");
-
-        // A commit may take its time, up to a limit that stays under the VESCs'
-        // 250 ms command timeout; one over it ends logging like a stalled write.
-        CHECK(StallUs < CommitStallUs && CommitStallUs <= 245000);
-        Writer commit;
-        commit.begin(4, 100);
-        CHECK(commit.next(5000, true, true, false, ring) == Writer::Step::Write);
-        commit.sector(ring);
-        commit.wrote(true, 5, 5000);
-        commit.committed(true, CommitStallUs - 1, 5001);
-        CHECK(commit.state() == State::Ready && commit.slowWrites() == 0);
-        CHECK(commit.next(5002, true, true, false, ring) == Writer::Step::Write);
-        commit.sector(ring);
-        commit.wrote(true, 5, 5002);
-        commit.committed(true, CommitStallUs, 6100);
-        CHECK(commit.state() == State::Stalled && commit.maxCommitUs() == CommitStallUs);
-        CHECK(commit.next(8000, true, true, false, ring) == Writer::Step::None && !collecting(commit.state()));
+        CHECK(slow.slowWrites() == 2 && slow.stalls() == 1 && slow.maxWriteUs() == StallUs);
+        CHECK(slow.next(2, false, ring) == Writer::Step::Write); // carries on
+        slow.committed(true, StallUs * 3, CommitMs + 1);
+        CHECK(slow.stalls() == 2 && slow.maxCommitUs() == StallUs * 3);
     });
 
     test("ring -> sectors -> records: what was logged is what is read back", [] {
         std::vector<uint8_t> storage(64 * 1024);
         Ring ring(storage.data(), storage.size());
+        std::vector<std::vector<uint8_t>> card;
         Writer w;
         w.begin(42, 10000);
         std::vector<std::vector<uint8_t>> in, out;
@@ -481,24 +511,26 @@ static void writer()
                 ring.push(in.back().data(), in.back().size());
             }
             // The card is free every other pass.
-            if (i % 2 == 0 && w.next(now, true, false, false, ring) == Writer::Step::Write)
-            {
-                const uint32_t index = w.index();
-                const uint8_t *s512 = w.sector(ring);
-                CHECK(dataSectorValid(s512, 42, index));
-                for (const auto &got : records(s512 + SectorHeaderSize, get16(s512 + 2)))
-                    out.push_back(got);
-                w.wrote(true, 5, now);
-            }
+            const Writer::Step step = i % 2 == 0 ? w.next(now, false, ring) : Writer::Step::None;
+            if (step == Writer::Step::Write)
+                doWrite(w, ring, card, now);
+            else if (step == Writer::Step::Commit)
+                w.committed(true, 5000, now);
         }
-        while (ring.used())
+        for (int guard = 0; guard < 10000 && (ring.used() || w.uncommitted()); ++guard)
         {
-            now += 1000;
-            CHECK(w.next(now, true, false, false, ring) == Writer::Step::Write);
-            const uint8_t *s512 = w.sector(ring);
-            for (const auto &got : records(s512 + SectorHeaderSize, get16(s512 + 2)))
+            now += 100;
+            const Writer::Step step = w.next(now, false, ring);
+            if (step == Writer::Step::Write)
+                doWrite(w, ring, card, now);
+            else if (step == Writer::Step::Commit)
+                w.committed(true, 5000, now);
+        }
+        for (uint32_t i = 1; i < w.index(); ++i)
+        {
+            CHECK(dataSectorValid(card[i].data(), 42, i));
+            for (const auto &got : records(card[i].data() + SectorHeaderSize, get16(card[i].data() + 2)))
                 out.push_back(got);
-            w.wrote(true, 5, now);
         }
         CHECK(ring.droppedRecords() == 0 && in == out);
     });

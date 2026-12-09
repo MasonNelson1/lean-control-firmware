@@ -294,6 +294,11 @@ class SqlTest(Base):
         self.assertEqual(db.execute("SELECT time_ms, st, file, kb, buf, peak, dropRecords, dropBytes, wr, maxUs, slow, "
                                     "cmtUs, err, openMs FROM sd").fetchone(),
                          (61000, "ok", 7.0, 1234.0, 640.0, 4096.0, 12.0, 768.0, 2400.0, 38.0, 0.0, 5200.0, 0.0, 180.0))
+        # The fields added with the always-on log (2026-12-08); NULL on the older line above.
+        line += " age=42 cmt=-1 totKb=1200 stall=0 errs=2 last=stalled mounts=3 del=1 rew=4 hung=0"
+        db = chair_sql.load_lines([sd_decode.TAP_HEADER, "19:00:00.000," + line])
+        self.assertEqual(db.execute("SELECT age, cmt, totKb, stall, errs, last, mounts, del, rew, hung FROM sd")
+                         .fetchone(), (42.0, -1.0, 1200.0, 0.0, 2.0, "stalled", 3.0, 1.0, 4.0, 0.0))
 
     def test_the_drive_reports_loader_takes_a_bin(self):
         log = drive_log.Log(self.path)

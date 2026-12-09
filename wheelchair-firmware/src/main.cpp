@@ -270,9 +270,13 @@ static void setMotorPower(MotorTargets targets, float dt, float leanForwardInche
     // floor command, so with the setting at 0 nothing changes.
     const float holdMaxA = settings::wheelHoldBrake.get();
     const auto sendWheel = [holdMaxA](int side, uint8_t id, float guarded, float wanted, float measured) {
-        const float amps = stopGuard[side].engaged()
-                               ? stopguard::holdBrakeAmps(wanted, measured, settings::wheelHoldBrakeGain.get(), holdMaxA)
-                               : 0.0f;
+        float amps = stopGuard[side].engaged()
+                         ? stopguard::holdBrakeAmps(wanted, measured, settings::wheelHoldBrakeGain.get(), holdMaxA)
+                         : 0.0f;
+        // Reverse brake (drive_constants.h REVERSE_BRAKE_*): asked to go the other
+        // way, the wheel gets the whole current, not a share that fades as it slows.
+        if (stopGuard[side].engaged() && holdMaxA > 0.0f)
+            amps = stopguard::reverseBrakeAmps(amps, wanted, measured, settings::reverseBrake.get(), holdMaxA);
         if (amps > 0.0f)
             vescSetBrakeCurrent(can1, id, amps);
         else
@@ -284,6 +288,37 @@ static void setMotorPower(MotorTargets targets, float dt, float leanForwardInche
     lastSent[1] = rightRpms;
     motorTelemetry = {wheels.left, wheels.right, leftRpms, rightRpms};
     sdLogPivotWeight = wheels.pivot;
+}
+
+// Standstill hold (drive_constants.h STANDSTILL_*). LEAN only.
+static MotorTargets standstillHold(MotorTargets t, uint32_t now)
+{
+    static uint32_t movedAt = 0;
+    static bool held = false;
+    const float need = settings::standstillBreakaway.get();
+    if (!(need > 0.0f))
+    {
+        held = false;
+        return t;
+    }
+    const float l = fabsf(measuredMotors[0].erpm) / VESC_ERPM_PER_WHEEL_RPM;
+    const float r = fabsf(measuredMotors[1].erpm) / VESC_ERPM_PER_WHEEL_RPM;
+    if (l > common::STANDSTILL_STILL_RPM || r > common::STANDSTILL_STILL_RPM)
+    {
+        movedAt = now;
+        held = false;
+    }
+    else if (now - movedAt >= common::STANDSTILL_HOLD_MS)
+        held = true;
+    if (!held)
+        return t;
+    if (fmaxf(fabsf(t.left), fabsf(t.right)) >= need)
+    {
+        held = false; // a deliberate ask: let go, and give the wheels time to start
+        movedAt = now;
+        return t;
+    }
+    return {0.0f, 0.0f};
 }
 
 ModeStateMachine modeState;
@@ -381,7 +416,7 @@ static void saveSettingsToActiveProfile(const char *why)
 // firmware uploads: a new default in the code only reaches a chair whose block
 // is empty. To bring a default in, set it.
 constexpr int TUNING_ADDR = static_cast<int>(config::Persistence::StorageSize) + 2;
-constexpr size_t TUNING_MAX = 116;
+constexpr size_t TUNING_MAX = 130; // 116 until 2026-12-08: settings 133 and 134 filled it to the last byte
 static_assert(TUNING_ADDR + 3 + static_cast<int>(TUNING_MAX) + 2 <= E2END - 3, "tuning store overlaps the build stamp");
 static uint32_t tuningChangedAt = 0;
 // Charles, 16:00: Bluetooth kept dropping, so changes now go in by USB: the value
@@ -1187,6 +1222,8 @@ static void updateDrive()
     }
     else if (modeState.current() == LEAN || modeState.current() == REMOTE)
     {
+        if (leanDriving)
+            targets = standstillHold(targets, now);
         setMotorPower(targets, dt, leanForwardInches,
                       leanDriving ? settings::pivotDriftGain.get() : 0.0f);
         rpmDrive = true;

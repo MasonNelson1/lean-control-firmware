@@ -357,6 +357,20 @@ namespace settings
                                            "the spot. Less forward than this backs off. Never saved.",
                                            "in", false, /*persistent=*/false},
                                           common::LEAN_PIVOT_DRIFT_OFFSET_IN, -1.0f, 1.5f);
+    ConfigField<float> reverseBrake(registry(), 133,
+                                    {drive, "Reverse brake",
+                                     "Brake current for a rolling wheel the rider asks to go the other way (backing "
+                                     "up, the inside wheel of a 180). 0 = as before: in proportion to how far the "
+                                     "wheel is from the ask. Never saved.",
+                                     "A", false, /*persistent=*/false},
+                                    common::REVERSE_BRAKE_DEFAULT_A, 0.0f, common::STOP_GUARD_BRAKE_MAX_A);
+    ConfigField<float> standstillBreakaway(registry(), 134,
+                                           {lean, "Standstill breakaway",
+                                            "Stopped, the chair moves off only when the lean asks for at least this "
+                                            "fraction of full speed, so body movement on a shot does not drive it. "
+                                            "0 = off. Never saved.",
+                                            "", false, /*persistent=*/false},
+                                           common::STANDSTILL_BREAKAWAY_DEFAULT, 0.0f, 0.4f);
 
     ConfigField<float> wheelHoldBrakeGain(registry(), 124,
                                           {drive, "Wheel hold brake gain",

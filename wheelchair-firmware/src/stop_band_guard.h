@@ -84,6 +84,16 @@ inline float holdBrakeAmps(float wanted, float measured, float perRpm, float max
     return amps < maxA ? amps : maxA;
 }
 
+// Reverse brake: a held wheel whose rider asks for the other direction gets
+// reverseA (never under the proportional amps, never over maxA). 0 = off.
+inline float reverseBrakeAmps(float amps, float wanted, float measured, float reverseA, float maxA)
+{
+    if (!(reverseA > 0.0f) || !(wanted * measured < 0.0f))
+        return amps;
+    const float a = reverseA < maxA ? reverseA : maxA;
+    return a > amps ? a : amps;
+}
+
 // Rate limit for the DBG EVT stop-guard lines: one line per change of the engaged
 // state, at most one per MinGapMs. A change inside the gap is reported once the gap
 // has passed if the state still differs from the last line, so the log always ends

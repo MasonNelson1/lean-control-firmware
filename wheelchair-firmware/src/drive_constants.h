@@ -168,6 +168,27 @@ constexpr float STOP_GUARD_BRAKE_A_PER_RPM = 0.5f;
 constexpr float STOP_GUARD_BRAKE_A_PER_RPM_DEFAULT = 0.75f; // 0.75 since 2026-12-05 14:40 (Charles), ridden for the rest of that session
 constexpr float STOP_GUARD_BRAKE_MAX_A = 24.0f;
 constexpr float STOP_GUARD_RELEASE_RPM = 11.0f;
+// Reverse brake (Mason, game of 2026-12-08: "I start leaning back, it's very
+// delayed"; 180s the same). A rolling wheel the rider asks to go the OTHER way is
+// held by the guard and braked by current in proportion to how far it is from the
+// ask. That current fades as the wheel slows, exactly where it has to get under
+// RELEASE before it may reverse: in the 180 of 18:21:26 the inside wheel sat at
+// 13-14 RPM for 0.4 s on about 15 A. In 30 forward-to-back leans in the game the
+// chair took 0.7 s to back up from rest, 1.5 s from a slow roll. So a wheel asked
+// to reverse now gets this much brake current flat, not a share of it. 24 A is the
+// hold brake's own ceiling and the VESCs' braking limit, nothing new. 0 = as
+// before. Not ridden when written.
+constexpr float REVERSE_BRAKE_DEFAULT_A = 24.0f;
+// Standstill hold (Mason, same game: lining up a shot, "my chair's going like
+// this"). Stopped, the chair needs a deliberate ask to move off: the larger wheel
+// target must reach this fraction of full speed. Under it the targets are zero.
+// Moving, nothing changes. From the game's Bluetooth log: of 61 asks from rest
+// that went nowhere (wheels under 20 RPM), 34 peaked under 0.10; of 37 real
+// starts none did (their smallest tenth peaked at 0.22). 0 = off.
+//  - STILL 3 RPM (0.1 m/s) on both wheels for HOLD 300 ms counts as stopped.
+constexpr float STANDSTILL_BREAKAWAY_DEFAULT = 0.10f;
+constexpr float STANDSTILL_STILL_RPM = 3.0f;
+constexpr uint32_t STANDSTILL_HOLD_MS = 300;
 constexpr float STOP_GUARD_ENGAGE_RPM = 14.0f;
 static_assert(STOP_GUARD_FLOOR_RPM + 2.0f <= STOP_GUARD_RELEASE_RPM, "the speed loop must be able to pull the wheel under RELEASE");
 static_assert(STOP_GUARD_RELEASE_RPM < STOP_GUARD_ENGAGE_RPM, "hysteresis");

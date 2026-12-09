@@ -108,17 +108,17 @@ def load_segments():
             if ok:
                 cur.append(r)
             elif len(cur) > 100:
-                segs.append(cur)
+                segs.append((name, cur))
                 cur = []
             else:
                 cur = []
         if len(cur) > 100:
-            segs.append(cur)
+            segs.append((name, cur))
     out = []
-    for rows in segs:
+    for name, rows in segs:
         t, v, r, a, ra = motion(rows)
         out.append({"t": t, "dx": [x["copDx"] for x in rows], "dy": [x["copDy"] for x in rows], "v": v, "r": r,
-                    "a": a, "ra": ra, "rows": rows})
+                    "a": a, "ra": ra, "rows": rows, "ride": name})
     return out
 
 
@@ -182,6 +182,7 @@ def intents(segs, prm):
     Kx, wx, zx, Ky, wy, zy, d = prm
     found = {k: [] for k in ("backup_still", "backup_roll", "spin180", "left_right", "roll180", "shot", "hard_stop",
                              "slow_turn")}
+    where = {k: [] for k in found}  # (ride, cut start in s of ride time, speed then m/s, yaw rate then rad/s)
     for seg in segs:
         px, py = pseudo(seg, d)
         sx = body(seg["t"], px, Kx, wx, zx)
@@ -193,10 +194,21 @@ def intents(segs, prm):
         r = seg["r"]
         n = len(t)
 
+        def straight(c, upto=1.5):
+            """No real side lean in the first `upto` s after the onset (a backup or a stop, not a turn)."""
+            return c and all(abs(p[1]) < 0.8 for p in c if p[0] <= upto)
+
+        def held(c, side, secs=0.6):
+            """The side lean stays past 1 in, the same way, for `secs` after the onset."""
+            return c and all(p[1] * side > 1.0 for p in c if 0 <= p[0] <= secs)
+
         def cut(i0, before, after):
+            cut.at = None
             out = []
             for j in range(n):
                 if t[i0] - before <= t[j] <= t[i0] + after:
+                    if cut.at is None:
+                        cut.at = (seg["ride"], round(t[j], 3), round(v[j], 3), round(r[j], 3))
                     out.append((round(t[j] - t[i0], 3), round(ix[j], 4), round(iy[j], 4)))
             return out if out and out[-1][0] > after - 0.2 else None
 
@@ -208,40 +220,40 @@ def intents(segs, prm):
             # Backing up from a standstill: still for 0.5 s, then the back lean passes -0.3 in.
             if iy[i] < -0.3 <= iy[i - 1] and all(abs(v[j]) < 0.05 for j in range(n) if ti - 0.5 <= t[j] <= ti):
                 c = cut(i, 0.5, 3.0)
-                if c:
-                    found["backup_still"].append(c)
+                if straight(c):
+                    (found["backup_still"].append(c), where["backup_still"].append(cut.at))
                     last = ti
             # Backing up from a roll: rolling forward 0.4+ m/s, then the back lean passes -0.3 in.
             elif iy[i] < -0.3 <= iy[i - 1] and v[i] > 0.4:
                 c = cut(i, 0.5, 3.5)
-                if c:
-                    found["backup_roll"].append(c)
+                if straight(c):
+                    (found["backup_roll"].append(c), where["backup_roll"].append(cut.at))
                     last = ti
-            # Hard stop: from 1.5+ m/s the forward intent drops below 0.2 in.
-            elif v[i] > 1.5 and iy[i] < 0.2 <= iy[i - 1]:
+            # Hard stop: from 1.2+ m/s the forward intent drops below 0.2 in.
+            elif v[i] > 1.2 and iy[i] < 0.2 <= iy[i - 1]:
                 c = cut(i, 0.5, 3.0)
-                if c:
-                    found["hard_stop"].append(c)
+                if straight(c):
+                    (found["hard_stop"].append(c), where["hard_stop"].append(cut.at))
                     last = ti
-            # A full side lean (past 1.5 in): from a standstill = spin, from 0.8-1.4 m/s = rolling 180.
-            elif abs(ix[i]) > 1.5 >= abs(ix[i - 1]):
-                if abs(v[i]) < 0.15:
+            # A big side lean (past 1.2 in; full reach is 1.9): from a standstill = spin, from 0.8-1.4 m/s = rolling 180.
+            elif abs(ix[i]) > 1.2 >= abs(ix[i - 1]):
+                if abs(v[i]) < 0.2:
                     c = cut(i, 0.3, 2.5)
-                    if c:
+                    if held(c, math.copysign(1.0, ix[i]), 0.4):
                         # left straight into right: the side lean changes sign within 1 s of letting go
                         flip = [p for p in c if p[0] > 0.3 and p[1] * math.copysign(1.0, ix[i]) < -1.0]
-                        found["left_right" if flip else "spin180"].append(c)
+                        (found["left_right" if flip else "spin180"].append(c), where["left_right" if flip else "spin180"].append(cut.at))
                         last = ti
                 elif 0.8 <= v[i] <= 1.6:
                     c = cut(i, 0.3, 3.0)
-                    if c:
-                        found["roll180"].append(c)
+                    if held(c, math.copysign(1.0, ix[i])):
+                        (found["roll180"].append(c), where["roll180"].append(cut.at))
                         last = ti
-            # Slow tight turn: 0.5-1.5 in side lean held 3 s under 1 m/s.
+            # Slow tight turn: 0.5-1.5 in side lean for most of 4 s, under 1 m/s.
             elif 0.5 < abs(ix[i]) < 1.5 and 0.1 < v[i] < 1.0:
                 c = cut(i, 0.0, 4.0)
-                if c and all(0.4 < abs(p[1]) < 1.8 for p in c[: len(c) * 3 // 4]):
-                    found["slow_turn"].append(c)
+                if c and sum(0.4 < abs(p[1]) < 1.8 for p in c) > 0.6 * len(c):
+                    (found["slow_turn"].append(c), where["slow_turn"].append(cut.at))
                     last = ti
             # Shooting: chair still for 3 s while the CoP moves 0.3+ in.
             elif abs(v[i]) < 0.02 and all(abs(v[j]) < 0.03 for j in range(i, min(n, i + 150))):
@@ -249,13 +261,22 @@ def intents(segs, prm):
                 if c:
                     span = max(math.hypot(p[1] - c[0][1], p[2] - c[0][2]) for p in c)
                     if span > 0.3:
-                        found["shot"].append(c)
+                        (found["shot"].append(c), where["shot"].append(cut.at))
                         last = ti
-    return found
+    return found, where
 
 
 def main():
     segs = load_segments()
+    if "--intents-only" in sys.argv:
+        res = json.load(open(os.path.join(tc.PARAMS_DIR, "rider.json")))["mason"]
+        prm = [res[k] for k in ("Kx", "wx", "zx", "Ky", "wy", "zy", "d")]
+        found, where = intents(segs, prm)
+        print({k: len(v) for k, v in found.items()})
+        with open(os.path.join(tc.PARAMS_DIR, "intents.json"), "w") as fh:
+            json.dump({"source": "Mason's leans minus the fitted body throw, " + ", ".join(RIDES), "intents": found,
+                       "where": where}, fh)
+        return
     print(f"{len(segs)} LEAN stretches, {sum(len(s['t']) for s in segs)} rows", file=sys.stderr)
     # Start: the firmware's static compensation (0.2 in per m/s^2 braking, 0.3 turn; README),
     # a body at 2 Hz (the rocking in straight riding), damping 0.3, centre of mass 0.15 m ahead.
@@ -271,13 +292,14 @@ def main():
     res["explained_fast_variance"] = 1 - best / var
     res["explained_at_start"] = 1 - base / var
     print(json.dumps({k: round(v, 4) for k, v in res.items()}))
-    found = intents(segs, prm)
+    found, where = intents(segs, prm)
     print({k: len(v) for k, v in found.items()})
     os.makedirs(tc.PARAMS_DIR, exist_ok=True)
     with open(os.path.join(tc.PARAMS_DIR, "rider.json"), "w") as fh:
         json.dump({"mason": res, "source": "tools/twin/fit_rider.py on " + ", ".join(RIDES)}, fh, indent=1)
     with open(os.path.join(tc.PARAMS_DIR, "intents.json"), "w") as fh:
-        json.dump({"source": "Mason's leans minus the fitted body throw, " + ", ".join(RIDES), "intents": found}, fh)
+        json.dump({"source": "Mason's leans minus the fitted body throw, " + ", ".join(RIDES), "intents": found,
+                   "where": where}, fh)
 
 
 if __name__ == "__main__":

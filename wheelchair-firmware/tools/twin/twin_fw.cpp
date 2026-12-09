@@ -334,55 +334,54 @@ uint32_t controlPeriodMs() { return settings::controlPeriod.get(); }
 // firmware's own cornerForces/centreOfPressure, inverted by Newton steps.
 bool rawForCop(float x, float y, float load, int raw[4])
 {
+    // Forces f on the four corners (lean_layout.h CornerPositions) with CoP
+    // sum(f p) / sum(f) = (x, y): bilinear weights, solved by Newton on
+    // continuous values, kept inside the plate (0..1). Then counts = empty plate
+    // + force / gain, so the firmware's cornerForces gives these forces back.
     const lean::Counts empty = leanMode.emptyPlateInUse();
-    // The corner gains as LeanDriveMode.cpp's (file-static) cornerGains() reads them.
-    const lean::Gains gains{{settings::cornerGainF.get(), settings::cornerGainB.get(), settings::cornerGainL.get(),
-                             settings::cornerGainR.get()}};
-    const auto copOf = [&](const float w[4], float &cx, float &cy) {
-        lean::Counts c;
-        for (int i = 0; i < 4; ++i)
-            c[i] = static_cast<int>(lroundf(empty[i] + load * w[i]));
-        const auto p = lean::centreOfPressure(lean::cornerForces(c, empty, gains));
-        cx = p.at.x;
-        cy = p.at.y;
-        return p.valid;
-    };
-    // Bilinear weights on the corner positions (F front-left, B back-left,
-    // L back-right, R front-right: lean_layout.h), refined on the real CoP.
-    float u = 0.5f, v = 0.5f;
+    const float gains[4] = {settings::cornerGainF.get(), settings::cornerGainB.get(), settings::cornerGainL.get(),
+                            settings::cornerGainR.get()};
+    const auto &P = lean::CornerPositions;
     float w[4];
-    const auto weights = [&](float uu, float vv) {
-        w[0] = (1 - uu) * vv;
-        w[1] = (1 - uu) * (1 - vv);
-        w[2] = uu * (1 - vv);
-        w[3] = uu * vv;
+    const auto weights = [&](double u, double v) {
+        w[0] = static_cast<float>((1 - u) * v);       // F front-left
+        w[1] = static_cast<float>((1 - u) * (1 - v)); // B back-left
+        w[2] = static_cast<float>(u * (1 - v));       // L back-right
+        w[3] = static_cast<float>(u * v);             // R front-right
     };
-    for (int it = 0; it < 30; ++it)
-    {
-        float cx, cy, xu, yu, xv, yv;
+    const auto cop = [&](double u, double v, double &cx, double &cy) {
         weights(u, v);
-        if (!copOf(w, cx, cy))
-            return false;
-        const float h = 1e-3f;
-        weights(u + h, v);
-        copOf(w, xu, yu);
-        weights(u, v + h);
-        copOf(w, xv, yv);
-        const float a = (xu - cx) / h, b = (xv - cx) / h, c = (yu - cy) / h, d = (yv - cy) / h;
-        const float det = a * d - b * c;
-        if (std::fabs(det) < 1e-9f)
+        double sx = 0, sy = 0, sw = 0;
+        for (int i = 0; i < 4; ++i)
+        {
+            sx += w[i] * P[i].x;
+            sy += w[i] * P[i].y;
+            sw += w[i];
+        }
+        cx = sx / sw;
+        cy = sy / sw;
+    };
+    double u = 0.5, v = 0.5;
+    for (int it = 0; it < 40; ++it)
+    {
+        double cx, cy, xu, yu, xv, yv;
+        const double h = 1e-5;
+        cop(u, v, cx, cy);
+        const double ex = x - cx, ey = y - cy;
+        if (std::fabs(ex) < 1e-5 && std::fabs(ey) < 1e-5)
             break;
-        const float ex = x - cx, ey = y - cy;
-        u += (d * ex - b * ey) / det;
-        v += (-c * ex + a * ey) / det;
-        u = std::fmin(std::fmax(u, -0.2f), 1.2f);
-        v = std::fmin(std::fmax(v, -0.2f), 1.2f);
-        if (std::fabs(ex) < 1e-4f && std::fabs(ey) < 1e-4f)
+        cop(u + h, v, xu, yu);
+        cop(u, v + h, xv, yv);
+        const double a = (xu - cx) / h, b = (xv - cx) / h, c = (yu - cy) / h, d = (yv - cy) / h;
+        const double det = a * d - b * c;
+        if (std::fabs(det) < 1e-12)
             break;
+        u = std::fmin(std::fmax(u + (d * ex - b * ey) / det, 0.0), 1.0);
+        v = std::fmin(std::fmax(v + (-c * ex + a * ey) / det, 0.0), 1.0);
     }
     weights(u, v);
     for (int i = 0; i < 4; ++i)
-        raw[i] = static_cast<int>(lroundf(empty[i] + load * std::fmax(w[i], 0.0f)));
+        raw[i] = static_cast<int>(lroundf(empty[i] + load * w[i] / (gains[i] > 0 ? gains[i] : 1.0f)));
     return true;
 }
 } // namespace twinfw

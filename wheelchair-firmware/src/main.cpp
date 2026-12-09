@@ -416,7 +416,7 @@ static void saveSettingsToActiveProfile(const char *why)
 // firmware uploads: a new default in the code only reaches a chair whose block
 // is empty. To bring a default in, set it.
 constexpr int TUNING_ADDR = static_cast<int>(config::Persistence::StorageSize) + 2;
-constexpr size_t TUNING_MAX = 130; // 116 until 2026-12-08: settings 133 and 134 filled it to the last byte
+constexpr size_t TUNING_MAX = 120; // 116 until 2026-12-08; the 17 fields now take 116 bytes, and 120 is the most that fits
 static_assert(TUNING_ADDR + 3 + static_cast<int>(TUNING_MAX) + 2 <= E2END - 3, "tuning store overlaps the build stamp");
 static uint32_t tuningChangedAt = 0;
 // Charles, 16:00: Bluetooth kept dropping, so changes now go in by USB: the value

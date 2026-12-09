@@ -94,6 +94,12 @@ constexpr float LEAN_TURN_MAX_RATE_RPM_S = 120.0f; // 400 at first; 120 is where
 //    inches per m/s^2 of measured acceleration, to cancel the body being left
 //    behind. Too much feeds itself (speeding up reads as "go faster"), so raise
 //    it from 0.1 in small steps. LAUNCH_COMP_MAX_ACCEL caps what it acts on.
+// Inverted steering trial (Charles, 2026-12-08): lean left turns right, lean right
+// turns left, corner layout only. true only on the trial branch. In a turn the
+// rider's body is thrown outward, which is now the side that asks for MORE of the
+// same turn, so with too little turn compensation a turn tightens by itself where
+// it used to fade. Not ridden when this was written.
+constexpr bool LEAN_INVERT_TURN = true;
 constexpr float LEAN_FILTER_TAU_S = 0.0f; // off: 0.06 made the rocking bigger (0.34 -> 0.80 in, ride of 20:57)
 constexpr float LAUNCH_COMP_DEFAULT = 0.2f; // in per m/s^2: 0.2 ridden from 21:32 on 12/02 with no surge (the ride Mason liked) and all of 2026-12-05; 0.3 from 21:52 on 12/02 never had a clean ride
 // Defaults of two saved settings, as the chair stood at the end of 2026-12-02

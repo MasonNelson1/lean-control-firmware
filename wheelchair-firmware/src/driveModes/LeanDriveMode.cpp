@@ -300,6 +300,12 @@ MotorTargets LeanDriveMode::getTargetsFromSample()
         const float brakeTurnScale = brakecomp::turnScaleFor(settings::brakeTurnFade.get(), brakeLevel);
         if (brakeTurnScale < 1.0f)
             mixedTurn *= brakeTurnScale;
+        // Inverted steering trial (drive_constants.h LEAN_INVERT_TURN): the wheels
+        // get the opposite turn to the lean. Done last and only to the wheel mix, so
+        // the logged turn is still the rider's lean and the lean compensation, which
+        // works on the measured motion, is untouched.
+        if (common::LEAN_INVERT_TURN)
+            mixedTurn = -mixedTurn;
     }
     return {constrain(speed + mixedTurn, -1.0f, 1.0f),
             constrain(speed - mixedTurn, -1.0f, 1.0f)};

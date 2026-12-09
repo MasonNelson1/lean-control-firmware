@@ -206,10 +206,21 @@ static torque::Inputs torqueInputs(float refL, float refR, float dt, uint32_t no
 //     on a change of mode, at most one per 100 ms;
 //   DBG EVT <ms> torque-sign-suspect wheel=<L|R> n=<since boot>   (a wheel speeding up against its current)
 //   DBG EVT <ms> torque-diverge mode=<mean|diff> n=<since boot>   (saturated, error over 25 RPM and growing)
+//   DBG EVT <ms> torque-vesc-limited on|off n=<episodes> vinL= vinR= (a VESC delivering under half the ask:
+//     bus voltage out of range, regen cut; the loop holds its integrators meanwhile)
 static void logTorque(const torque::Loop &loop, uint32_t now)
 {
     static torque::Mode logged = torque::Mode::Park;
     static uint32_t lastMs = 0, sus = 0, div = 0;
+    static bool limited = false;
+    if (loop.vescLimited() != limited)
+    {
+        limited = loop.vescLimited();
+        telemetry::Telemetry::logf("DBG EVT %lu torque-vesc-limited %s n=%lu vinL=%.1f vinR=%.1f\n",
+                                   static_cast<unsigned long>(now), limited ? "on" : "off",
+                                   static_cast<unsigned long>(loop.vescLimits()), measuredMotors[0].inputVoltage,
+                                   measuredMotors[1].inputVoltage);
+    }
     if (loop.mode() != logged && now - lastMs >= 100)
     {
         logged = loop.mode();

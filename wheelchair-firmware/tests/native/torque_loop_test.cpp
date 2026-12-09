@@ -46,6 +46,9 @@ struct Feeder
         in.ref[1] = refR;
         in.meas[0] = measL;
         in.meas[1] = measR;
+        // A healthy VESC: it reports (power-signed) the current it was sent.
+        for (int w = 0; w < 2; ++w)
+            in.motorA[w] = last.amps[w] * (in.meas[w] >= 0.0f ? 1.0f : -1.0f);
         if (ms % 20 == 0)
         {
             ++in.frames[0];
@@ -57,8 +60,10 @@ struct Feeder
             in.age[0] += 5;
             in.age[1] += 5;
         }
-        return loop.update(in);
+        last = loop.update(in);
+        return last;
     }
+    Output last;
 };
 
 // Signs: wanting more speed pushes forward, less pushes back, a spin pushes the wheels apart.
@@ -375,6 +380,41 @@ static void closedLoop()
     }
 }
 
+// The battery drops off the bus (2026-12-08 19:27:08, 21:20:18: 41-58 V): the
+// VESCs cut our current to nothing for 300 ms, then deliver again. The loop must
+// notice, hold its integrators, and come back at the slew rate, not as a step.
+static void busDropout()
+{
+    Tuning full;
+    full.driveMaxA = 32.68f;
+    Run r(full);
+    for (int i = 0; i < 800; ++i)
+        r.step(ramp(0, 30, i * 0.005), ramp(0, 30, i * 0.005));
+    const float intBefore = r.loop.integratorMean();
+    for (auto &v : r.ch.vesc)
+        v.p.driveA = v.p.brakeA = 0.0; // bus out of range: the VESC gives nothing
+    for (int i = 0; i < 60; ++i)       // 300 ms, still asked for 30 RPM
+        r.step(30, 30);
+    CHECK(r.loop.vescLimits() >= 1 && r.loop.vescLimited());
+    // Held, not wound up (the error grew while the chair coasted).
+    CHECK(std::fabs(r.loop.integratorMean() - intBefore) < 1.0f);
+    for (auto &v : r.ch.vesc)
+        v.p = plant::VescParams();
+    float last = r.loop.lastAmps(0);
+    float biggest = 0;
+    for (int i = 0; i < 200; ++i)
+    {
+        r.step(30, 30);
+        biggest = std::fmax(biggest, std::fabs(r.loop.lastAmps(0) - last));
+        last = r.loop.lastAmps(0);
+    }
+    std::printf("bus dropout: limited episodes %u, largest current step after %.1f A per tick, back at %.1f RPM\n",
+                r.loop.vescLimits(), biggest, r.ch.vm);
+    CHECK(biggest <= full.slewAps * 0.005f + 1e-3f);
+    CHECK(std::fabs(r.ch.vm - 30) < 3);
+    CHECK(!r.loop.vescLimited());
+}
+
 // A wheel whose current sign is wrong: the log-only monitor reports it.
 // (The loop then pushes that wheel the wrong way at its limit: the bench sign
 // check below is what keeps such a chair from ever being ridden.)
@@ -481,6 +521,7 @@ int main()
     staleAndLost();
     glitch();
     closedLoop();
+    busDropout();
     wrongSign();
     benchLoop();
     benchSign();

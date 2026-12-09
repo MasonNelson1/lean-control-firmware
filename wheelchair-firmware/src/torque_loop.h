@@ -160,6 +160,17 @@ struct Tuning
     uint32_t lostMs = 150;    // older -> Mode::Fallback (RPM path, as today)
     uint32_t recoverMs = 100; // fresh this long before leaving Fallback
 
+    // ---- VESC shortfall: a wheel whose reported current (torque-signed) stays
+    // under shortfallFraction of what it was sent, with at least shortfallMinA
+    // sent, for shortfallFrames new frames (3 = 60 ms) is being limited by the
+    // VESC. 2026-12-08 19:27:08 and 21:20:18: the bus swung 41-58 V, which puts
+    // it past l_battery_regen_cut_start 55 V / l_battery_cut_start 48 V (VESC
+    // config): the VESC cuts our current there. Slew (2 A per tick) means the
+    // ask a frame ago can differ from now by 8 A, so only a large shortfall counts.
+    float shortfallMinA = 4.0f;
+    float shortfallFraction = 0.5f;
+    uint8_t shortfallFrames = 3;
+
     // ---- Log-only monitors
     // A wheel pushed with a mean current above signSuspectA over a window,
     // moving the other way (faster than signSuspectMinRpm) and speeding up that
@@ -285,7 +296,13 @@ public:
             enter(in, Mode::Torque); // the VESC was shorting a still wheel: about 0 A, a clean start
         }
 
-        // ---- Observer: predict with what was sent last tick, correct with new frames.
+        // ---- Is the VESC delivering what was asked? (bus voltage out of range, a
+        // regen cut, a thermal limit: the VESC truncates our current and says so
+        // only in its reported current). While it falls short, the integrators
+        // hold, the observer predicts with what it delivers, and the slew restarts
+        // from that, so the current comes back at the slew rate, not as a step.
+        shortfall(in);
+        // ---- Observer: predict with what was applied last tick, correct with new frames.
         predict(dt);
         for (int w = 0; w < 2; ++w)
             if (in.frames[w] != lastFrames_[w])
@@ -343,6 +360,11 @@ public:
         const float mMax = fminf(hi[0] - d, hi[1] + d);
         const float m = mMin <= mMax ? clamp(wantM, mMin, mMax) : 0.5f * (mMin + mMax);
         float amps[2] = {m + d, m - d};
+        // What each wheel is asked for before the slew: the shortfall check
+        // compares the VESC's delivery with this, not with the slewed output
+        // (which restarts from the delivery while limited).
+        asked_[0] = amps[0];
+        asked_[1] = amps[1];
 
         // ---- Slew, then the limits again (they move with speed).
         const float step = t_.slewAps * dt;
@@ -358,7 +380,7 @@ public:
 
         // ---- Integrators: only when not stale, and not while the output is
         // held short of what was wanted in the direction the error pushes.
-        if (!stale)
+        if (!stale && !limited_)
         {
             if (!(errM * (wantM - gotM) > 0.0f && std::fabs(wantM - gotM) > 0.05f))
                 intM_ = clamp(intM_ + t_.kiMean * errM * dt, -t_.intMaxA, t_.intMaxA);
@@ -376,6 +398,15 @@ public:
         last_[1] = amps[1];
         sentM_ = gotM;
         sentD_ = gotD;
+        if (limited_)
+        {
+            // Predict with, and slew from, what the VESC is actually giving.
+            for (int w = 0; w < 2; ++w)
+                if (short_[w])
+                    last_[w] = delivered_[w];
+            sentM_ = 0.5f * (last_[0] + last_[1]);
+            sentD_ = 0.5f * (last_[0] - last_[1]);
+        }
 
         // ---- Park entry (checked after this tick's output, so it is never abrupt:
         // with both wheels still and both references at 0 the currents are small).
@@ -404,8 +435,9 @@ public:
     void reset()
     {
         const Tuning t = t_;
-        const uint32_t s = signSuspects_, dv = diverges_, g = glitches_, f = fallbacks_, p = parks_;
+        const uint32_t s = signSuspects_, dv = diverges_, g = glitches_, f = fallbacks_, p = parks_, l = limits_;
         *this = Loop(t);
+        limits_ = l;
         signSuspects_ = s;
         diverges_ = dv;
         glitches_ = g;
@@ -426,6 +458,8 @@ public:
     uint32_t diverges() const { return diverges_; }         // log-only events since boot
     uint32_t fallbacks() const { return fallbacks_; }       // entries into Fallback since boot
     uint32_t parks() const { return parks_; }               // entries into Park since boot
+    uint32_t vescLimits() const { return limits_; }         // episodes of the VESC delivering under half the ask
+    bool vescLimited() const { return limited_; }
     // The last event of each monitor, for a DBG EVT line: wheel (0/1) or mode (0 mean, 1 diff).
     int lastSignSuspectWheel() const { return lastSignWheel_; }
     int lastDivergeMode() const { return lastDivergeMode_; }
@@ -479,7 +513,37 @@ private:
             winStarted_[w] = false;
             wrongWindows_[w] = 0;
             lastOutlier_[w] = 0;
+            shortFrames_[w] = 0;
+            short_[w] = false;
+            lastFramesShort_[w] = in.frames[w];
         }
+        limited_ = false;
+    }
+
+    void shortfall(const Inputs &in)
+    {
+        bool any = false;
+        for (int w = 0; w < 2; ++w)
+        {
+            if (in.frames[w] != lastFramesShort_[w])
+            {
+                lastFramesShort_[w] = in.frames[w];
+                // Torque-signed: the VESC reports power-signed current; the sign of
+                // the speed turns it round (sign checked on 2026-12-08 SD rows at
+                // |RPM| > 15). Near 0 RPM the sign is unknown: no judgement.
+                const bool known = std::fabs(in.meas[w]) > 2.0f && std::isfinite(in.motorA[w]);
+                delivered_[w] = known ? in.motorA[w] * (in.meas[w] > 0.0f ? 1.0f : -1.0f) : last_[w];
+                const float ask = short_[w] ? asked_[w] : last_[w];
+                const bool lacking = known && std::fabs(ask) > t_.shortfallMinA &&
+                                     std::fabs(delivered_[w]) < t_.shortfallFraction * std::fabs(ask);
+                shortFrames_[w] = lacking ? shortFrames_[w] + 1 : 0;
+                short_[w] = shortFrames_[w] >= t_.shortfallFrames;
+            }
+            any = any || short_[w];
+        }
+        if (any && !limited_)
+            ++limits_;
+        limited_ = any;
     }
 
     void predict(float dt)
@@ -642,6 +706,12 @@ private:
     uint32_t winTicks_[2] = {0, 0};
     uint8_t wrongWindows_[2] = {0, 0};
     float lastErr_[2] = {0, 0};
+    uint32_t lastFramesShort_[2] = {0, 0};
+    float delivered_[2] = {0, 0}, asked_[2] = {0, 0};
+    uint8_t shortFrames_[2] = {0, 0};
+    bool short_[2] = {false, false};
+    bool limited_ = false;
+    uint32_t limits_ = 0;
     int lastOutlier_[2] = {0, 0};
     uint32_t glitches_ = 0, signSuspects_ = 0, diverges_ = 0, fallbacks_ = 0, parks_ = 0;
     int lastSignWheel_ = -1, lastDivergeMode_ = -1;

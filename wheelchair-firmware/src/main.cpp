@@ -445,7 +445,7 @@ static uint32_t tuningChangedAt = 0;
 // to win over what the chair has stored, raise this number in the same commit:
 // a store written under another number is ignored (and overwritten at the next
 // change), so the chair starts from the code's defaults.
-constexpr uint8_t TUNING_GENERATION = 4;
+constexpr uint8_t TUNING_GENERATION = 5; // 5: pivot lead limit 30 (2026-12-08 21:30); every stored tuning value goes back to the code's default
 
 static bool tuningField(const config::Field &f)
 {

@@ -340,7 +340,13 @@ namespace settings
                                       // in a 180; back to 10 the same evening, because 10 is what stopped the
                                       // chair cutting into the defender on 12/05 and the delay is to be fixed in
                                       // how fast the chair sheds its speed, not by letting it creep.
-                                      10.0f, 0.0f, 80.0f);
+                                      // 30 from 2026-12-08 21:30, on the team's own hands: spun by hand in
+                                      // DISARM (SD log LEAN0025), a 180 from a 0.8-1.4 m/s roll took 0.95-1.25 s
+                                      // and the chair travelled 0.5-1.6 m forward while it turned; they do not
+                                      // stop first. On the spot it took 0.9-1.0 s and drifted 0.15 m. The chair
+                                      // at 10 took 1.4-1.8 s and, from a roll, carved for metres at 100-140
+                                      // deg/s where the hands did 205-255. Not ridden at 30.
+                                      30.0f, 0.0f, 80.0f);
     ConfigField<float> pivotDriftGain(registry(), 131,
                                       {lean, "Pivot drift gain",
                                        "In a slow far-over turn, how fast the chair backs off (or creeps forward) per "

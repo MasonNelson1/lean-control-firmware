@@ -87,6 +87,9 @@ NATIVE = [  # (name, include dirs, sources)
 BENCH_EMIT = (["src"], ["tools/tests/bench_emit.cpp"])
 # Likewise tools/tests/test_sd_log.py and the SD card log format (src/sd_log.h).
 SD_EMIT = (["src"], ["tools/tests/sd_emit.cpp"])
+# And tools/tests/test_lean_replay.py builds the lean replay against the firmware's lean code.
+LEAN_REPLAY = (["tests/native/lean_stubs", "tests/native/config_stubs", "src"], ["tools/lean_replay/lean_replay.cpp",
+               *LEAN_SRC, *SETTINGS_SRC])
 # Editing the runner itself reruns everything under --changed.
 RUNNER_FILES = {"tools/run_tests.py", "run-tests.sh"}
 
@@ -399,7 +402,8 @@ def main(argv=None):
                     (f.startswith(("src/", "tests/native/")) and not os.path.exists(os.path.join(ROOT, f))) for f in changed):
                 native_hits.append((name, incdirs, sources))
         natives = native_hits
-        bench_deps = cache_key("", [], *BENCH_EMIT)[1] | cache_key("", [], *SD_EMIT)[1]
+        bench_deps = (cache_key("", [], *BENCH_EMIT)[1] | cache_key("", [], *SD_EMIT)[1] |
+                      cache_key("", [], *LEAN_REPLAY)[1])
         if any(f.startswith("tools/") for f in changed) or bench_deps & changed:
             affected.add("tools")
         if any(f.startswith("debugViewer/") for f in changed):

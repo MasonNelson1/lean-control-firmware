@@ -332,7 +332,12 @@ namespace settings
                                       // the defender a little. 10 from 16:10: the wheel that is ahead may lead by
                                       // half as much, so the chair's middle creeps half as far, and the spin
                                       // waits that much more on the wheel that has to reverse.
-                                      10.0f, 0.0f, 80.0f);
+                                      // 20 again from 2026-12-08: at 10 a 180 entered while rolling at 30-38 RPM
+                                      // took 0.55-1.05 s from full side lean to turning (0.2-0.45 s from a
+                                      // standstill). Both wheels were braked to the 8 RPM floor for about 0.6 s,
+                                      // the outside one from 45 RPM when it needed 54 (18:21:26). Riders: "the
+                                      // 180s feel like they have a delay". Not yet ridden at 20 on this build.
+                                      20.0f, 0.0f, 80.0f);
     ConfigField<float> pivotDriftGain(registry(), 131,
                                       {lean, "Pivot drift gain",
                                        "In a slow far-over turn, how fast the chair backs off (or creeps forward) per "

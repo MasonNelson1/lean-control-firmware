@@ -25,10 +25,16 @@ namespace telemetry
         static const LinkStats &link() { return link_; }
         static int takeMinFree();
 
+        // Every logf() line is also handed to this function, whether or not it
+        // fitted on Bluetooth (the SD card log, sd_store.h). Not the telemetry
+        // rows: those are logged in binary.
+        static void setSink(void (*sink)(const char *line, size_t length)) { sink_ = sink; }
+
     private:
         uint32_t lastSampleMs_ = 0;
         bool headerPrinted_ = false;
         static void write(const char *data, size_t length);
         static LinkStats link_;
+        static void (*sink_)(const char *line, size_t length);
     };
 }

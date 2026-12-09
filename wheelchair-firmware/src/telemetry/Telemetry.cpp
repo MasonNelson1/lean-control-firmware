@@ -7,6 +7,7 @@
 namespace telemetry
 {
     Telemetry::LinkStats Telemetry::link_;
+    void (*Telemetry::sink_)(const char *line, size_t length) = nullptr;
 
     bool Telemetry::due(uint32_t now)
     {
@@ -57,7 +58,11 @@ namespace telemetry
         const int length = vsnprintf(line, sizeof(line), format, args);
         va_end(args);
         if (length > 0 && static_cast<size_t>(length) < sizeof(line))
+        {
             write(line, static_cast<size_t>(length));
+            if (sink_)
+                sink_(line, static_cast<size_t>(length));
+        }
     }
 
     void Telemetry::publish(const TelemetryFrame &frame)

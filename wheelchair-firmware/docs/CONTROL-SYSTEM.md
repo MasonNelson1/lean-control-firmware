@@ -41,13 +41,13 @@ These came out of reading the whole system end to end. The first five change how
 | # | Issue | Effect | Where | Fix |
 |---|---|---|---|---|
 | 1 | **A reach calibration is not saved to the main EEPROM bank.** `finishReachCalibration()` writes settings 92-95 with `Field::update()`, which does not mark the bank dirty. `Persistence::save()` then returns `true` without writing (`config/Persistence.cpp:95`), and the log still says `mainOk=1`. | With no active profile (true on the replacement Teensy unless a profile was uploaded), **every hold calibration is lost at power-off**. The first-boot seed has the same problem. A later Bluetooth settings change does mark the bank dirty and saves everything in RAM, which hides the bug when it happens. | `driveModes/LeanDriveMode.cpp:698-708`, `main.cpp:376-394`, `main.cpp:629-642` | Call `settings::persistence.refreshDirty()` at the top of `saveSettingsToActiveProfile()`. One line. Behaviour change, so flag it before flashing. |
-| 2 | **Settings writes are accepted in LEAN, including Save, Revert, Defaults and ProfileMove.** | An explicit Save mid-ride stalls the loop for up to ~121 ms. Revert or Defaults mid-ride snaps every live-tuning field (112, 113, 120-132) back to its code default at once, and 1 s later that overwrites the live tuning store. | `main.cpp:1383` | Allow only `Set` (and `Read`) in LEAN; keep Save/Revert/Defaults/Profile* DISARM-only. |
+| 2 | **Settings writes are accepted in LEAN, including Save, Revert, Defaults and ProfileMove.** | An explicit Save mid-ride stalls the loop for up to ~121 ms. Revert or Defaults mid-ride snaps every live-tuning field (112, 113, 120-134) back to its code default at once, and 1 s later that overwrites the live tuning store. | `main.cpp:1383` | Allow only `Set` (and `Read`) in LEAN; keep Save/Revert/Defaults/Profile* DISARM-only. |
 | 3 | **The seeded empty-plate values look like the pre-2026-12-01 channel order.** The seed is F/B/L/R = 391/406/427/400; the code defaults (current wiring) are 427/391/406/400. | If channel F really sits near 427 empty, the 36-count gap exceeds `EmptyMaxShift = 30` and the automatic empty-seat zero is refused for good. Every corner baseline is then up to 36 counts off. | `main.cpp:635-638`, `driveModes/lean_layout.h:83-86`, `:240` | Check an empty-seat `DBG R` and `DBG CORNER ... auto=` on the chair. If `auto=0` persists, set 100-103 to the empty readings. |
-| 4 | **Boot dip and sticky fall-back of the regen limit.** Each VESC is sent 3 A of regen first and 7.5 A about 0.3 s later after every Teensy boot. Any VESC silence over 500 ms, or a failed read-back, drops the limit to 3 A until someone raises it by hand (3 → 5.5 → 7.5). | A rider who leaves DISARM in that window, or after a fall-back, rides with 3 A of regen per side: weak, chattering stops (E17). Nothing on the chair shows it. | `regen_limit.h`, `main.cpp:1280-1310` | When a VESC's first read-back is at or above the baseline (both hold −8.5 A in flash, the baseline is 7.5 A), send the baseline at once instead of 3 A; flash the LEDs while the limit is below the baseline (already on the to-build list in `WHERE-WE-ARE.md`). |
+| 4 | **Boot dip and sticky fall-back of the regen limit.** Each VESC is sent 3 A of regen first and 7.5 A about 0.3 s later after every Teensy boot. Any VESC silence over 500 ms, or a failed read-back, drops the limit to 3 A until someone raises it by hand (3 → 5.5 → 7.5). | A rider who leaves DISARM after a fall-back rides with 3 A of regen per side: weak, chattering stops (E17). Nothing on the chair shows it. The boot window is closed from build `a69129e3`: presses in DISARM are ignored for up to 20 s after power-on until the raise is done. On older builds Mason armed first and rode 16.5 minutes of the 12/08 game at 3 A (E18). | `regen_limit.h`, `main.cpp:1280-1310` | When a VESC's first read-back is at or above the baseline (both hold −8.5 A in flash, the baseline is 7.5 A), send the baseline at once instead of 3 A; flash the LEDs while the limit is below the baseline (already on the to-build list in `WHERE-WE-ARE.md`). |
 | 5 | **Holding DISARM for 0.5 s enters ASSIST from any mode, LEAN included.** ASSIST pushes in whatever direction the wheels are rolling, in pulses of up to 25 A, with no speed cap and no check that the rider is pushing. | A rider who holds the stop button gets about 0.5 s of free-wheel, then powered assist. Only a 1 Hz DISARM LED blink shows it. | `ModeStateMachine.cpp`, `driveModes/PushAssist.h` | Only allow the DISARM-hold into ASSIST from DISARM itself, with the wheels still. |
 | 6 | The gyro yaw rate is described as "LOG ONLY" in `gyro_yaw.h:3-4` and `main.cpp:169-172`, but it feeds the turn lean compensation (setting 125) whenever a fresh reading exists. | Turning `VESC_IMU_SLIP_LOG` off changes how the chair turns, despite the comment saying nothing changes. | `main.cpp:1099-1113` | Fix the comments. |
 | 7 | The safety brake cannot fire today. `SENSOR_FAULTS_LOG_ONLY = true` turns the rail, CoP-jump and seat-empty disarms into `would-disarm` log lines. | Intended for now ("no safety shut-offs yet"), but the brake and its LED path are untested on the chair. | `drive_constants.h:189`, `main.cpp:927-966`, `:1014-1035`, `:1150-1177` | When false positives reach zero, turn one check on at a time. |
-| 8 | **Settings storage is full:** a saved profile uses 408 of 415 bytes. | No new persistent float fits. That is why 112, 113 and 120-132 live in the separate "live tuning store". | `config/Persistence.h` | Retire setting 36 (lean turn mixing, no effect on the corner layout) and 80-85 (transition PID, never used): 77 bytes back. |
+| 8 | **Settings storage is full:** a saved profile uses 408 of 415 bytes. | No new persistent float fits. That is why 112, 113 and 120-134 live in the separate "live tuning store". | `config/Persistence.h` | Retire setting 36 (lean turn mixing, no effect on the corner layout) and 80-85 (transition PID, never used): 77 bytes back. |
 | 9 | With a profile pending on the profile knob, the LEAN button does nothing until a profile is confirmed (2 s LEAN hold in DISARM). | A knob nudged by accident, or knob noise, looks like a dead LEAN button. | `ModeStateMachine.cpp:71`, `:91`; `main.cpp:877` | Clear the pending profile after a timeout, or let LEAN through and drop the pending profile. |
 | 10 | Many comments and docs carry old values: −3 A regen in VESC flash (it is −8.5 A), `s_pid_min_erpm` 300 (150), `s_pid_kp` 0.006 (0.012), `l_current_min` −20 A (−24 A), STATUS_5 at 5 Hz (50 Hz), IMU at 50 Hz (20 Hz), track width "unmeasured 0.60 m" (measured 0.94 m), defaults for 70/97/124 in the long comments of `drive_constants.h`, and most of `docs/CONFIGURATION.md`. | Misleads whoever tunes next. | listed per section below | Sweep the comments in one commit. |
 
@@ -500,7 +500,11 @@ Only the forward part is clamped to within 50 RPM of the measured mean; the turn
 
 "Pivot lead limit" (130, default 10 RPM; 0 = off). In a pivot (the two targets of opposite sign), the forward wheel answers at once while the reversing one must brake, pass zero and spin up; the right one takes about twice as long as the left. Until it has, the chair's middle drives **forward** whatever was asked. Logged 2026-12-05: leaning back in a pivot asked the middle for −17 RPM and got −2. Against a defender that pushes the chair into them.
 
-The rule: for the middle to move at the asked mean m, a wheel whose partner measures p should be at 2m − p. **Only the wheel that is ahead** (further from the asked middle, in the direction it is going) is held to at most `lead` past that mirror, and never past the asked middle itself. The wheel that is behind gets its whole command. Pivot and middle come from the **targets** before the smoothers, so the forward wheel drops to the asked middle at once and the stop guard brakes it (§8.9). That made the chair shed speed about twice as fast going into a flick at 1.3 m/s.
+The rule: for the middle to move at the asked mean m, a wheel whose partner measures p should be at 2m − p. The wheel that is ahead (further from the asked middle, in the direction it is going) is held to at most `lead` past that mirror, and never past the asked middle itself. Since build `a69129e3` (`34ff218`, game of 2026-12-08) the rule has no edges:
+- It comes in with pivot depth: nothing while the smaller of the two opposite targets is at zero, all of it from `LEAN_PIVOT_BALANCE_FADE_RPM`.
+- The hold is shared by how far ahead each wheel is: all on one wheel only when it leads by `LEAN_PIVOT_AHEAD_BAND_RPM` or more, half each when the wheels are level.
+
+Before that build, an on/off switch flipped 150 times a minute in slow turns. Pivot and middle come from the **targets** before the smoothers, so the forward wheel drops to the asked middle at once and the stop guard brakes it (§8.9). That made the chair shed speed about twice as fast going into a flick at 1.3 m/s.
 
 ### 8.8 Outside-wheel hold while slowing in a turn (`turn_brake_hold.h`)
 
@@ -709,6 +713,8 @@ Constants used in the table:
 | 130 | Pivot lead limit (2) | f32 | 10 | 0..80 | RPM | TS | `leantargets::balancePivot` (`main.cpp:262-264`). |
 | 131 | Pivot drift gain (2) | f32 | 25 | 0..120 | RPM/in | TS | `leantargets::shape` (`main.cpp:205`). |
 | 132 | Pivot drift set point (2) | f32 | 0.5 | −1.0..1.5 | in | TS | `leantargets::shape` (`main.cpp:206`). |
+| 133 | Reverse brake (1) | f32 | 24 (`REVERSE_BRAKE_DEFAULT_A`) | 0..24 | A | TS | Since build `a69129e3`. Brake current for a rolling wheel asked to go the other way, when both wheels are asked the same way (backing up), not inside a pivot. Build `d655fff7` scales it with the ask, reaching the full value at 0.15 of full speed backward (`REVERSE_BRAKE_FULL_ASK`). 0 = the proportional hold brake as before. |
+| 134 | Standstill breakaway (2) | f32 | 0.10 (`STANDSTILL_BREAKAWAY_DEFAULT`) | 0..0.4 | fraction | TS | Since build `a69129e3`. Stopped (both wheels under 3 RPM for 300 ms), the targets stay zero until the larger one asks for this fraction of full speed. 0 = off. |
 
 Registration (discovery) order is declaration order in `DriveSettings.cpp`: 1, 2, 10-13, 90-98, 100-107, 30-36, 40, 42, 50, 51, 60-62, 110-113, 120-123, 125-132, 124, then 70-75 and 80-85 (the `PidProfile` objects are constructed last, `:389-390`). Discovery uses this zero-based index order. Persistence and Set/Read use the stable ID.
 
@@ -734,9 +740,8 @@ Teensy 4.1 emulated EEPROM is `E2END + 1 = 4284` bytes (0x000-0x10BB).
 | 16-1023 | 1008 | Active payload: TLV records `[id u16][type u8][len u8][value]`, persistent fields only | `Persistence.cpp:23-33` |
 | 1024-4152 | 7 × 447 | Profile slots 0-6. Each slot: `[0]` commit `0xA5`, `[1]` `'P'` (profile format v1), `[2..3]` length, `[4..27]` 24-byte UTF-8 name, `[28..31]` CRC-32 (header 1..27 + payload), then up to **415** payload bytes | `Persistence.h:44-49`, `Persistence.cpp:122-157` |
 | 4153 | 1 | unused (= `StorageSize`) | |
-| 4154 | 1 | First-boot seed marker: `0xA5` = done | `main.cpp:625-626` |
-| 4155-4275 | ≤ 121 | Live tuning store: `'T'`, `'N'+TUNING_GENERATION` (gen 4 → `'R'`), length (≤ `TUNING_MAX = 116`), records `[id u16][width u8][value]`, CRC-16/CCITT-FALSE | `main.cpp:415-461` |
-| 4276-4279 | 4 | unused | |
+| 4154 | 1 | Seed marker: `0xA5` = 12/05 first-boot seed done; `0xA6` = the second seed of build `d655fff7` (`3c19b6b`) done too | `main.cpp` setup |
+| 4155-4279 | ≤ 125 | Live tuning store: `'T'`, `'N'+TUNING_GENERATION` (gen 4 → `'R'`), length (≤ `TUNING_MAX = 120` since `a0f9b24`; 116 before), records `[id u16][width u8][value]`, CRC-16/CCITT-FALSE | `main.cpp:415-461` |
 | 4280-4283 | 4 | Build stamp (hash of `src/`). A mismatch triggers the 3× LED chase at boot | `main.cpp:563-584` |
 
 Compile-time guards:
@@ -752,8 +757,8 @@ Compile-time guards:
 | Persistent snapshot (49 fields) | **408 B** | 1008 B active payload (40%) | |
 | Same snapshot in a profile slot | **408 B** | 415 B (98.3%) | **7 B free: the next persistent f32 (8 B as TLV) does not fit**. Guarded by the test "every setting fits one saved profile" (`tests/native/drive_settings_test.cpp:126`). The corner fields 90-107 alone take 125 B. |
 | Dashboard profile upload (all 66 fields incl. RAM-only) | ≈ **538 B** (408 + 130) | `ProfileUploadCapacity = 560` (`Protocol.h:25`; `debugViewer/configuration.js:20` matches) | Two more RAM-only floats fit; the third does not. Test at `drive_settings_test.cpp:199`. |
-| Live tuning store (15 fields: 112, 113, 120-132) | **102 B** (14 f32 × 7 + bool 4) | 116 B | 14 B free = two more f32 fields. Over capacity, `saveTuning` logs `tuning-save-failed why=too-large` (`main.cpp:449-453`). |
-| Whole EEPROM | 4153 + 1 + 121 (reserved) + 4 = **4279 B** | 4284 B | 5 B unreserved. Nothing is left for a second bank or more profiles. |
+| Live tuning store (17 fields: 112, 113, 120-134, build `d655fff7`) | **116 B** (16 f32 × 7 + bool 4) | 120 B | 4 B free: no further f32 field fits. Over capacity, `saveTuning` logs `tuning-save-failed why=too-large` (`main.cpp:449-453`). |
+| Whole EEPROM | 4153 + 1 + 125 (reserved) + 4 = **4283 B** | 4284 B | 1 B unreserved. Nothing is left for a second bank or more profiles. |
 
 **Versioning and migration.**
 
@@ -773,7 +778,7 @@ Compile-time guards:
 ### Boot sequence for settings (`setup()`, `main.cpp:586-693`)
 
 1. `persistence.load()`: defaults, then the valid active bank, then repair, then the dirty baseline (`:615`).
-2. **First-boot seed** if byte 4154 ≠ `0xA5` (`:624-645`).
+2. **Seeds:** the first-boot seed if byte 4154 is neither `0xA5` nor `0xA6`; on build `d655fff7`, the second seed if it is `0xA5` (`:624-645`, see below).
 3. `loadTuning()` restores the live tuning store, if its generation byte and CRC match. Logs `DBG EVT tuning-loaded n=<count>` (`:646-647`).
 4. `modeState.begin(defaultMode)` (`:648`), then `applyRuntimeSettings()` (`:651`).
 5. The profile knob is read once (`:660-665`). If it classifies to position *k*, `activateProfile(k)` runs `Protocol::selectProfile(k)`. That resets **every** field to its default (RAM-only ones included), applies the profile's records, and checks the cross-field validator; on failure it rolls back to the old persistent snapshot (`Protocol.cpp:151-169`). Then `loadTuning()` runs again, and lean, assist and the PIDs are reset (`main.cpp:495-512`). An empty slot returns false and `activeProfile` stays −1. **The knob reaches only slots 0-3** (4 positions, `drive_knobs.h:16`). Slots 4-6 exist only for dashboard upload, move and storage.
@@ -799,9 +804,14 @@ Caveats (see Discrepancies):
 - The seeded empty-plate values are a permutation of the code defaults.
 - The seed is lost if the knob selects a stored profile at boot: the profile replaces all fields.
 
+**Second seed (build `d655fff7`, `3c19b6b`, 2026-12-08).**
+- If byte 4154 is `0xA5`, it sets forward smoothing (70) to 0.08 s and back reach (93) to 1.35 in, writes `0xA6`, and logs `settings-seeded gen=2`.
+- It has Known issue 1 too. On 12/08 it ran at 21:06 (SD `LEAN0021`), and every later boot read back reach 1.59 in (`DBG CORNER`).
+- Builds older than `3c19b6b` check only for `0xA5`. Flashing one onto this chair re-runs the 12/05 seed.
+
 ### Live tuning store and "a flash can override stored tuning" (commit 4c5cf84)
 
-The RAM-only "live" settings (112, 113, 120-132) were added after the profile slots filled up. Charles asked for them to survive power cycles (2026-12-05 15:00), so `main.cpp:396-493` gives them their own EEPROM block:
+The RAM-only "live" settings (112, 113, 120-134) were added after the profile slots filled up. Charles asked for them to survive power cycles (2026-12-05 15:00), so `main.cpp:396-493` gives them their own EEPROM block:
 
 - `tuningField()` selects every non-persistent field except the bench trigger (110) and the regen limit (111) (`:426-429`).
 - **Save:** `saveTuning()` writes `'T'`, `'N'+TUNING_GENERATION`, the length, the records and a CRC-16, using `EEPROM.update` so only changed bytes are written (`:445-461`). It runs 1 s after the last change, in DISARM, or in LEAN with both wheels under 3 RPM (`:1688-1697`).

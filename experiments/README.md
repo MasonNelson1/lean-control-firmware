@@ -53,6 +53,8 @@ paralyzed from the waist down.
 | E14 | 2026-12-01 | Left/right swinging after the rewire: electrical noise, not code or the plate | `wheelchair-firmware/logs/sessions/2026-12-01-182337.csv.gz` |
 | E15 | 2026-12-01 | Braking on the court: regen and motor limits, speed-loop kp, the rider's forward lurch, braking lean compensation | `wheelchair-firmware/logs/sessions/2026-12-01-*.csv.gz` |
 | E16 | 2026-12-02 | Low-speed feel on the court: brakes at low speed, turning, the rider–chair rocking, inertia cancelling; eight builds | `wheelchair-firmware/logs/sessions/2026-12-02-185044.csv.gz` |
+| E17 | 2026-12-05 | All-day court tuning: cold-pack regen trips, turn lean compensation, pivots and the defender; 17 builds; the Teensy dies and is replaced | `wheelchair-firmware/logs/live/2026-12-05-*.csv` |
+| E18 | 2026-12-08 | A real game, three riders, inverted steering; first SD logs; the motion wanted, shown by hand; fixes for backing up and pivots; left idler pulley broken | `wheelchair-firmware/logs/sd/LEAN00*.csv`, `wheelchair-firmware/logs/live/2026-12-08-*.csv` |
 
 Charts: `E2-E3-compare.html` (E2 vs E3 by lean type, same axes) and `E2-E3-leans.html` (time series).
 
@@ -556,3 +558,190 @@ About 85 minutes in LEAN and 3.0 km in total; 13 minutes and 390 m of it on the 
 6. Not merged, not flashed: `t3/hard-braking-lean-gate` (`85b2b1b`, compensation only above a deceleration threshold) and `t3/regen-baseline-vesc-imu-telemetry` (`fea0f51`, regen limit that follows pack voltage, VESC IMU logging, flip detector that only logs). Both branch from before most of tonight's commits and will conflict.
 7. Hardware, for later: knob position 2 dead; sensor electrical noise (E14); the right VESC's `DRV` fault at power-down.
 8. Tools: `chair_config.py set <id> 0` gets no reply for setting 122; settings writes are dropped often enough to need a retry loop; a write sent while the chair is in LEAN is refused and easy to miss.
+
+---
+## E17: all-day court tuning: cold-pack regen, turn lean compensation, pivots and the defender (2026-12-05, 10:31–21:11)
+**Setup:** court, corner layout, LEAN. Mason is named as the rider at 13:40 and 15:41–15:50. Who rode the other stretches is not recorded. Caleb led the fast-turn work; whether he rode is unknown. The 12/08 notes say Brian felt the cut-in "on 12/05 builds", but the 12/05 record never names him. Start: firmware `4f2416b7` (E16's last build). The pack had been left overnight in a cold shop. Reach was pinned at 1.88 / 1.59 / 1.90 / 1.90 in (forward / back / left / right) "all of 12/05" (`main.cpp` seed comment). Launch and braking compensation were 0.2 / 0.2 and forward smoothing 0.15 s all day (`drive_constants.h`).
+**Data:** Bluetooth captures `wheelchair-firmware/logs/live/2026-12-05-103146.csv` (10:31–12:31), `-123314.csv` (12:33–16:21) and `-203821.csv` (20:43–21:11). About 30% of rows were lost on the radio, with a 28-minute hole from 13:02 to 13:30. There was no flash log and no SD card that day. Settings writes show only as `settings rev=N`, never the id or the value, so the values below come from the dated code comments and commit messages.
+**How builds were matched:** each stamp was recomputed from its commit's `src/` with the hash in `tools/build_stamp.py`, and it matches the `DBG BOOT stamp=` the chair reported.
+
+**Builds.** First boot is the first `new=1` line. "Armed" is summed from capture rows, so it undercounts.
+
+| First boot | Stamp | Commit | What changed | Armed (min) |
+|---|---|---|---|---|
+| (start) | `4f2416b7` | `40a67c0` | E16's build | 18 |
+| 11:28 | `e0b65382` | `f000832` | Regen: a rise trip on a cold pack lowers the limit to what the measured pack resistance allows (5.5 A floor), and the limit steps back up in DISARM | 9 |
+| 11:47 | `66d44cd9` | `3e81df1` | Turn lean compensation, setting 125 (off) | 19 |
+| 12:29 | `b622b853` | `205341d` | Track width measured at 0.94 m (0.60 m was a guess); turn compensation on at the value ridden; VESC gyros polled at 20 Hz | 9 |
+| 12:44 | `3d1efc55` | `6243a09` | Turn compensation fed by the VESC gyros | 15 |
+| 13:35 | `c5052dea` | `0732bca` | Turn carry speed, setting 126 | 7 |
+| 13:46 | `dd92e1a2` | `eeac1ea` | Crawl pivot speed, setting 127; carry speed 0.8 | 6 |
+| 13:59 | `3539f88c` | `a8b5cc7` | Pivot turn: slow, little forward lean, far side lean → the wheels turn opposite ways | 14 |
+| 14:19 | `475991c1` | `8e1b25c` | Pivot spin speed (128, 65 RPM) and pivot turn rate (129, 300 RPM/s) | 7 |
+| 14:33 | `aae7b4fc` | `af2f394` | Pivot on at power-on; Bluetooth settings writes accepted in LEAN | 13 |
+| 14:53 | `bf68cbca` | `e5f5e80` | One continuous turning rule, no separate pivot mode; the RAM-only tuning settings get their own EEPROM block (the "tuning store") | 17 |
+| 15:16 | `abae1b78` | `dc84d63` | Pivot lead limit, setting 130 (off) | 13 |
+| 15:39 | `31c58e28` | `9747cdb` | Pivot drift (131), backward only; lead limit 20 | 6 |
+| 15:47 | `6dd429c2` | `a3c07a0` | Drift set point, setting 132 (0.5 in) | 6 |
+| 15:55 | `5458ec10` | `8969a98` | No step at the drift set point | 7 |
+| about 16:05 | `6614db53` | `a478dc7` | Drift off; hold-brake gain 0.75; `TUNING_GENERATION`, so a flash can override the tuning store; lead limit 10 | 3 |
+| 16:14 | `8fe3569f` | `37c835e` | Only the wheel that is ahead is held back; drift back on at 25 RPM/in | 7 |
+| before 20:43 | `c37f0a0c` | `fe9a681` | New Teensy, seeded once with the old board's saved settings. Also carries `5a44bc7` (the asked targets decide the pivot), committed after the last ride on the old Teensy | 13 |
+
+Over the day: about 175 minutes armed and about 13 km. Fastest: 5.12 m/s, on build `3539f88c`. Both are approximate, from capture rows.
+
+**What the riders and the team said.** Each line is quoted in a code comment or commit message, named in the last column.
+
+| Time | What | Source |
+|---|---|---|
+| 11:34 | A circle at about 3 m/s comes out as a polygon: the turn command goes 1.0 → about 0 every 0.6 s | `3e81df1` |
+| 12:39 | A wide turn held for 10 s: the gyro pulses 0–1.5 rad/s every 0.6 s; the body is thrown about 1.4 in at 4.3 m/s² | `6243a09` |
+| — | Turn compensation 0.15: "feels great". That was on the old 0.60 m track scale; it is 0.235 on 0.94 m | `DriveSettings.cpp` (125) |
+| 13:36 | Carry speed 0.8: "slightly better". Charles: make it the default | `DriveSettings.cpp` (126) |
+| 13:40 | Mason: "too slow when crawling forward". A 180 from standstill did 165–180 °/s; crawling, 90–110 °/s | `eeac1ea`, `lean_wheel_targets.h` |
+| 14:50 | "He is turning and then boom, you can see the change activate" | `lean_wheel_targets.h` |
+| 15:00 | Charles: every change must survive a power cycle | `main.cpp` (tuning store) |
+| 15:21 | Lead limit 20: "much, much better", but the chair still cut into the defender | `DriveSettings.cpp` (130) |
+| 15:41–15:50 | Mason: leaning back against a defender feels unnatural | `a3c07a0` |
+| 15:48 | "Sometimes it feels great, sometimes it just feels weird"; "not seamless" | `8969a98` |
+| 16:00 | Charles: Bluetooth keeps dropping, so changes go in by USB from now on | `4c5cf84` |
+| 16:15 | "Still cutting into the defender when he wants it going backwards, but smooth"; then "not cutting in any more, but there is a delay" | `37c835e`, `5a44bc7` |
+
+**What the data showed.**
+1. **The cold pack set a low regen ceiling.** Pack resistance was 0.09–0.12 Ω, against 0.065 Ω on 12/02: 12.7 A and 17.0 A of regen lifted the bus by 1.6 V (`f000832`). There were three rise trips (see Flags). At the 3 A fall-back the wheels chattered: 41 wheel-speed jumps in 15 minutes, against none at 8.5 A (`drive_constants.h`).
+2. **Turns pulsed because the turn throws the body outward.** That throw reads as leaning out of the turn. Turn compensation fed by the gyros removed the polygon ("feels great"). Every lateral number logged before 12:29 is 1.57× too large, because the 0.60 m track was a guess and the measured track is 0.94 m.
+3. **Pivots drove the middle of the chair forward.** The forward wheel answers at once, while the reversing wheel must stop and spin up. Leaning back asked the middle for −17 RPM and got −2 (14:56–15:02); a hard back lean asked for −39 RPM and got +8. Against a defender, that pushes the chair into him. The lead limit (130) cured most of it. One back-off version cut the spin from 158 to 36–56 °/s and was dropped. Before `5a44bc7`, shedding speed into a flick at 1.3 m/s took 0.8 s (about 1.2 m/s²).
+
+How sure: rider verdicts plus logged asks against measured motion; no repeated trials.
+
+**Flags.**
+- `would-disarm why=seat-empty` twice: at 15:14:42 in LEAN, and at 21:00:05 in REMOTE, 1 s after LEAN → REMOTE was selected. Nobody was asked what happened either time.
+- Three regen trips, all `why=rise`:
+
+  | Time | Bus | Regen current | Fell back to |
+  |---|---|---|---|
+  | 10:32:51 | 54.6 V | −12.7 A | 3 A |
+  | 11:13:36 | 54.9 V | −17.0 A | 3 A |
+  | 12:20:32 | — | −12.5 A (measured 0.125 Ω) | 5.5 A |
+
+- Time armed at reduced regen: 9.1 min at 3 A after the first trip and 3.2 min after the second. 12.5 min at 3 A from 14:22:50, after `regen-reset why=vesc-silent id=26` during a profile selection. 3.3 min at 3 A from 16:01 to 16:04, with no cause in the log.
+- 12 `DRV` faults, all on the right VESC (id 26), all at power-down with the bus at 4.9–5.0 V. This is E16's brown-out pattern.
+- **The Teensy died at 16:21:45.** The chair was in LEAN at about 36 RPM (1.2 m/s). The bus fell from 53 V to 36.4 V, then to 16.1 V a second later, then to 8 V, and the capture ends at 16:21:46.5. The record (`fe9a681`, `main.cpp`) says its 5 V input shorted "after the battery was cut with the wheels still turning". The team later traced it to a damaged USB connector, but that is not in any log or commit. Who cut the battery, and why, is not recorded.
+- The new Teensy was in by 20:43 and was seeded once with the old board's saved settings (`fe9a681`). The SD card went in before 2026-12-08; exactly when is not recorded.
+- Evening, 20:43–21:11, on the new Teensy: two reach calibrations (20:54:49 → 2.56 / 1.02 / 2.75 / 2.75 in; 21:05:13 → 2.84 / 1.32 / 1.94 / 1.94 in). ASSIST was selected at 20:55:31 and REMOTE at 21:00:04. What the evening was testing is not recorded.
+
+**Not tested.** Hard stops from full speed on any of the day's builds. A rider who cannot brace. Any pivot change with the end user. Lead limit 10 against a defender after `5a44bc7`. Also unknown: whether the reach was set back to the pinned values after the calibrations at 10:38 (2.54 / 1.11 / 2.52 in) and 10:39 (2.19 / 1.12 / 2.18 in); the capture does not show it.
+
+**Chair state at the end.** New Teensy, build `c37f0a0c`, `TUNING_GENERATION` 4. The value of every Bluetooth write except regen is unknown.
+
+---
+## E18: a game, three riders, inverted steering; the motion wanted, shown by hand; fixes for backing up and pivots (2026-12-08, 18:12–21:43)
+**Setup:** court, corner layout, LEAN. The pack read 53.1–53.3 V at rest (VESC `vin`, 18:35:58). This was the first evening with the SD card: the Teensy logs every control tick (about 48 rows a second) to `LEAN00NN.BIN`, alongside the Bluetooth capture.
+**Riders:** Mason rode the game (18:36–19:09) and most other rides. A rider who is not named found the chair unusable (about 19:12–19:26; mostly not captured). Brian, a much bigger professional athlete, rode from about 19:28. Then Mason rode again.
+**VESCs:** as in E16 (`s_pid_kp` 0.012, `s_pid_ki` 0.006, min ERPM 150, −24 A). The regen baseline is 7.5 A per side from this evening.
+**Session notes:** `wheelchair-firmware/logs/sd/README-2026-12-08.md`, written at 21:33 for the overnight agents. This entry checks those notes against the logs.
+**Data:**
+- SD logs `wheelchair-firmware/logs/sd/LEAN0001–0026`: `.BIN` is raw, `.csv` is decoded by `tools/sd_decode.py`, `.tap.csv` holds the event lines. Never modify them.
+- Bluetooth captures `wheelchair-firmware/logs/live/2026-12-08-181212.csv` (18:12–18:29), `-183556.csv` (18:35–20:25, the game) and `-204913.csv` (from 20:49; still being written at 21:43). Nothing was captured from 20:25 to 20:49.
+- Flashes from 20:41 on: `wheelchair-firmware/logs/flash.log`.
+- Each stamp was recomputed from its commit's `src/` and matches what the chair reported.
+
+**Builds.**
+
+| First boot | Stamp | Commit (branch) | What changed | Ridden |
+|---|---|---|---|---|
+| (start, 18:12) | `7e9627a6` | `de6a079` (`main`) | Main as of 12/07; boots with regen at 8.5 A | 18:12–18:29, rider not recorded; a wheel came off about 18:20 |
+| 18:24:43 | `517630f1` | `5c8b34f` (`charles/regen-7p5`) | Regen baseline 7.5 A; SD log (saves in DISARM only); lead-limit default 20 | briefly |
+| by 18:33 | `8512b7dc` | `ccbcb85` (`charles/regen-7p5`) | Lead-limit default back to 10 | the game, the unnamed rider, Brian |
+| 20:02:35 | `ce4fd55b` | `6987d60` (`charles/invert-turn`) | Inverted steering (leaning left turns right); SD card on its own thread | Brian, about 20:17–20:25. The card never mounted (`sd-error why=no-card` from 20:02 to 20:23), so these rides are on Bluetooth only |
+| 20:25–20:45 | `8512b7dc` | `ccbcb85` | Back to the game build (LEAN0011–0012, no riding). How it was flashed is not logged; the Flash click at 20:41 failed with no Teensy on USB | no |
+| about 20:45 | `d6b316b9` | `e0a1ccd` (`charles/sd-always-on-2`) | SD log saves while riding; card mounted on the main thread | Mason, 20:54–20:57 (LEAN0015) |
+| 20:58:38 | `a69129e3` | `34ff218` (`charles/mason-fixes-2`, includes fixes 1) | Reverse brake (133, 24 A) and standstill hold (134, 10%); the pivot lead limit fades in with pivot depth and shares the hold between the wheels; no arming until regen is raised | Mason, 21:01–21:05, 6.5 min armed (LEAN0018–0019) |
+| 21:06:38 | `d655fff7` | `3c19b6b` (`charles/mason-fixes-3`) | Reverse brake also on the rider's ask, in proportion; forward smoothing 0.08 s and back reach 1.35 in, "set once by this flash" (but see interpretation 4) | Mason, LEAN0022 and LEAN0024; hand demos in LEAN0022 and LEAN0025 |
+
+Built but never flashed:
+- fixes 4, `08b5a87` (stamp `8e59064c`): forward command smoothed in a far side lean.
+- fixes 5, `393569b` (`dd6f847c`): reverse curve exponent 1.2.
+- fixes 6, `d7a8829` (`9801e1cb`): lead limit 30, `TUNING_GENERATION` 5. This is the build the Flash button is set to (`tools/flash_target.json`).
+
+**Settings.** Bluetooth writes show only as `settings rev=N` (at 19:32, 19:41, 19:48, 20:01 and 20:51), never with an id or value.
+- Compensation, from the session notes (braking / launch / turn, in per m/s²): Mason 0.2 / 0.2 / 0.235. Brian 0.3 / 0.35 / 0.3; 0.3 is the cap on the turn setting, and a fit suggested about 1.5.
+- Reach in force, read from `DBG CORNER` as full minus neutral: 1.88 / 1.59 / 1.90 / 1.90 in (forward / back / left / right) wherever the line printed numbers (18:25–19:10 and 20:54–21:42), the `d655fff7` rides included. From 19:10 to 20:54 it printed `nan`, so the reach for Brian's rides is unknown.
+- Completed reach calibrations changed the reach only until the next power-off: four at 18:14–18:16, and two at 19:10–19:15 (3.42 / 1.13 / 2.03 in and 3.30 / 1.24 / 1.60 in).
+
+**What the riders said.**
+- Mason, after the game (4-minute debrief; transcript in OneDrive Meetings):
+  1. Quick turns at low or no speed are the biggest problem: with a ball behind him, he cannot flip round the way he would by grabbing one wheel of a normal chair.
+  2. Front to back and back to front is "very delayed", with or without speed.
+  3. Lining up a shot, his body moves and the chair moves under him.
+  4. When he catches and turns to the basket, he under- or overshoots.
+  5. The speed is the good part: he beat everyone down the court. But the attacker backs up and goes behind him, and he has neither the quick pivot nor the quick reverse to stay in front.
+- Mason on `d655fff7`: pivoting one way for a couple of seconds and then the other "throws me left, throws me right"; backing up is still not responsive.
+- Brian: on 12/05 builds a 180 cut in on a defender. Inverted steering (`ce4fd55b`) "felt more natural". The team parked it, because a turn reinforces itself: the turn throws the body outward, which then asks for more turn.
+- The unnamed rider: the chair was unusable. Nothing more is recorded.
+
+**Hand demonstration (new; reuse it).** This gives a target that does not depend on the lean. The chair was put in DISARM and moved by hand, with the rider seated and not leaning to drive:
+
+| Motion | Where in the SD log |
+|---|---|
+| Pushed forward, then pulled back: five from a roll, five from standstill | LEAN0022, from 143 s (the standstill ones at 295–338 s) |
+| 180° on the spot, left and right alternately | LEAN0025, 59–89 s |
+| Half turn left straight into half turn right | LEAN0025, 109–134 s |
+| 180s from a 0.8–1.4 m/s roll | LEAN0025, 150–211 s |
+
+- The SD log records wheel RPM at 50 Hz in DISARM too.
+- Speed = mean wheel RPM × 0.0319 m/s. Yaw rate = (right RPM − left RPM) × 0.0319 / 0.94 rad/s. 240 °/s is 62 RPM on each wheel, in opposite directions.
+- The chair is heavy to pull, so treat the hand numbers as a floor.
+- Ignore LEAN0025 242–328 s ("quarter turn to a target" and "defensive slide"): by the team's account they went badly.
+
+**Targets: by hand against the chair.** "Chair" is Mason riding `d655fff7`. Numbers are from the session notes.
+
+| Motion | Hand | Chair |
+|---|---|---|
+| Stop from about 1.5 m/s | 0.45–0.85 s (2–3.8 m/s²) | 1.4–2.1 s (0.6–1.1 m/s²) |
+| Time near zero (within ±3 RPM) | about 0.1 s | 0.45–1.1 s |
+| Zero to 0.5 m/s backward | 0.02–0.4 s | 0.75–1.2 s, or never |
+| Standstill to 0.5 m/s backward | 0.02–0.13 s | 1.2 s |
+| Top reverse | 0.8–1.7 m/s | 0.3–0.75 m/s |
+| 180 on the spot | 0.87–1.0 s; 90° in 0.46–0.52 s; peak 230–265 °/s, reached in 0.41–0.54 s; drift 0.12–0.26 m | 1.4–1.8 s; 90° in 0.70–1.0 s; peak 100–200 °/s |
+| Left straight into right | 0.04–0.08 s between the two | not measured; "throws me left, throws me right" |
+| 180 from a 0.8–1.4 m/s roll | 0.95–1.25 s; peak 205–255 °/s; 0.5–1.6 m forward while turning (no stop first) | carves for 1.4–8.6 m at about 135 °/s |
+
+**Interpretation.**
+1. **Backing up is barely asked for; the chair is not slow to obey.** While the chair stops, Mason's command reads 0.00 for about a second: the body thrown forward cancels the back lean, and what is left sits in the dead zone. Stopped, his back lean reads −0.05 to −0.13, which asks for 7–20 RPM. Against a backrest his weight moves back a third of the back reach at most, and the square-law curve squashes that further (LEAN0022 at 19.1, 24.4 and 31.8 s). Measured.
+2. **Low-speed braking is weak.** From 0.5–0.7 m/s the wheels took about 1 s to stop: the hold brake's current fades as the wheel slows. Measured.
+3. **Slow turns jitter.** The game had 101 wheel jolts a minute, against 27 on 12/05 (Bluetooth; a jolt is 300 RPM/s or more between two 50 ms rows). The pivot rule switched on and off 150 times a minute. Fixes 2 made it fade in, but jolts stayed at 86 a minute (21 s of slow turning, a small sample). 70% of the remaining jolts had no guard on the wheel: under a held full side lean, the forward command jumped 0.04, 0.92, 1.0, 0.0, 0.64, 0.03 within 0.8 s (LEAN0018, 29.4–30.3 s). Hypothesis, not proven: each jolt comes back through the seat, and through the compensation that lags 90 ms, as a lean that asks for the next jolt. Nothing compensates for yaw acceleration.
+4. **Fixes 3's back reach never reached a ride.** The flash seeded back reach 1.35 in and forward smoothing 0.08 s once (`settings-seeded gen=2` in LEAN0021 at 1.3 s, then `settings-saved mainOk=1`). But every later boot read back reach 1.59 in (`DBG CORNER` at 21:08, 21:09, 21:20, 21:39 and 21:42). This is Known issue 1 in `docs/CONTROL-SYSTEM.md`: values written with `Field::update()` do not mark the settings bank dirty, so the save writes nothing. The smoothing is not printed; by the same mechanism it was most likely back at 0.15 s. So the `d655fff7` rides tested the reverse brake on the rider's ask, not the quicker back-up. Measured for the reach, inferred for the smoothing.
+5. **Standing still.** Of 61 asks from rest that went nowhere in the game, 34 peaked under 10% of full; none of the 37 real starts did. This is the basis for setting 134.
+6. **The evening's pivot-lead-limit default changes never reached the chair** (20 at 18:24, back to 10 at 18:31). `TUNING_GENERATION` stayed at 4, and every boot loaded all 15 stored tuning fields (`tuning-loaded n=15` in every SD file), so 130 kept whatever was last set.
+7. **Compensation differs by rider.** A fit from Mason's riding suggests turn 0.31–0.38 (set: 0.235). Brian's fit is about 1.5, against a cap of 0.3. The study `docs/AUTO-LEAN-COMP.md` (branch `charles/auto-lean-comp`) finds that ordinary riding can rank riders' turn gains but cannot give braking or launch; a scripted drive with the rider sitting still could. Brian's reach calibration was refused six times (19:31, 19:32, 19:37 twice, 19:49, 20:12): his back lean never reached the 1.2 in required (best 0.73 in).
+
+**Flags.**
+- No `would-disarm` line in any capture or SD file.
+- **Two regen trips with the same odd signature:**
+  - 19:27:08: `vin=58.4 iin=-0.8 why=over vmin2s=41.0`; both VESCs reported `OVER_VOLTAGE`, with the bus swinging between 43.5 and 57.1 V.
+  - 21:20:18 (LEAN0024, 282.8 s): `vin=57.0 iin=-0.5 limit=7.5`. Both motors were at 0 A while the bus swung between 43 and 57 V for 2 s, with the wheels still turning at about 40 RPM. This trip ended LEAN0024's ride.
+
+  Under 1 A of regen cannot raise a connected pack to 57 V; it looks like the pack dropping off the bus and coming back. Cause unknown: check the battery connector and the pack's protection board first. Both times the chair was power-cycled within 4 minutes.
+- Regen sat at 3 A for 16.5 minutes of the game. The game build booted at 18:37:08, and the raise to 7.5 A came only at the first DISARM, 18:53:37 (LEAN0003). Fixes 2 now ignores button presses in DISARM for up to 20 s after power-on, until the raise is done.
+- `DRV` fault on the right VESC at six power-ons, bus at 4.9 V (E16's pattern).
+- SD: three `sd-stop why=stalled` on `8512b7dc` (19:09:48, 19:20:35, 19:35:59), so parts of the unnamed rider's and Brian's rides are missing. No card at all on `ce4fd55b`.
+- Hardware:
+  - A wheel came off at about 18:20.
+  - Early in the evening, the left motor drew about 84% more current than the right at the same steady speed.
+  - The chair hit a wall once, after about 21:00.
+  - The **left idler pulley** of the drivetrain was found broken at the end of the evening.
+- **When the pulley broke:** *[left for the agent working this out from the data; not answered here]*
+- The chair was powered on and armed again at 21:39 and 21:42 (`d655fff7`; `DBG M` showed both wheels at about 44 RPM at 21:42:53), after the session notes were written. What that was is not recorded.
+
+**Not tested.**
+- Fixes 4, 5 and 6.
+- Back reach 1.35 in and forward smoothing 0.08 s: never in force (interpretation 4).
+- The reverse brake and standstill hold were on for about 10 minutes of Mason's riding, with no verdict beyond "backing up still not responsive".
+- Hard stops from full speed.
+- Inverted steering with a rider told what to judge, or with Mason.
+- The end user (upper-body lean only).
+- Brian with a reach that fits him.
+- A full pack.
+
+**Chair state at the end.** Firmware `d655fff7` (`charles/mason-fixes-3` at `3c19b6b`), `TUNING_GENERATION` 4. The left idler pulley is broken: do not ride until it is repaired. Which compensation values are stored, Mason's or Brian's, is not in any log; read back 97, 123, 125 and 130 before the next ride.

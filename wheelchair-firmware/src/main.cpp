@@ -10,6 +10,7 @@
 #include "turn_brake_hold.h"
 #include "brake_lean_comp.h"
 #include "gyro_yaw.h"
+#include "sd_store.h"
 #include "button_guard.h"
 #include "common.h"
 #include "driveModes/DriveMode.h"
@@ -154,10 +155,19 @@ static void logStopGuard(int side, float measured, float command, uint32_t now)
 
 static leantargets::TurnSmoother turnSmoother;
 
+// Ride log on the microSD card in the Teensy's own slot (sd_log.h, 2026-12-05:
+// Bluetooth lost whole rides). LOG ONLY. false = the card is never touched and
+// nothing is buffered; DBG SD then says st=off. Nothing else changes either way.
+constexpr bool SD_LOG_ENABLED = true;
+// For that log only, nothing in the firmware reads it: the pivot weight (0..1)
+// leantargets::shape gave on the last RPM-drive tick, 0 on a tick without one.
+static float sdLogPivotWeight = 0.0f;
+
 // Clear RPM-drive state when there is no RPM command.
 static void idleRpmDrive(uint32_t now)
 {
     turnSmoother = {};
+    sdLogPivotWeight = 0.0f;
     for (int side = 0; side < 2; ++side)
     {
         stopGuard[side].reset();
@@ -271,6 +281,7 @@ static void setMotorPower(MotorTargets targets, float dt, float leanForwardInche
     lastSent[0] = leftRpms;
     lastSent[1] = rightRpms;
     motorTelemetry = {wheels.left, wheels.right, leftRpms, rightRpms};
+    sdLogPivotWeight = wheels.pivot;
 }
 
 ModeStateMachine modeState;
@@ -555,6 +566,9 @@ void setup()
     // buffer would overflow if one arrived during a slow loop (an EEPROM save).
     static uint8_t bluetoothRxBuffer[256];
     Serial1.addMemoryForRead(bluetoothRxBuffer, sizeof(bluetoothRxBuffer));
+    // From the first line on: events are kept in RAM until the card is open.
+    if (SD_LOG_ENABLED)
+        telemetry::Telemetry::setSink(sdstore::addLine);
     settings::protocol.setExtension(vescPatchCommand);
     packetSerial.setStream(&Serial1);
     packetSerial.setPacketHandler(onBluetoothPacket);
@@ -639,6 +653,10 @@ void setup()
     attachInterrupt(digitalPinToInterrupt(PIN_REMOTE_BUTTON), onButtonChange<btnguard::Remote, PIN_REMOTE_BUTTON>, CHANGE);
     attachInterrupt(digitalPinToInterrupt(PIN_DISARM_BUTTON), onButtonChange<btnguard::Disarm, PIN_DISARM_BUTTON>, CHANGE);
     attachInterrupt(digitalPinToInterrupt(PIN_CAL_BUTTON), onButtonChange<btnguard::Cal, PIN_CAL_BUTTON>, CHANGE);
+
+    // The SD card: mount it and open this boot's log file. The only place the
+    // card may take its time (sd_store.h); before the CAN bus starts filling.
+    sdstore::begin(BUILD_STAMP, SD_LOG_ENABLED);
 
     // motors
     vescBegin(can1);
@@ -1585,6 +1603,14 @@ static void publishTelemetry()
         telemetry::Telemetry::logf("%s", line);
         break;
     }
+    case 18:
+    {
+        // DBG SD: the card log's health (sd_store.h statusLine).
+        char line[200];
+        if (sdstore::statusLine(line, sizeof(line), now))
+            telemetry::Telemetry::logf("%s", line);
+        break;
+    }
     default:
         if (slot % 2)
             streamConfDump();
@@ -1631,6 +1657,85 @@ static void publishTelemetry()
     // on purpose, see publishSlipLine.
     if (VESC_IMU_SLIP_LOG && modeState.current() == LEAN && brakeComp.moving())
         publishSlipLine(now);
+}
+
+// The SD card log, every loop (sd_log.h). A sample of what is already in RAM
+// goes into the log's buffer about 50 times a second; then the card layer gets
+// its turn, with what the chair is doing, so it can tell whether the card may
+// be touched at all (sdlog::mayWrite: DISARM, wheels stopped, nothing braking).
+// Called last in loop(): a control tick that was due has just gone out. Reads
+// only; the one thing it changes outside the log is the USB serial input, which
+// nothing else reads (the SD commands, sd_store.cpp).
+static void updateSdLog()
+{
+    const uint32_t now = millis();
+    const VescStatus &l = measuredMotors[0], &r = measuredMotors[1];
+    const mode current = modeState.current();
+    static sdlog::SampleClock clock;
+    if (SD_LOG_ENABLED && clock.due(now, l.rpmFrames, r.rpmFrames))
+    {
+        sdlog::Sample s;
+        s.ms = now;
+        s.mode = static_cast<uint8_t>(current);
+        const auto &lean = leanMode.getTelemetry();
+        const bool rpmDrive = current == LEAN || current == REMOTE;
+        const bool stopped = current == DISARM || (current == LEAN ? lean.stopped : remoteMode.getTelemetry().stopped);
+        s.flags = (stopGuard[0].engaged() ? sdlog::FlagGuardL : 0) | (stopGuard[1].engaged() ? sdlog::FlagGuardR : 0) |
+                  (leanMode.isSeated() ? sdlog::FlagSeated : 0) | (safetyBrake ? sdlog::FlagSafetyBrake : 0) |
+                  (stopped ? sdlog::FlagStopped : 0) | (rpmDrive ? sdlog::FlagRpmDrive : 0);
+        s.ageL = l.rpmFrames ? now - l.lastRpmMs : 255;
+        s.ageR = r.rpmFrames ? now - r.lastRpmMs : 255;
+        s.speed = lean.speed;
+        s.turn = lean.turn;
+        s.targetL = motorTelemetry.leftTargetRPM;
+        s.targetR = motorTelemetry.rightTargetRPM;
+        s.sentL = motorTelemetry.leftSmoothedRPM;
+        s.sentR = motorTelemetry.rightSmoothedRPM;
+        s.rpmL = wheelRPM(0);
+        s.rpmR = wheelRPM(1);
+        s.motorL = l.current;
+        s.motorR = r.current;
+        s.batteryL = l.inputCurrent;
+        s.batteryR = r.inputCurrent;
+        s.vinL = l.inputVoltage;
+        s.vinR = r.inputVoltage;
+        s.dutyL = l.duty;
+        s.dutyR = r.duty;
+        const lean::CentreOfPressure &cop = leanMode.getCentreOfPressure();
+        if (LeanDriveMode::layout() == lean::SensorLayout::Corner && cop.valid)
+        {
+            s.copX = cop.at.x;
+            s.copY = cop.at.y;
+            if (leanMode.centreOfPressureOffsetKnown())
+            {
+                s.copDx = cop.at.x - leanMode.getNeutral().at.x;
+                s.copDy = cop.at.y - leanMode.getNeutral().at.y;
+            }
+        }
+        const auto &raw = leanMode.getRawReadings();
+        for (int i = 0; i < 4; ++i)
+            s.raw[i] = static_cast<uint16_t>(constrain(raw[i], 0, 65535));
+        if (VESC_IMU_SLIP_LOG)
+        {
+            s.yawL = gyroYaw[0].yaw(now);
+            s.yawR = gyroYaw[1].yaw(now);
+        }
+        s.pivot = sdLogPivotWeight;
+        s.brakeLevel = leanMode.getBrakeLevel();
+        sdstore::add(s);
+    }
+    sdlog::Motion m;
+    m.disarmed = current == DISARM;
+    m.benchActive = benchRoutine.active();
+    m.safetyBrake = safetyBrake;
+    const auto fresh = [now](const VescStatus &v) {
+        return v.rpmFrames != 0 && now - v.lastRpmMs <= common::CAL_STATUS_FRESH_MS;
+    };
+    m.freshL = fresh(l);
+    m.freshR = fresh(r);
+    m.rpmL = wheelRPM(0);
+    m.rpmR = wheelRPM(1);
+    sdstore::service(now, m);
 }
 
 void loop()
@@ -1743,4 +1848,5 @@ void loop()
     replyToConfiguration();
 
     publishTelemetry();
+    updateSdLog();
 }

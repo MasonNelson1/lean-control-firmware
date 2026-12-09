@@ -62,9 +62,58 @@ How Claude connects to the chair, reads its data, and runs experiments with the 
     - `DBG VESC`: per VESC (`side=L|R`), every CAN status frame (1–5): age, frames, ERPM, current, duty, MOSFET and motor temperature, voltage, input current, current peaks since the last line (`ipk`, `iinpk`), Ah/Wh used/charged, tachometer, and per-type age `ages=s1/../s5` (`-1` = never sent). Rates (appconf): STATUS_1-4 at 50 Hz (`can_status_rate_1`, `can_status_msgs_r1` = 15), STATUS_5 (voltage) at 5 Hz (`can_status_rate_2`, `msgs_r2` = 16) until `msgs_r1` = 31 moves it to 50 Hz.
     - `DBG VVAL`: per VESC, `COMM_GET_VALUES` (polled 10 Hz alternating, so each VESC every 200 ms; a VESC holds a fault for only 500 ms): fault code, averaged currents, temperatures, `n=asked/replies/lost`, `lat` (slowest reply ms).
     - `DBG SYS`: loop time, control-tick spacing, CPU temperature, CAN rx/tx-fail/error counters, Bluetooth bytes and lines sent and dropped (`drop=`), least TX space.
+    - `DBG SD`: the SD card ride log's health (see "SD card ride log" below).
     - `DBG IO`: knobs (position/raw/state), buttons held, pending/active profile, selected/current mode, seated, then per button line since boot, each `lean/remote/disarm/cal`: `gl` glitches, `glMaxUs` longest glitch (µs), `pr` qualified presses, `bn` bounce pulses, `bd` pulses with no `DBG BTN` line, and `bl` pulses lost before the loop saw them (all lines). Firmware before 2026-12-01 evening sent `glE`/`glL` instead (loop samples, not pulses: a single press added thousands).
     - `DYNAMIC_GAINS`.
   - The dashboard hides `DBG` lines from its console. Its **Motor controllers** cards show each VESC's health (temps, voltage, currents, last fault, frame ages); the **VESC settings** page decodes the `DBG VCONF` dumps into every setting, side by side. Read-only: it never changes VESC settings. On the corner layout it moves the channel tiles to their corners and draws the plate: live CoP with a 2 s trail, neutral (+), relaxed posture (○), the no-output box and the full-lean box.
+
+## SD card ride log (`src/sd_log.h`, written 2026-12-05, brought onto main 2026-12-08)
+Bluetooth lost whole rides (it drops for seconds to minutes and clips 3-6% of lines), so the chair now also logs to a microSD card in the Teensy 4.1's own slot. **Log only: nothing in it reaches a motor, a mode or a setting.** Bluetooth telemetry is unchanged apart from one new line, `DBG SD`. **Written without the chair or a card: nothing below has run on real hardware yet. See "First checks" at the end of this section.**
+
+- **The card is only touched in DISARM with the wheels stopped. An armed stretch (LEAN, REMOTE, ASSIST) of more than about two minutes keeps only its last two minutes**: it waits in RAM until the next DISARM, and RAM holds that much. As first written the log also wrote standing still in LEAN; that was taken out on 2026-12-08 because a card call can stop the loop for seconds (`sd_log.h` `mayTouchCard` has the reasons). So for now: **DISARM for a few seconds between runs** and the whole run is on the card. On the 12/01 and 12/02 sessions about a third of the armed time was in stretches past two minutes.
+
+- **Getting the data:** USB cable in, chair in **DISARM and standing still** (battery on or off), nothing else on the Teensy's USB port:
+  ```powershell
+  python -X utf8 tools\sd_pull.py              # every log not yet in logs\sd\, checked, decoded. Ends: PULL OK: n files, x MB
+  python -X utf8 tools\sd_pull.py --list       # what is on the card
+  python -X utf8 tools\sd_pull.py --delete     # ...and delete each from the card once it is here and checked
+  python -X utf8 tools\chair_sql.py --file logs\sd\LEAN0007.BIN "SELECT ..."   # reads the .BIN directly
+  python -X utf8 tools\brake_report.py --file logs\sd\LEAN0007.BIN             # so do lowspeed_report.py and drag_asym.py
+  python -X utf8 tools\sd_decode.py logs\sd\LEAN0007.BIN                       # LEAN0007.csv (one row per sample) + LEAN0007.tap.csv
+  ```
+  - `LEAN0007.tap.csv` is the log written the way the tap writes Bluetooth logs, so every tool with `--file` reads it. `host_time` in it is the Teensy's **uptime**, not the time of day: line a ride up with the tap log through `time_ms`.
+  - Tables an SD log fills: `t` (**50 Hz**, not 20; F/B/L/R/total/userWeight/boost are NULL), `raw`, `cop`, `motor` (currents, duty, voltage; the smoother's internals are NULL), `slip` (gyro as logged; `yawWheels`, `accL/R` recomputed by the decoder), `evt`, `vfault`, `sys`, `batt`, `sd`, `msg`. Not in an SD log: `blc`, `sens`, `corner`, `vesc`, `vval`, `io`, `btn` (the 1 Hz dumps and `DBG BTN` are not stored; adding one is one line in `sdlog::keepLine`, at the cost of buffer time).
+  - This boot's file is fetched as far as it has got, every time, and cannot be deleted until the next power-on.
+- **What is logged:**
+  - About **50 samples a second** (on each new pair of VESC STATUS_1 frames; 40/s with a VESC silent): millis, mode, lean speed and turn, target / sent / measured RPM per wheel and the age of each measurement, motor and battery current, bus voltage and duty per side, centre of pressure x/y and its offset from neutral, the four raw sensor counts, each VESC's gyro yaw (`gyro_yaw.h`), pivot weight, braking level, and flags (stop guard L/R, seated, safety brake, stopped).
+  - As text, when they happen: every `DBG EVT`, `DBG VFAULT`, `DBG REGEN`, `DBG BENCH`, `DBG VWRITE`, the plain messages (`Mode: LEAN`, ...), `DBG BOOT` with the build stamp every 5 s; and once a second `DBG SYS`, `DBG BATT`, `DBG SD`.
+  - **About 3.6 kB/s** into RAM (3.2 kB/s of samples). The buffer is 448 kB of RAM2: **about two minutes** armed without a DISARM. Past that the **oldest** records are dropped, counted (`DBG SD drop=`), and the gap is marked in the file (`SD DROP` in the decoded log).
+- **When the card is touched, and only then:**
+  1. **Power-on (`setup()`):** mount, cut the previous boot's file to its real length, create and pre-allocate this boot's file. Blocking and not bounded by us; `DBG SD openMs=` says how long it took. Nothing is driven yet, but the VESCs get no command until `setup()` ends: a Teensy that restarts while the chair rolls leaves them on their own 5 A timeout brake that much longer.
+  2. **DISARM, both wheels stopped** (under 3 RPM by a STATUS_1 under 200 ms old, or that VESC silent), **safety brake not holding, no bench run:** **one 512-byte sector per loop pass, and only if the card says it is not busy**. In that state the driver only copies the sector into the SD controller's FIFO and returns: about 5 µs (11 µs for the first after a pause) by the SdFat library's own figures for a Teensy 4.1. The slowest actually seen is `DBG SD maxUs=`; writes over 2 ms are counted in `slow=`.
+  3. **Under the same rule, once a second:** the write stream is ended so the card finishes what it holds (`cmtUs=` = the slowest; this one may take milliseconds).
+  4. **USB commands** (list / fetch / delete): the same rule. A slice per loop pass (one directory entry, or 2 kB of a file); arming or rolling ends the transfer.
+  - In LEAN, REMOTE and ASSIST, moving or standing still, and in DISARM while the chair still rolls or the safety brake holds, the card is not touched at all.
+  - One card call has no limit we control: every wait inside the SdFat driver is its own 1 s, a call can go through several, and one loop in it has no timeout (`sd_store.cpp`, top). So each is timed, and a write over 100 ms or a commit over 200 ms **ends logging for that boot** (`st=stalled`). A loop stopped for 250 ms is past the VESCs' command timeout (5 A of brake, here on wheels that are standing still in DISARM).
+- **`DBG SD <ms> st= file= kb= buf= peak= drop= wr= maxUs= slow= cmtUs= err= openMs=`**, once a second (`chair_sql.py` table `sd`): `st` = `ok`, or why it is not logging; `file` = the number in `LEANnnnn.BIN`; `kb` written to it; `buf`/`peak` = bytes waiting in RAM now / most this second; `drop` = records/bytes lost since boot to a full buffer; `wr` = sectors written; `err` = SdFat's card error code.
+- **When something is wrong** the chair drives exactly as before, logging stops until the next power-on, nothing is retried:
+  | `st=` | Meaning |
+  |---|---|
+  | `no-card` | no card, or it did not answer, at power-on. A card put in later is not noticed: switch off and on. |
+  | `bad-format` | a card with no FAT32/exFAT volume |
+  | `no-space` | under 4 MB free in one piece, or the file could not be created |
+  | `full` | this boot's file reached 64 MB (about 4.5 h); the next file opens the next time the chair stands in DISARM |
+  | `write-error` | a sector write failed (`DBG EVT sd-stop`, `err=` has the code) |
+  | `stalled` | a sector write took over 100 ms, or a commit over 200 ms (`DBG EVT sd-stop`) |
+  | `off` | `SD_LOG_ENABLED` is false in `main.cpp` |
+- **Power cut:** what is on the card stays readable: every sector carries its own CRC, and the decoder stops at the first one that is not whole. **Lost: whatever was still in RAM, which is everything since the chair last stood in DISARM** (up to two minutes), plus up to a second in DISARM (the card may not have finished the last few sectors). **An e-stop while armed therefore loses that run's data.** The Bluetooth log still has it, as far as the radio got it through.
+- **Files:** `LEAN0001.BIN`, `LEAN0002.BIN`, ... one per power-on (the number is kept in `LEANSEQ.TXT` on the card; the Teensy has no clock). A file is pre-allocated at 64 MB so that writing never searches the card's allocation table; it shows as 64 MB on a PC until the next power-on cuts it to length. Format: `src/sd_log.h` (512-byte sectors, each with a magic, file number, index and CRC-32; records of type, length, payload inside; all little-endian). Any FAT32 or exFAT card works; nothing else on the card is touched.
+- **USB protocol** (USB serial only, never Bluetooth; `src/sd_store.cpp`): `SD LS`, `SD GET <name> [offset]`, `SD RM <name>`, `SD STOP`, each a line. Replies are lines starting with `SD ` among the telemetry: `SD FILE <name> <bytes> <0|1 this boot's>`, `SD LS OK n=`, `SD GET OK <name> <bytes> <offset>`, `SD DATA <offset> <length> <crc32>` + that many raw bytes, `SD END <name> <bytes> <crc32>`, `SD RM OK <name>`, `SD ERR <verb> why=<reason>`. Only names of the form `LEAN<digits>.BIN` are accepted. Expected speed: about 1 MB/s or better (2 kB per loop pass), so a 10 MB file in roughly 10 s; **not measured**.
+- **First checks on the real chair** (none of this has run on hardware):
+  1. Card in, power on, in DISARM: `DBG SD` must say `st=ok`, with `wr=` climbing and `kb=` growing. Note `openMs=` (how long power-on now takes) and `maxUs=` / `cmtUs=`.
+  2. Wheels off the ground, LEAN or REMOTE: `buf=` must climb the whole time the chair is armed, turning or not, and `wr=` must stand still; both reverse once it is in DISARM with the wheels stopped. Watch `DBG SYS ctrl=` (control tick spacing) and `loopMax=` while armed: they must stay what they are without a card, and with `SD_LOG_ENABLED` false. In DISARM, note what `loopMax=` does while `wr=` climbs.
+  3. In DISARM, pull the card out while `wr=` is climbing: `st=` must go to `write-error` or `stalled`, and `loopMax=` says how long the loop stopped. This is the number that decides whether writing at a standstill in LEAN can come back.
+  4. `sd_pull.py`, then compare one stretch against the Bluetooth log of the same ride: `time_ms`, RPM and currents must agree row for row. Then power-cycle and pull again: the earlier file must now have its real size on the card.
 
 ## Changing firmware settings live (`chair_config.py`)
 - Talks to the chair through the tap's bridge (the tap must be running), so it works alongside the dashboard. Windows Python, stdlib only:
@@ -141,8 +190,8 @@ python -X utf8 tools\chair_watch.py --replay --since 19:28 --until 19:30   # the
 - Things it knows about this chair: the HC-06 clips 2–4% of lines all the time; with the battery off the right VESC sits at ≈4.8 V on standby (and logs a DRV fault), the left goes silent; switching the battery on restarts the Teensy, so a "restart while the link was down" is found from the uptime.
 
 ## Reading the data
-- **SQL:** `python -X utf8 tools\chair_sql.py "SELECT ..."` (also `--schema`, `--trend N`, `--file <csv>`).
-  - Tables: `t` (telemetry rows), `raw` (20 Hz raw), `sens`, `corner`, `cop`, `blc`, `slip`, `vesc`, `vval`, `vfault`, `motor`, `sys`, `io`, `btn`, `evt`, `msg` (text lines; `kind` `TAP`/`CORRUPT`/...). `--schema` lists the columns.
+- **SQL:** `python -X utf8 tools\chair_sql.py "SELECT ..."` (also `--schema`, `--trend N`, `--file <csv>`; `--file` also takes an SD card log, `logs\sd\LEANnnnn.BIN`).
+  - Tables: `t` (telemetry rows), `raw` (20 Hz raw), `sens`, `corner`, `cop`, `blc`, `slip`, `vesc`, `vval`, `vfault`, `motor`, `sys`, `sd`, `io`, `btn`, `evt`, `msg` (text lines; `kind` `TAP`/`CORRUPT`/...). `--schema` lists the columns.
   - VESC settings: `python -X utf8 tools\vesc_conf.py [log] [--all] [field ...]`.
 - **Quick look:** `python -X utf8 tools\chair_status.py` (see above), or `tools\chair_summary.py [secs]`.
 - **Experiment tools** in `../experiments/tools/`:

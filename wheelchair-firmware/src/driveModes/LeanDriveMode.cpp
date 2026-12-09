@@ -631,6 +631,12 @@ void LeanDriveMode::publishCornerStatus() const
                                emptyTracker.adopted(configuredEmptyPlate()) ? 1 : 0);
 }
 
+bool LeanDriveMode::centreOfPressureOffsetKnown() const
+{
+    return layout() == lean::SensorLayout::Corner && cop.valid && neutral.valid && initiallyCalibrated &&
+           calibratedLayout == lean::SensorLayout::Corner;
+}
+
 void LeanDriveMode::publishCentreOfPressure(uint32_t now) const
 {
     if (layout() != lean::SensorLayout::Corner)

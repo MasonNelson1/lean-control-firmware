@@ -1,0 +1,764 @@
+#pragma once
+
+// Ride log on the Teensy's microSD card (2026-12-05). LOG ONLY: nothing here
+// reaches a motor command, a mode or a setting.
+//
+// Why: the chair's only data path was the Bluetooth link, which drops for
+// seconds to minutes and clips 3-6% of lines; whole rides were lost. This keeps
+// a complete record on the chair, and tools/sd_pull.py fetches it over USB.
+//
+// The one rule: it must not be able to disturb driving. A card call can stall
+// for tens to hundreds of ms (and for seconds, or for good, if the card is
+// pulled or dies: see mayTouchCard), and the control loop ticks every 5 ms. So
+// every record goes into a ring buffer in RAM, and the card is only touched
+// when mayWrite() says the chair is in DISARM with both wheels stopped and
+// nothing braking them: the firmware is then sending zero current and would be
+// whatever happened. One 512-byte sector per loop pass, and only when the card
+// says it is not busy: the driver then only hands the sector to the SD
+// controller's FIFO and returns (SdFat's TeensySdioLogger example: about 5 µs
+// on a Teensy 4.1). In LEAN, REMOTE and ASSIST the card is never touched,
+// standing still or not; the log waits in RAM. If the buffer fills (about two
+// minutes without a DISARM), the OLDEST records are dropped and counted;
+// nothing ever waits.
+//
+// The card keeps the last sectors of a write stream in its own buffer until
+// the stream is ended, and ending it can make the card busy for a long time.
+// That is Writer::Step::Commit, once a second while there is something new.
+//
+// ---------------------------------------------------------------- the file
+// One file per boot, LEAN0001.BIN, LEAN0002.BIN, ... (the Teensy has no clock;
+// the number is kept in LEANSEQ.TXT on the card). All numbers little-endian.
+// The file is a row of 512-byte sectors, each with its own check, so a sector
+// is either whole or ignored:
+//
+//   sector 0, the file header:
+//     0   8  "LEANSDL1"
+//     8   u16 format version (1)        10  u16 sector size (512)
+//     12  u32 BUILD_STAMP               16  u32 file number (the NNNN in the name)
+//     20  u32 boot number (the file number of this boot's first file)
+//     24  u16 part (0 = first file of this boot; a boot gets another file when one fills)
+//     26  u16 sample record payload size (62)
+//     28..507 zero                      508 u32 CRC-32 of bytes 0..507
+//
+//   every later sector, data:
+//     0   u16 0x4453 ("SD")             2   u16 payload bytes in use (0..496)
+//     4   u32 file number               8   u32 sector index in the file (1, 2, ...)
+//     12..507 payload: whole records back to back, then zeros
+//     508 u32 CRC-32 of bytes 0..507    (zlib's CRC-32)
+//
+//   a record: u8 type, u8 length, then `length` payload bytes. A record never
+//   crosses a sector, so every sector can be read on its own.
+//     1 SAMPLE (62 bytes, about 50 a second): see Sample below for the fields.
+//     2 TEXT: u32 millis, then one telemetry line without its newline (at most
+//       251 characters): every DBG EVT, DBG VFAULT, the 1 Hz DBG SYS / DBG BATT /
+//       DBG SD, DBG BOOT and the plain-text messages. keepLine() is the list.
+//     3 DROP: u32 records and u32 bytes dropped since boot because the RAM
+//       buffer was full. It sits exactly where the gap is.
+//     0 ends a sector early (padding).
+//
+// The file is pre-allocated (64 MB) so that a write is one sector to a known
+// place and never a search through the card's allocation table. The file's
+// size on the card is therefore 64 MB until the NEXT boot, which finds the last
+// written sector and cuts the file to it. A reader stops at the first sector
+// that is not this file's next one (wrong magic, file number, index or CRC):
+// what follows is whatever the card held before. So a power cut costs at most
+// the sector being written, plus whatever was still in RAM (the motion since
+// the last standstill).
+//
+// Pure logic, no Arduino. The card calls are in sd_store.cpp. Tests:
+// tests/native/sd_log_test.cpp. The laptop's decoder is tools/sd_decode.py.
+
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <cstring>
+
+namespace sdlog
+{
+constexpr size_t SectorSize = 512;
+constexpr size_t SectorHeaderSize = 12;
+constexpr size_t PayloadMax = SectorSize - SectorHeaderSize - 4; // 496
+constexpr uint16_t SectorMagic = 0x4453;                         // 'S' 'D'
+constexpr char FileMagic[9] = "LEANSDL1";
+constexpr uint16_t FormatVersion = 1;
+
+enum RecordType : uint8_t
+{
+    RecPad = 0,
+    RecSample = 1,
+    RecText = 2,
+    RecDrop = 3,
+};
+constexpr size_t SampleSize = 62;
+constexpr size_t TextMax = 251; // 255 less the millis
+constexpr size_t RecordMax = 2 + 255;
+
+// The file is cut off at this size; the chair then starts the next file the
+// next time it stands in DISARM. About 4.5 hours at 3.9 kB/s on the card.
+constexpr uint32_t FileBytes = 64UL * 1024 * 1024;
+
+// zlib's CRC-32 (reflected 0xEDB88320, start and final xor 0xFFFFFFFF), four
+// bits at a time: a 16-entry table instead of 1 kB, about 10 µs per sector on
+// the Teensy. Python's zlib.crc32 gives the same number.
+inline uint32_t crc32(const uint8_t *data, size_t length, uint32_t crc = 0)
+{
+    static const uint32_t table[16] = {0x00000000, 0x1DB71064, 0x3B6E20C8, 0x26D930AC, 0x76DC4190, 0x6B6B51F4,
+                                       0x4DB26158, 0x5005713C, 0xEDB88320, 0xF00F9344, 0xD6D6A3E8, 0xCB61B38C,
+                                       0x9B64C2B0, 0x86D3D2D4, 0xA00AE278, 0xBDBDF21C};
+    crc = ~crc;
+    for (size_t i = 0; i < length; ++i)
+    {
+        crc ^= data[i];
+        crc = table[crc & 0x0F] ^ (crc >> 4);
+        crc = table[crc & 0x0F] ^ (crc >> 4);
+    }
+    return ~crc;
+}
+
+inline void put16(uint8_t *p, uint16_t v)
+{
+    p[0] = v & 0xFF;
+    p[1] = v >> 8;
+}
+inline void put32(uint8_t *p, uint32_t v)
+{
+    for (int i = 0; i < 4; ++i)
+        p[i] = (v >> (8 * i)) & 0xFF;
+}
+inline uint16_t get16(const uint8_t *p) { return static_cast<uint16_t>(p[0] | (p[1] << 8)); }
+inline uint32_t get32(const uint8_t *p)
+{
+    return static_cast<uint32_t>(p[0]) | (static_cast<uint32_t>(p[1]) << 8) | (static_cast<uint32_t>(p[2]) << 16) |
+           (static_cast<uint32_t>(p[3]) << 24);
+}
+
+// A float as a 16-bit count of `perUnit` steps. Out of range sticks at the end
+// of the range; nan becomes -32768, which no real value uses.
+constexpr int16_t NanI16 = INT16_MIN;
+inline int16_t scaled(float value, float perUnit)
+{
+    if (std::isnan(value))
+        return NanI16;
+    const float v = value * perUnit;
+    if (v >= 32767.0f)
+        return 32767;
+    if (v <= -32767.0f)
+        return -32767;
+    return static_cast<int16_t>(std::lround(v));
+}
+inline uint8_t fraction8(float value) // 0..1 as 0..255
+{
+    if (!(value > 0.0f))
+        return 0;
+    return value >= 1.0f ? 255 : static_cast<uint8_t>(std::lround(value * 255.0f));
+}
+
+// Sample flags.
+constexpr uint8_t FlagGuardL = 1 << 0;      // stop-band guard holding the left wheel
+constexpr uint8_t FlagGuardR = 1 << 1;      // ...the right wheel
+constexpr uint8_t FlagSeated = 1 << 2;      // seat load says someone is in the chair
+constexpr uint8_t FlagSafetyBrake = 1 << 3; // safety brake latched
+constexpr uint8_t FlagStopped = 1 << 4;     // the telemetry row's "stopped" column
+constexpr uint8_t FlagRpmDrive = 1 << 5;    // LEAN or REMOTE: the target/sent RPM are live commands
+
+// One 50 Hz sample: what the firmware already holds in RAM. Offsets are those
+// of the record's payload; "x100" means the stored integer is the value times 100.
+struct Sample
+{
+    uint32_t ms = 0;        //  0 u32  millis()
+    uint8_t mode = 0;       //  4 u8   0 LEAN, 1 REMOTE, 2 DISARM, 3 ASSIST (Mode.h)
+    uint8_t flags = 0;      //  5 u8   Flag* above
+    uint32_t ageL = 255;    //  6 u8   ms since the left VESC's STATUS_1 (255 = older, or never)
+    uint32_t ageR = 255;    //  7 u8
+    float speed = 0;        //  8 i16  lean speed command, -1..1, x10000
+    float turn = 0;         // 10 i16  lean turn command, x10000
+    float targetL = 0;      // 12 i16  target wheel RPM, x100 (as in the telemetry row)
+    float targetR = 0;      // 14 i16
+    float sentL = 0;        // 16 i16  wheel RPM sent to the VESC, x100 ("smoothed" in the row)
+    float sentR = 0;        // 18 i16
+    float rpmL = 0;         // 20 i16  measured wheel RPM, x100 (the latest STATUS_1, see age)
+    float rpmR = 0;         // 22 i16
+    float motorL = 0;       // 24 i16  motor current, A x100
+    float motorR = 0;       // 26 i16
+    float batteryL = 0;     // 28 i16  battery (input) current, A x100
+    float batteryR = 0;     // 30 i16
+    float vinL = 0;         // 32 u16  bus voltage, V x100 (the latest STATUS_5: 5 Hz unless the VESC sends it faster)
+    float vinR = 0;         // 34 u16
+    float dutyL = 0;        // 36 i16  duty, x10000
+    float dutyR = 0;        // 38 i16
+    float copX = NAN;       // 40 i16  centre of pressure, inches x1000 (-32768 = not located)
+    float copY = NAN;       // 42 i16
+    float copDx = NAN;      // 44 i16  its offset from the calibrated neutral (-32768 = not calibrated)
+    float copDy = NAN;      // 46 i16
+    uint16_t raw[4] = {};   // 48 u16 x4  raw sensor counts F, B, L, R
+    float yawL = NAN;       // 56 i16  turn rate from the left VESC's gyro, rad/s x1000 (-32768 = none)
+    float yawR = NAN;       // 58 i16
+    float pivot = 0;        // 60 u8   pivot weight 0..1, x255
+    float brakeLevel = 0;   // 61 u8   braking level 0..1, x255
+};
+
+// Writes type, length and payload; returns the record's size (2 + SampleSize).
+inline size_t encodeSample(const Sample &s, uint8_t *out)
+{
+    out[0] = RecSample;
+    out[1] = static_cast<uint8_t>(SampleSize);
+    uint8_t *p = out + 2;
+    const auto volts = [](float v) {
+        return static_cast<uint16_t>(!(v > 0.0f) ? 0 : v >= 655.35f ? 65535 : std::lround(v * 100.0f));
+    };
+    put32(p, s.ms);
+    p[4] = s.mode;
+    p[5] = s.flags;
+    p[6] = static_cast<uint8_t>(s.ageL > 255 ? 255 : s.ageL);
+    p[7] = static_cast<uint8_t>(s.ageR > 255 ? 255 : s.ageR);
+    const float f16[] = {s.speed * 100.0f, s.turn * 100.0f, s.targetL, s.targetR, s.sentL,     s.sentR,     s.rpmL,
+                         s.rpmR,           s.motorL,        s.motorR,  s.batteryL, s.batteryR};
+    for (size_t i = 0; i < 12; ++i)
+        put16(p + 8 + 2 * i, static_cast<uint16_t>(scaled(f16[i], 100.0f)));
+    put16(p + 32, volts(s.vinL));
+    put16(p + 34, volts(s.vinR));
+    put16(p + 36, static_cast<uint16_t>(scaled(s.dutyL, 10000.0f)));
+    put16(p + 38, static_cast<uint16_t>(scaled(s.dutyR, 10000.0f)));
+    const float inches[] = {s.copX, s.copY, s.copDx, s.copDy};
+    for (size_t i = 0; i < 4; ++i)
+        put16(p + 40 + 2 * i, static_cast<uint16_t>(scaled(inches[i], 1000.0f)));
+    for (size_t i = 0; i < 4; ++i)
+        put16(p + 48 + 2 * i, s.raw[i]);
+    put16(p + 56, static_cast<uint16_t>(scaled(s.yawL, 1000.0f)));
+    put16(p + 58, static_cast<uint16_t>(scaled(s.yawR, 1000.0f)));
+    p[60] = fraction8(s.pivot);
+    p[61] = fraction8(s.brakeLevel);
+    return 2 + SampleSize;
+}
+
+// A telemetry line as a TEXT record: the newline goes, a line over TextMax is
+// cut. `out` needs RecordMax bytes. Returns the record's size.
+inline size_t encodeText(uint32_t ms, const char *text, size_t length, uint8_t *out)
+{
+    while (length && (text[length - 1] == '\n' || text[length - 1] == '\r'))
+        --length;
+    if (length > TextMax)
+        length = TextMax;
+    out[0] = RecText;
+    out[1] = static_cast<uint8_t>(4 + length);
+    put32(out + 2, ms);
+    memcpy(out + 6, text, length);
+    return 6 + length;
+}
+
+// Which telemetry lines are stored as text. The 20 Hz lines (DBG R, COP, M,
+// BLC, SLIP) and the telemetry row are in the binary sample instead; the big
+// once-a-second dumps (DBG VESC, VVAL, IO, SENSORS, CORNER, the settings dumps)
+// would each cost as much as the events put together and are left out, and so
+// is DBG BTN, which a noisy button line can send 20 times a second.
+inline bool keepLine(const char *line, size_t length)
+{
+    const auto starts = [line, length](const char *prefix) {
+        const size_t n = strlen(prefix);
+        return length >= n && memcmp(line, prefix, n) == 0;
+    };
+    if (length == 0 || line[0] == '\n')
+        return false;
+    if (starts("DBG "))
+        return starts("DBG EVT ") || starts("DBG VFAULT ") || starts("DBG SYS ") || starts("DBG BATT ") ||
+               starts("DBG SD ") || starts("DBG BOOT ") || starts("DBG REGEN ") || starts("DBG BENCH ") ||
+               starts("DBG VWRITE ") || starts("DBG VAPPLY ");
+    // Plain messages ("Mode: LEAN", "Knobs: ...", "Empty plate re-zeroed"): rare,
+    // and written for people. Not the 1 Hz gains dump.
+    return !starts("DYNAMIC_GAINS");
+}
+
+// The record store in RAM. Whole records in, whole records out; when a new
+// record does not fit, the oldest are dropped until it does. Single-threaded:
+// everything that touches it runs from loop().
+class Ring
+{
+public:
+    Ring(uint8_t *storage, size_t capacity) : buf_(storage), cap_(capacity) {}
+
+    // `record` is type, length, payload (size = 2 + length). False = not stored
+    // (malformed, or larger than the whole buffer).
+    bool push(const uint8_t *record, size_t size)
+    {
+        if (size < 2 || size != 2u + record[1] || size > cap_)
+            return false;
+        while (cap_ - used_ < size)
+            dropOldest();
+        const size_t first = size < cap_ - head_ ? size : cap_ - head_;
+        memcpy(buf_ + head_, record, first);
+        memcpy(buf_, record + first, size - first);
+        head_ = (head_ + size) % cap_;
+        used_ += size;
+        if (used_ > peak_)
+            peak_ = used_;
+        return true;
+    }
+
+    size_t used() const { return used_; }
+    size_t capacity() const { return cap_; }
+    // Bytes the next sectors will carry: the records, and a DROP record if one is owed.
+    size_t pending() const { return used_ + (dropOwed() ? DropRecordSize : 0); }
+    uint32_t droppedRecords() const { return droppedRecords_; }
+    uint32_t droppedBytes() const { return droppedBytes_; }
+    // The most the buffer has held since the last call.
+    size_t takePeak()
+    {
+        const size_t p = peak_;
+        peak_ = used_;
+        return p;
+    }
+
+    // Moves the oldest records into `payload`, as many whole ones as fit, and
+    // returns the bytes written. If records were dropped since the last call, a
+    // DROP record goes first: the gap is exactly there.
+    size_t fill(uint8_t *payload, size_t capacity)
+    {
+        size_t n = 0;
+        if (dropOwed() && capacity >= DropRecordSize)
+        {
+            payload[0] = RecDrop;
+            payload[1] = 8;
+            put32(payload + 2, droppedRecords_);
+            put32(payload + 6, droppedBytes_);
+            reportedRecords_ = droppedRecords_;
+            n = DropRecordSize;
+        }
+        while (used_)
+        {
+            const size_t size = 2u + buf_[(tail_ + 1) % cap_];
+            if (n + size > capacity)
+                break;
+            const size_t first = size < cap_ - tail_ ? size : cap_ - tail_;
+            memcpy(payload + n, buf_ + tail_, first);
+            memcpy(payload + n + first, buf_, size - first);
+            tail_ = (tail_ + size) % cap_;
+            used_ -= size;
+            n += size;
+        }
+        return n;
+    }
+
+private:
+    static constexpr size_t DropRecordSize = 10;
+    bool dropOwed() const { return droppedRecords_ != reportedRecords_; }
+    void dropOldest()
+    {
+        const size_t size = 2u + buf_[(tail_ + 1) % cap_];
+        tail_ = (tail_ + size) % cap_;
+        used_ -= size;
+        ++droppedRecords_;
+        droppedBytes_ += size;
+    }
+
+    uint8_t *buf_;
+    size_t cap_;
+    size_t head_ = 0, tail_ = 0, used_ = 0, peak_ = 0;
+    uint32_t droppedRecords_ = 0, droppedBytes_ = 0, reportedRecords_ = 0;
+};
+
+// ---------------------------------------------------------------- sectors
+inline void buildFileHeader(uint8_t out[SectorSize], uint32_t buildStamp, uint32_t fileNumber, uint32_t bootNumber,
+                            uint16_t part)
+{
+    memset(out, 0, SectorSize);
+    memcpy(out, FileMagic, 8);
+    put16(out + 8, FormatVersion);
+    put16(out + 10, SectorSize);
+    put32(out + 12, buildStamp);
+    put32(out + 16, fileNumber);
+    put32(out + 20, bootNumber);
+    put16(out + 24, part);
+    put16(out + 26, SampleSize);
+    put32(out + SectorSize - 4, crc32(out, SectorSize - 4));
+}
+
+inline bool fileHeaderValid(const uint8_t sector[SectorSize], uint32_t fileNumber)
+{
+    return memcmp(sector, FileMagic, 8) == 0 && get16(sector + 10) == SectorSize && get32(sector + 16) == fileNumber &&
+           get32(sector + SectorSize - 4) == crc32(sector, SectorSize - 4);
+}
+
+// The payload (already in place at out + SectorHeaderSize, `used` bytes) gets
+// its header, zero padding and CRC.
+inline void sealDataSector(uint8_t out[SectorSize], size_t used, uint32_t fileNumber, uint32_t index)
+{
+    put16(out, SectorMagic);
+    put16(out + 2, static_cast<uint16_t>(used));
+    put32(out + 4, fileNumber);
+    put32(out + 8, index);
+    memset(out + SectorHeaderSize + used, 0, PayloadMax - used);
+    put32(out + SectorSize - 4, crc32(out, SectorSize - 4));
+}
+
+// Is this the file's sector number `index`, whole? Anything else is the end of
+// the log: the rest of a pre-allocated file is whatever the card held before.
+inline bool dataSectorValid(const uint8_t sector[SectorSize], uint32_t fileNumber, uint32_t index)
+{
+    return get16(sector) == SectorMagic && get16(sector + 2) <= PayloadMax && get32(sector + 4) == fileNumber &&
+           get32(sector + 8) == index && get32(sector + SectorSize - 4) == crc32(sector, SectorSize - 4);
+}
+
+// ---------------------------------------------------------------- when the card may be touched
+constexpr float StillRpm = 3.0f; // the same 3 RPM as the tuning store and the VESC writes
+
+struct Motion
+{
+    bool disarmed = false;    // the mode is DISARM
+    bool benchActive = false; // the bench test is spinning the motors (it runs in DISARM)
+    bool safetyBrake = false; // the safety brake is holding the wheels
+    bool freshL = false, freshR = false; // a STATUS_1 from that VESC within 200 ms
+    float rpmL = 0, rpmR = 0; // measured wheel RPM
+};
+
+// The card may be touched at all (a log sector, a commit, a USB transfer):
+// DISARM, no bench run, the safety brake not holding, and neither wheel
+// turning. The firmware is then sending both motors zero current on every
+// control tick and nothing is rolling, so a loop that stops in a card call
+// leaves the chair as it was. A VESC that is not reporting counts as stopped:
+// logs are pulled with the chair's battery off, when both are silent, and a
+// silent VESC cannot be braking a wheel.
+//
+// Why not in LEAN standing still, as first written (2026-12-05: "both wheels
+// under 3 RPM and nothing asked of them, or DISARM"): one card call is not
+// bounded from our side. In SdFat 2.1.2 (SdCard/SdioTeensy.cpp) every wait is
+// the library's own 1 s (BUSY_TIMEOUT_MICROS), there are several in a row on
+// the way into a write (waitTransferComplete, CMD12 and its busy wait, the
+// CMD13 poll, CMD25, the FIFO wait: a card pulled between two writes holds
+// writeStart() in the CMD13 poll for the whole second), and writeData() then
+// waits for the FIFO in a loop with no timeout at all. A loop stopped for
+// 250 ms is past the VESCs' command timeout: both brake at 5 A, the rider's
+// lean goes unread and so does the DISARM button, for as long as the card
+// takes. Standing still in LEAN is the moment before a launch, or a hold on a
+// slope. Nor in DISARM while still rolling, or with the safety brake on: the
+// same stall would swap free wheels, or the brake's 15 A, for the VESCs' 5 A.
+//
+// The price: the log of an armed stretch waits in RAM until the next DISARM,
+// and RAM holds about two minutes. A longer stretch keeps its LAST two minutes
+// (the oldest records go, DBG SD drop=). Before writing at a standstill in LEAN
+// again, measure what the calls take on the chair's own card (DBG SD maxUs= and
+// cmtUs=, in DISARM), and what a card pulled out mid-write does.
+inline bool mayTouchCard(const Motion &m)
+{
+    const bool leftStopped = !m.freshL || std::fabs(m.rpmL) < StillRpm;
+    const bool rightStopped = !m.freshR || std::fabs(m.rpmR) < StillRpm;
+    return m.disarmed && !m.benchActive && !m.safetyBrake && leftStopped && rightStopped;
+}
+// The log may write a sector or commit.
+inline bool mayWrite(const Motion &m) { return mayTouchCard(m); }
+// The laptop may list, fetch or delete files.
+inline bool mayTransfer(const Motion &m) { return mayTouchCard(m); }
+
+// ---------------------------------------------------------------- the writer
+enum class State : uint8_t
+{
+    Starting, // before the card has been looked at (records already collect in RAM)
+    Ready,    // logging
+    Disabled, // SD_LOG_ENABLED is false
+    NoCard,   // no card, or it did not answer
+    BadFormat, // a card, but no FAT/exFAT volume on it
+    NoSpace,  // no room for a new file (or the file could not be created)
+    Full,     // this file is full; the next one is opened in DISARM
+    WriteError, // a sector write failed: logging is off until the next power-on
+    Stalled,  // a write took over StallUs, or a commit over CommitStallUs: logging is off until the next power-on
+};
+
+inline const char *stateName(State s)
+{
+    switch (s)
+    {
+    case State::Starting: return "starting";
+    case State::Ready: return "ok";
+    case State::Disabled: return "off";
+    case State::NoCard: return "no-card";
+    case State::BadFormat: return "bad-format";
+    case State::NoSpace: return "no-space";
+    case State::Full: return "full";
+    case State::WriteError: return "write-error";
+    case State::Stalled: return "stalled";
+    }
+    return "?";
+}
+
+// Records are worth collecting only while they can still reach the card.
+inline bool collecting(State s) { return s == State::Starting || s == State::Ready || s == State::Full; }
+
+// A sector goes out as soon as there is a full one. A part-filled one goes out
+// when nothing has been written for this long, and the write stream is ended
+// (committed) this often, so standing in DISARM the card is never more than
+// about this far behind.
+constexpr uint32_t FlushMs = 1000;
+// A card call that takes this long is counted (DBG SD slow=). Not being busy,
+// the card should take a sector in well under a millisecond.
+constexpr uint32_t SlowUs = 2000;
+// One that takes this long ends logging for this boot: it must not happen twice.
+constexpr uint32_t StallUs = 100000;
+// A commit waits for the card to finish what it holds, which a healthy card
+// does in a few ms and the SD rules allow to take 250 ms (500 on an SDXC card).
+// One this long ends logging for this boot too. It is under the VESCs' 250 ms
+// command timeout less a control tick, so the log can run the loop into that
+// timeout (5 A of brake on wheels that are standing still) once per boot at most.
+constexpr uint32_t CommitStallUs = 200000;
+
+// Decides, once per loop pass, the one thing to do with the card, and builds
+// the sector. sd_store.cpp makes the call and reports back.
+class Writer
+{
+public:
+    enum class Step : uint8_t
+    {
+        None,
+        Write,  // write sector() at index(): microseconds, the card is not busy
+        Commit, // end the card's write stream so it finishes what it holds. The
+                // card may then be busy for a while.
+    };
+
+    // A new file: sectors 1..sectors-1 are free for data (0 is the file header).
+    void begin(uint32_t fileNumber, uint32_t sectors)
+    {
+        file_ = fileNumber;
+        sectors_ = sectors;
+        index_ = 1;
+        streamOpen_ = false;
+        state_ = State::Ready;
+    }
+    void fail(State why) { state_ = why; }
+    State state() const { return state_; }
+    uint32_t fileNumber() const { return file_; }
+    uint32_t index() const { return index_; }                 // the next sector to write
+    uint32_t bytesInFile() const { return index_ * SectorSize; } // header and data written so far
+    uint32_t sectorsWritten() const { return written_; }       // data sectors since boot
+    uint32_t maxWriteUs() const { return maxUs_; }
+    uint32_t slowWrites() const { return slow_; }
+    bool streamOpen() const { return streamOpen_; }
+    // Anything else that used the card (the file system, a USB transfer) has
+    // already ended the write stream.
+    void streamClosed() { streamOpen_ = false; }
+
+    // mayTouch = mayWrite(). mayCommit = the stream may be ended now; the card
+    // layer passes the same mayWrite() (the two were different rules when
+    // sectors were also written standing still in LEAN).
+    Step next(uint32_t nowMs, bool mayTouch, bool mayCommit, bool cardBusy, const Ring &ring)
+    {
+        if (state_ != State::Ready || !mayTouch || cardBusy)
+            return Step::None;
+        // The stream is ended once a second, also in the middle of emptying a
+        // full buffer after a ride: that is when the power is most likely to
+        // be cut next.
+        if (streamOpen_ && mayCommit && nowMs - lastCommitMs_ >= FlushMs)
+            return Step::Commit;
+        const bool full = ring.pending() >= PayloadMax;
+        const bool waited = ring.pending() > 0 && nowMs - lastWriteMs_ >= FlushMs;
+        if (full || waited)
+        {
+            if (index_ < sectors_)
+                return Step::Write;
+            state_ = State::Full;
+        }
+        return Step::None;
+    }
+
+    // The sector for Step::Write, taken out of the ring.
+    const uint8_t *sector(Ring &ring)
+    {
+        const size_t used = ring.fill(sector_ + SectorHeaderSize, PayloadMax);
+        sealDataSector(sector_, used, file_, index_);
+        return sector_;
+    }
+
+    void wrote(bool ok, uint32_t tookUs, uint32_t nowMs)
+    {
+        note(tookUs);
+        lastWriteMs_ = nowMs;
+        if (!ok)
+        {
+            state_ = State::WriteError;
+            return;
+        }
+        streamOpen_ = true;
+        ++index_;
+        ++written_;
+    }
+
+    // A commit is allowed to take a while, so it is timed for the log
+    // (maxCommitUs) and does not count as a slow write; CommitStallUs is its
+    // own limit.
+    void committed(bool ok, uint32_t tookUs, uint32_t nowMs)
+    {
+        if (tookUs > maxCommitUs_)
+            maxCommitUs_ = tookUs;
+        lastCommitMs_ = nowMs;
+        streamOpen_ = false;
+        if (!ok)
+            state_ = State::WriteError;
+        else if (tookUs >= CommitStallUs && state_ == State::Ready)
+            state_ = State::Stalled;
+    }
+    uint32_t maxCommitUs() const { return maxCommitUs_; }
+
+private:
+    void note(uint32_t tookUs)
+    {
+        if (tookUs > maxUs_)
+            maxUs_ = tookUs;
+        if (tookUs >= SlowUs)
+            ++slow_;
+        if (tookUs >= StallUs && state_ == State::Ready)
+            state_ = State::Stalled;
+    }
+
+    State state_ = State::Starting;
+    uint32_t file_ = 0, sectors_ = 0, index_ = 0, written_ = 0;
+    uint32_t lastWriteMs_ = 0, lastCommitMs_ = 0, maxUs_ = 0, slow_ = 0, maxCommitUs_ = 0;
+    bool streamOpen_ = false;
+    alignas(4) uint8_t sector_[SectorSize] = {}; // the SDIO driver reads it as 32-bit words
+};
+
+// When to take a sample: on each new pair of STATUS_1 frames (the VESCs send
+// them 50 times a second), but never closer than 10 ms; and after 25 ms without
+// a pair, so a silent VESC still leaves 40 samples a second.
+class SampleClock
+{
+public:
+    static constexpr uint32_t MinGapMs = 10, MaxGapMs = 25;
+    bool due(uint32_t nowMs, uint32_t framesL, uint32_t framesR)
+    {
+        const uint32_t gap = nowMs - lastMs_;
+        const bool pair = framesL != seenL_ && framesR != seenR_;
+        if (started_ && !(pair && gap >= MinGapMs) && gap < MaxGapMs)
+            return false;
+        started_ = true;
+        lastMs_ = nowMs;
+        seenL_ = framesL;
+        seenR_ = framesR;
+        return true;
+    }
+
+private:
+    bool started_ = false;
+    uint32_t lastMs_ = 0, seenL_ = 0, seenR_ = 0;
+};
+
+// ---------------------------------------------------------------- the USB commands
+// Three commands, each one line on the USB serial port (never Bluetooth):
+//     SD LS                    list the log files
+//     SD GET <name> [offset]   send a file, from a byte offset (a multiple of 512)
+//     SD RM <name>             delete a file
+//     SD STOP                  give up the transfer in progress
+// Replies are lines that start with "SD " among the ordinary telemetry lines
+// (see sd_store.cpp). Anything else on the port is ignored: a line that does not
+// start with "SD ", one that is too long, bytes that are not text.
+
+// LEAN + 4 to 7 digits + .BIN, nothing else: the commands can reach log files only.
+inline bool validName(const char *name)
+{
+    if (strncmp(name, "LEAN", 4) != 0)
+        return false;
+    size_t digits = 0;
+    while (name[4 + digits] >= '0' && name[4 + digits] <= '9')
+        ++digits;
+    return digits >= 4 && digits <= 7 && strcmp(name + 4 + digits, ".BIN") == 0;
+}
+
+// The number in a valid name.
+inline uint32_t fileNumberOf(const char *name)
+{
+    uint32_t n = 0;
+    for (const char *p = name + 4; *p >= '0' && *p <= '9'; ++p)
+        n = n * 10 + static_cast<uint32_t>(*p - '0');
+    return n;
+}
+
+struct Command
+{
+    enum class Kind : uint8_t
+    {
+        None,
+        List,
+        Get,
+        Remove,
+        Stop,
+        Bad, // began with "SD " but is not a command: answered with an error line
+    };
+    Kind kind = Kind::None;
+    char name[16] = {};
+    uint32_t offset = 0;
+};
+
+class CommandParser
+{
+public:
+    // One byte from the port. Returns a command when a line ends.
+    Command feed(char c)
+    {
+        Command none;
+        if (c == '\r')
+            return none;
+        if (c != '\n')
+        {
+            if (length_ < sizeof(line_) - 1 && c >= 0x20 && c < 0x7F)
+                line_[length_++] = c;
+            else
+                overflow_ = true; // too long, or not text: the whole line is thrown away
+            return none;
+        }
+        line_[length_] = 0;
+        const bool usable = !overflow_;
+        const size_t length = length_;
+        length_ = 0;
+        overflow_ = false;
+        return usable && length ? parse(line_) : none;
+    }
+
+private:
+    static Command parse(const char *line)
+    {
+        Command c;
+        if (strncmp(line, "SD ", 3) != 0)
+            return c; // not ours
+        c.kind = Command::Kind::Bad;
+        const char *rest = line + 3;
+        if (strcmp(rest, "LS") == 0)
+            c.kind = Command::Kind::List;
+        else if (strcmp(rest, "STOP") == 0)
+            c.kind = Command::Kind::Stop;
+        else if (strncmp(rest, "GET ", 4) == 0 || strncmp(rest, "RM ", 3) == 0)
+        {
+            const bool get = rest[0] == 'G';
+            const char *p = rest + (get ? 4 : 3);
+            size_t n = 0;
+            while (p[n] && p[n] != ' ' && n < sizeof(c.name) - 1)
+            {
+                c.name[n] = p[n];
+                ++n;
+            }
+            c.name[n] = 0;
+            p += n;
+            if (!validName(c.name))
+                return c;
+            uint32_t offset = 0;
+            if (get && *p == ' ')
+            {
+                ++p;
+                size_t digits = 0;
+                while (*p >= '0' && *p <= '9' && digits < 10)
+                {
+                    offset = offset * 10 + static_cast<uint32_t>(*p - '0');
+                    ++p;
+                    ++digits;
+                }
+                if (digits == 0 || digits > 9)
+                    return c;
+            }
+            if (*p != 0 || offset % SectorSize != 0)
+                return c;
+            c.offset = offset;
+            c.kind = get ? Command::Kind::Get : Command::Kind::Remove;
+        }
+        return c;
+    }
+
+    char line_[48] = {};
+    size_t length_ = 0;
+    bool overflow_ = false;
+};
+} // namespace sdlog

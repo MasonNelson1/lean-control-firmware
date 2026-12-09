@@ -10,7 +10,9 @@
 #include <cmath>
 #include <cstdarg>
 #include <cstdio>
+#include <cstring>
 #include <string>
+#include <vector>
 
 static std::string messages;
 void telemetry::Telemetry::logf(const char *format, ...)
@@ -433,6 +435,117 @@ namespace
         assert(newSpeed < oldSpeed);
         assert(near(newSpeed, -0.35f * std::fmin((-dy - 0.25f) / 0.75f, 1.0f), 0.01f));
     }
+
+    // ---- The body settings (135-139), live -------------------------------------
+    template <class T> void put(config::ConfigField<T> &f, T v)
+    {
+        assert(f.update(reinterpret_cast<const uint8_t *>(&v), sizeof(v)));
+    }
+    void defaultBody()
+    {
+        settings::intentForwardGain.reset();
+        settings::intentSideGain.reset();
+        settings::intentYawGain.reset();
+        settings::intentBodyHz.reset();
+        settings::intentBodyDamping.reset();
+    }
+    bool sameParams(const intent::Params &a, const intent::Params &b)
+    {
+        return std::memcmp(&a, &b, sizeof(intent::Params)) == 0;
+    }
+    // A ride that moves every part of the body model: a forward lean while the
+    // chair speeds up, brakes and turns. Returns every tick's speed and turn.
+    std::vector<float> ride(LeanDriveMode &m)
+    {
+        std::vector<float> out;
+        m.setTickSeconds(Dt);
+        m.setRollingFraction(0.3f);
+        const lean::Counts path[] = {ActiveNeutral, Forward, blend(Forward, BackTouch, 0.5f), BackTouch,
+                                     blend(ActiveNeutral, BackTouch, 0.3f), ActiveNeutral};
+        int tick = 0;
+        for (size_t k = 1; k < sizeof(path) / sizeof(path[0]); ++k)
+            for (int step = 1; step <= 60; ++step, ++tick)
+            {
+                sensors(blend(path[k - 1], path[k], step / 60.0f));
+                const float phase = tick * Dt;
+                m.setIntentMotion(rolling(1.5f + 0.5f * std::sin(phase * 3.0f), 2.5f * std::sin(phase * 5.0f),
+                                          1.2f * std::sin(phase * 4.0f)));
+                m.getTargets();
+                out.push_back(m.getTelemetry().speed);
+                out.push_back(m.getTelemetry().turn);
+            }
+        return out;
+    }
+
+    void bodySettingsDefaultsAreTheOldParams()
+    {
+        cornerLayout();
+        defaultBody();
+        // The settings' defaults are intent::Params' own, bit for bit, so a D
+        // build at the defaults runs exactly the Params it ran before.
+        const intent::Params old{};
+        assert(settings::intentForwardGain.get() == old.forwardGainInPerMS2);
+        assert(settings::intentSideGain.get() == old.lateralGainInPerMS2);
+        assert(settings::intentYawGain.get() == old.yawGainInPerRadS);
+        assert(settings::intentBodyHz.get() == old.bodyHz);
+        assert(settings::intentBodyDamping.get() == old.bodyDamping);
+        LeanDriveMode on = calibratedMode(true);
+        const std::vector<float> first = ride(on);
+        assert(sameParams(on.intentParams(), old));
+        // The copy-in every tick leaves the Params exactly as compiled (above),
+        // and the ride is repeatable, so the streams are the old ones.
+        LeanDriveMode again = calibratedMode(true);
+        assert(ride(again) == first);
+        bool moved = false;
+        for (float v : first)
+            moved = moved || v != 0.0f;
+        assert(moved);
+    }
+
+    void bodySettingsActLive()
+    {
+        cornerLayout();
+        defaultBody();
+        LeanDriveMode base = calibratedMode(true);
+        const std::vector<float> ref = ride(base);
+        // Each setting reaches the estimator on the next tick.
+        put(settings::intentForwardGain, 0.9f);
+        put(settings::intentSideGain, 1.5f);
+        put(settings::intentYawGain, 1.0f);
+        put(settings::intentBodyHz, 2.2f);
+        put(settings::intentBodyDamping, 0.57f);
+        LeanDriveMode tuned = calibratedMode(true);
+        const std::vector<float> changed = ride(tuned);
+        assert(tuned.intentParams().forwardGainInPerMS2 == 0.9f && tuned.intentParams().lateralGainInPerMS2 == 1.5f &&
+               tuned.intentParams().yawGainInPerRadS == 1.0f && tuned.intentParams().bodyHz == 2.2f &&
+               tuned.intentParams().bodyDamping == 0.57f);
+        assert(changed != ref);
+        // Out of range is refused and the value stands.
+        const float tooFast = 5.0f;
+        assert(!settings::intentBodyHz.update(reinterpret_cast<const uint8_t *>(&tooFast), sizeof(tooFast)));
+        assert(settings::intentBodyHz.get() == 2.2f);
+        // Back to the defaults: the old stream again.
+        defaultBody();
+        LeanDriveMode back = calibratedMode(true);
+        assert(ride(back) == ref);
+        assert(sameParams(back.intentParams(), intent::Params{}));
+    }
+
+    void bodySettingsDoNothingWithDOff()
+    {
+        cornerLayout();
+        defaultBody();
+        LeanDriveMode a = calibratedMode(false);
+        const std::vector<float> ref = ride(a);
+        put(settings::intentForwardGain, 1.5f);
+        put(settings::intentSideGain, 2.0f);
+        put(settings::intentYawGain, 1.5f);
+        put(settings::intentBodyHz, 0.3f);
+        put(settings::intentBodyDamping, 0.1f);
+        LeanDriveMode b = calibratedMode(false);
+        assert(ride(b) == ref);
+        defaultBody();
+    }
 } // namespace
 
 int main()
@@ -448,5 +561,9 @@ int main()
     offIsTheOldCode();
     onAddsNoDelay();
     onBacksUp();
-    puts("Intent estimator through LeanDriveMode: off is the old code, no delay, backing up tests passed");
+    bodySettingsDefaultsAreTheOldParams();
+    bodySettingsActLive();
+    bodySettingsDoNothingWithDOff();
+    puts("Intent estimator through LeanDriveMode: off is the old code, no delay, backing up, body settings 135-139 "
+         "(defaults are the old Params, live, nothing with D off) tests passed");
 }

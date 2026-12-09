@@ -13,6 +13,7 @@
 #include "yaw_turn.h"
 #include "brake_lean_comp.h"
 #include "gyro_yaw.h"
+#include "settings_line.h"
 #include "sd_store.h"
 #include "button_guard.h"
 #include "common.h"
@@ -640,9 +641,13 @@ static uint32_t tuningChangedAt = 0;
 // once, and the chair starts from mason-fixes-6's defaults.
 constexpr uint8_t TUNING_GENERATION = common::OPTION_A_OFF ? 5 : 10 + common::OPTION_A_RUNG;
 
+// Also left out: Option D's body settings (135-139, DriveSettings.cpp). Never
+// saved by design, and five more floats (35 bytes) do not fit TUNING_MAX: the
+// snapshot would come back empty and no tuning value would be saved at all.
 static bool tuningField(const config::Field &f)
 {
-    return !f.info.persistent && f.id != settings::benchTest.id && f.id != settings::regenLimit.id;
+    return !f.info.persistent && f.id != settings::benchTest.id && f.id != settings::regenLimit.id &&
+           !settings::isIntentBodySetting(f.id);
 }
 
 static size_t tuningSnapshot(uint8_t *buffer, size_t capacity)
@@ -732,6 +737,32 @@ static void logTuning(const char *why)
                                settings::pivotDriftGain.get(), settings::pivotDriftSetPoint.get(), settings::turnCarrySpeed.get(),
                                settings::crawlPivotSpeed.get(), settings::pivotSpinSpeed.get(), settings::pivotTurnRate.get(),
                                settings::turnResponseTime.get(), settings::turnMaxRate.get());
+}
+
+// LOG ONLY (2026-12-09): DBG SET, the compensation values in force (settings_line.h
+// has the format). Called every loop: a line at the first call (boot), on every
+// entry to LEAN, and once a change to any of them has settled for 200 ms.
+static void logSettingsInForce()
+{
+    static setline::Tracker tracker;
+    static common::mode lastMode = DISARM;
+    const common::mode mode = modeState.current();
+    const bool enteredLean = mode == LEAN && lastMode != LEAN;
+    lastMode = mode;
+    const float v[setline::Count] = {
+        settings::brakeLeanComp.get(),    settings::brakeTurnFade.get(),  settings::launchLeanComp.get(),
+        settings::turnLeanComp.get(),     settings::reachForward.get(),   settings::reachBack.get(),
+        settings::reachLeft.get(),        settings::reachRight.get(),     settings::intentForwardGain.get(),
+        settings::intentSideGain.get(),   settings::intentYawGain.get(),  settings::intentBodyHz.get(),
+        settings::intentBodyDamping.get()};
+    const uint32_t now = millis();
+    const char *why = tracker.update(v, now, enteredLean);
+    if (!why)
+        return;
+    char line[200];
+    const int length = setline::format(line, sizeof(line), now, why, v, options::D_INTENT);
+    if (length > 0 && static_cast<size_t>(length) < sizeof(line))
+        telemetry::Telemetry::logf("%s", line);
 }
 
 static bool activateProfile(int slot)
@@ -2229,6 +2260,7 @@ void loop()
                                        options::C_YAW ? 1 : 0, options::D_INTENT ? 1 : 0, options::name());
         }
     }
+    logSettingsInForce();
     static uint32_t loopStartUs = micros();
     const uint32_t loopUs = micros() - loopStartUs; // the previous loop, start to start
     loopStartUs += loopUs;

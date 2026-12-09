@@ -70,6 +70,12 @@ namespace settings
     // Amps of brake per RPM of distance from the rider's ask, for a held wheel
     // (drive_constants.h STOP_GUARD_BRAKE_*). RAM only.
     extern config::ConfigField<float> wheelHoldBrakeGain;
+    // Option D's body model (lean_intent.h intent::Params), live, IDs 135-139.
+    // Read only on a D build. Never saved: not in a profile and not in the live
+    // tuning store (main.cpp tuningField), so the defaults at every power-on.
+    extern config::ConfigField<float> intentForwardGain, intentSideGain, intentYawGain, intentBodyHz, intentBodyDamping;
+    // True for those five, which the live tuning store skips.
+    inline bool isIntentBodySetting(uint16_t id) { return id >= intentForwardGain.id && id <= intentBodyDamping.id; }
 
     // Each profile owns six consecutive stable field IDs beginning at firstId.
     // tuning() builds a controller tuning object while retaining hard acceleration caps.

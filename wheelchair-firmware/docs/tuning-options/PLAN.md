@@ -111,20 +111,20 @@ log to see what was flashed. Don't ask.
 
 These already build with known stamps. Swapping between them takes about a
 minute. The stamps are only valid while `src/` on the branch is unchanged
-(`options_select.py list` re-checks them).
+(`options_select.py list` re-checks them). Stamps as of `charles/auto-tune-routine` (2026-12-09: settings 135-139 and the `DBG SET` line added to `src/`). `charles/options-integrated` as checked out in `LEAN-tuning` still builds the earlier stamps (off `edf37082`, D `1d3ece7e`, ...) until this branch is merged there.
 
 | Name | Stamp | What it is | Simulator says |
 |---|---|---|---|
-| off | `edf37082` | mason-fixes-6 + the settings-save fix: reverse curve 1.2, side-lean smoothing, lead limit 30. **The Flash button points here now** | Big gain on spins and back-up over what was ridden (90 degrees 1.52 -> 0.58 s) |
-| A3 | `d626a8a5` | off + pivot drift 10 + smoothing near standstill 0.08 s | Spin start 0.6 -> about 0.4 s |
-| D | `1d3ece7e` | Reads intent: subtracts the upper body's swing | Best on reversals (time near zero 0.41 -> 0.19 s; zero to 0.5 m/s back 0.76 -> 0.24 s) |
-| D+C | `0b874dea` | D + spins driven by yaw rate with gyro feedback | Only combination inside the hand range for a 180 on the spot (0.86 s) |
-| C | `6f19caab` | Yaw-rate turns alone | Faster spins, more throw |
-| A3+C | `e43b6df7` | A3 under C | |
-| D+B | `c2252085` | D + the Teensy closing the wheel loop on current | Stops in 0.52 s (inside the hand range) |
-| B | `a35b583b` | Torque loop alone | Hard stop slower than B's own model predicts (1.88 vs 1.0 s). Unexplained |
-| D+B+C | `9148cbe0` | Everything | Untested combination |
-| A1 | `060cf999` | Lead limit back to 10 | Worse than off on every spin. Only useful if the chair cuts into a defender again |
+| off | `ce3cc6d8` | mason-fixes-6 + the settings-save fix: reverse curve 1.2, side-lean smoothing, lead limit 30. **The Flash button points at its options-integrated twin, `edf37082`, until this branch is merged** | Big gain on spins and back-up over what was ridden (90 degrees 1.52 -> 0.58 s) |
+| A3 | `7f55dd50` | off + pivot drift 10 + smoothing near standstill 0.08 s | Spin start 0.6 -> about 0.4 s |
+| D | `733414de` | Reads intent: subtracts the upper body's swing | Best on reversals (time near zero 0.41 -> 0.19 s; zero to 0.5 m/s back 0.76 -> 0.24 s) |
+| D+C | `54c1902c` | D + spins driven by yaw rate with gyro feedback | Only combination inside the hand range for a 180 on the spot (0.86 s) |
+| C | `c971a2fc` | Yaw-rate turns alone | Faster spins, more throw |
+| A3+C | `b9b5ec1d` | A3 under C | |
+| D+B | `8f8e21f3` | D + the Teensy closing the wheel loop on current | Stops in 0.52 s (inside the hand range) |
+| B | `de01c8ff` | Torque loop alone | Hard stop slower than B's own model predicts (1.88 vs 1.0 s). Unexplained |
+| D+B+C | `b0246c4b` | Everything | Untested combination |
+| A1 | `2f64dbae` | Lead limit back to 10 | Worse than off on every spin. Only useful if the chair cuts into a defender again |
 
 Full table: `docs/tuning-options/COMBINATIONS.md`.
 
@@ -134,8 +134,8 @@ This is a sprint, not a ladder. Deviate whenever the rider says something.
 
 | # | Flash | Why | Read | Then |
 |---|---|---|---|---|
-| 1 | **off** `edf37082` | Baseline for the day, and the never-ridden fixes 4-6. Power-cycle once and check settings survived | Back-up from rest to 0.5 m/s; first 90 degrees of a spin | Always next: 2 |
-| 2 | **D+C** `0b874dea` | The big swing: the simulator's best on both the reversal and the 180. If it's right, the rest of the day is knobs on it | Same two numbers, plus "throws me" from the rider | Better: dial knobs on D+C. Worse: try **D** alone (was it C?), then **A3** if D is also worse |
+| 1 | **off** `ce3cc6d8` | Baseline for the day, and the never-ridden fixes 4-6. Power-cycle once and check settings survived | Back-up from rest to 0.5 m/s; first 90 degrees of a spin | Always next: 2 |
+| 2 | **D+C** `54c1902c` | The big swing: the simulator's best on both the reversal and the 180. If it's right, the rest of the day is knobs on it | Same two numbers, plus "throws me" from the rider | Better: dial knobs on D+C. Worse: try **D** alone (was it C?), then **A3** if D is also worse |
 | 3-6 | Knobs on the winner, 2-3 per flash | Cheat sheet below | The complaint's number | Two strikes, then change layer |
 | 7 | **+B** (D+B or D+B+C), only if "slow through zero" still leads | The only layer that speeds the wheels through zero | Time near zero; stop from 1.5 m/s | See the B line under "Things that will bite" |
 | 8 | VESC brake limit 24 -> 32 A, if stops still lag | The only route to a harder stop (24 A is about 1.7 m/s2 at 168 kg) | Stop deceleration | Regen trip or fault: back to 24 |

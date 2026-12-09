@@ -352,6 +352,15 @@ lean::Command LeanDriveMode::intentCornerCommand(const lean::NeutralZone &zone)
     // tickSeconds is set by main.cpp every tick; 5 ms (the control period) if a
     // caller never set it, as the older tests don't.
     const float dt = tickSeconds > 0.0f ? tickSeconds : 0.005f;
+    // The rider's body, from the live settings 135-139 (DriveSettings.cpp), every
+    // tick, so a Bluetooth write acts on the next one. Their defaults are
+    // intent::Params' own, so at the defaults nothing changes.
+    intent::Params &p = intentEstimator.params;
+    p.forwardGainInPerMS2 = settings::intentForwardGain.get();
+    p.lateralGainInPerMS2 = settings::intentSideGain.get();
+    p.yawGainInPerRadS = settings::intentYawGain.get();
+    p.bodyHz = settings::intentBodyHz.get();
+    p.bodyDamping = settings::intentBodyDamping.get();
     return intent::cornerStep(intentEstimator, dt, cop.at.x - neutral.at.x, cop.at.y - neutral.at.y, intentMotion,
                               neutral.at, zone, activeReach(), speedResponseExponent, turnResponseExponent,
                               forwardLeanIn);

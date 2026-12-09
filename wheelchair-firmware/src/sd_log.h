@@ -283,7 +283,10 @@ inline bool keepLine(const char *line, size_t length)
                // lines per bench run). Both are rare; added 2026-12-09 on
                // charles/options-integrated, because the option docs read them
                // from the SD log and they were not kept.
-               starts("DBG TUNE ") || starts("DBG TQBENCH ");
+               starts("DBG TUNE ") || starts("DBG TQBENCH ") ||
+               // The compensation values in force (settings_line.h): at boot, on
+               // entering LEAN and after a change, about 150 bytes each.
+               starts("DBG SET ");
     // Plain messages ("Mode: LEAN", "Knobs: ...", "Empty plate re-zeroed"): rare,
     // and written for people. Not the 1 Hz gains dump.
     return !starts("DYNAMIC_GAINS");

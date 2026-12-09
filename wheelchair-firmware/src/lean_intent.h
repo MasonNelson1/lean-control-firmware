@@ -52,7 +52,10 @@ namespace intent
 // ---- Parameters --------------------------------------------------------------
 // One rider's body. Defaults are Mason's, from the 2026-12-08 SD logs unless a
 // line says otherwise. A rider file (or the sit-still fit in the doc) would fill
-// a Params per rider later; for now they are compile-time.
+// a Params per rider later. The five body numbers (the three gains, bodyHz and
+// bodyDamping) are live settings 135-139 since 2026-12-09 (config/DriveSettings.cpp,
+// whose defaults are these), copied in on every tick by LeanDriveMode; the rest
+// are compile-time.
 struct Params
 {
     // Forward axis, inches of CoP per m/s^2 of forward acceleration, at the

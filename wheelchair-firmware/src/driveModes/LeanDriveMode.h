@@ -73,6 +73,8 @@ public:
     void setIntentMotion(const intent::Motion &m) { intentMotion = m; }
     void resetIntent() { intentEstimator.reset(); }
     const intent::Estimator &getIntent() const { return intentEstimator; }
+    // The five body fields (gains, bodyHz, bodyDamping) are overwritten from
+    // settings 135-139 on every estimator tick; set those settings instead.
     intent::Params &intentParams() { return intentEstimator.params; }
     // True once after a hold calibration wrote new reach settings (main.cpp saves them to the active profile).
     bool takeReachSave() { const bool p = reachSavePending; reachSavePending = false; return p; }

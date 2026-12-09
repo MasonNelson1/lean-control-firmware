@@ -22,7 +22,9 @@ constexpr size_t MaxResponseSize = 400;
 // debugViewer/configuration.js holds the same number (ProfileUploadCapacity).
 // 560 since 2026-12-05: the RAM-only live settings (112, 113, 120-125) had the
 // upload near 480 bytes and the next one (125) went over.
-constexpr size_t ProfileUploadCapacity = 560;
+// 640 since 2026-12-09: Option D's five body settings (135-139, RAM only) took
+// the upload from 554 to 594 bytes. 80 bytes of RAM; room for five more floats.
+constexpr size_t ProfileUploadCapacity = 640;
 static_assert(ProfileUploadCapacity >= Persistence::ProfileCapacity, "An upload must be able to fill a slot");
 
 // Preserve numeric values because config-protocol.js uses the same identifiers.

@@ -1,5 +1,7 @@
 // g++ -std=c++17 -Wall -Wextra -Werror -I tests/native/config_stubs -I src tests/native/drive_settings_test.cpp src/config/DriveSettings.cpp src/config/Registry.cpp src/config/Persistence.cpp src/config/Protocol.cpp -o .pio/drive_settings_test.exe
 #include "config/DriveSettings.h"
+#include "settings_line.h"
+#include "lean_intent.h"
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -76,7 +78,9 @@ int main() {
             &settings::turnResponseTime, &settings::turnMaxRate, &settings::leanFilterTime, &settings::launchLeanComp,
             &settings::wheelHoldBrakeGain, &settings::turnLeanComp, &settings::turnCarrySpeed, &settings::crawlPivotSpeed,
             &settings::pivotSpinSpeed, &settings::pivotTurnRate, &settings::pivotLeadLimit, &settings::pivotDriftGain, &settings::pivotDriftSetPoint,
-            &settings::reverseBrake, &settings::standstillBreakaway
+            &settings::reverseBrake, &settings::standstillBreakaway,
+            &settings::intentForwardGain, &settings::intentSideGain, &settings::intentYawGain,
+            &settings::intentBodyHz, &settings::intentBodyDamping
         };
         CHECK(exported.size() == settings::registry().fieldCount());
         for (const auto *field : exported) CHECK(settings::registry().find(field->id) == field);
@@ -374,6 +378,75 @@ int main() {
         settings::persistence.load();
         CHECK(settings::leftVesc.get() != settings::rightVesc.get());
         CHECK(settings::deadband.get() == deadband);
+    });
+    test("Option D body settings: IDs 135-139, the names the auto-tuner uses, RAM only, the old Params' defaults", [] {
+        const intent::Params p{};
+        const struct { const ConfigField<float> *f; uint16_t id; const char *name; float def, lo, hi; } want[] = {
+            {&settings::intentForwardGain, 135, "Intent forward gain", p.forwardGainInPerMS2, 0.0f, 1.5f},
+            {&settings::intentSideGain, 136, "Intent side gain", p.lateralGainInPerMS2, 0.0f, 2.0f},
+            {&settings::intentYawGain, 137, "Intent yaw gain", p.yawGainInPerRadS, 0.0f, 1.5f},
+            {&settings::intentBodyHz, 138, "Intent body frequency", p.bodyHz, 0.3f, 3.0f},
+            {&settings::intentBodyDamping, 139, "Intent body damping", p.bodyDamping, 0.1f, 1.5f},
+        };
+        for (const auto &w : want) {
+            CHECK(w.f->id == w.id && std::string(w.f->info.name) == w.name && !w.f->info.persistent);
+            CHECK(settings::isIntentBodySetting(w.id));
+            CHECK(std::strstr(w.f->info.description, "Option D builds only") != nullptr);
+            auto &f = const_cast<ConfigField<float> &>(*w.f);
+            f.reset();
+            CHECK(f.get() == w.def);
+            const float below = w.lo - 0.01f, above = w.hi + 0.01f;
+            CHECK(!f.update(reinterpret_cast<const uint8_t *>(&below), sizeof(below)));
+            CHECK(!f.update(reinterpret_cast<const uint8_t *>(&above), sizeof(above)));
+            CHECK(f.update(reinterpret_cast<const uint8_t *>(&w.lo), sizeof(w.lo)) &&
+                  f.update(reinterpret_cast<const uint8_t *>(&w.hi), sizeof(w.hi)));
+            f.reset();
+        }
+        CHECK(!settings::isIntentBodySetting(134) && !settings::isIntentBodySetting(140));
+    });
+    test("Option D body settings change nothing that is saved", [] {
+        uint8_t before[Persistence::PayloadCapacity], after[Persistence::PayloadCapacity];
+        const size_t a = snapshot(settings::registry(), before, sizeof(before));
+        const float v = 1.2f;
+        CHECK(settings::intentSideGain.update(reinterpret_cast<const uint8_t *>(&v), sizeof(v)));
+        const size_t b = snapshot(settings::registry(), after, sizeof(after));
+        CHECK(a == b && std::memcmp(before, after, a) == 0);
+        settings::intentSideGain.reset();
+    });
+    test("DBG SET: a line at boot, on entering LEAN, and one per burst of changes", [] {
+        setline::Tracker t;
+        float v[setline::Count] = {0.2f, 0.0f, 0.2f, 0.235f, 1.88f, 1.59f, 1.9f, 1.9f, 0.3f, 0.35f, 0.34f, 0.8f, 0.5f};
+        CHECK(std::string(t.update(v, 1000, false)) == "boot");
+        CHECK(t.update(v, 1005, false) == nullptr);
+        // A burst: three writes 50 ms apart, then quiet. One line, 200 ms after the last.
+        v[3] = 0.25f; CHECK(t.update(v, 2000, false) == nullptr);
+        v[3] = 0.30f; CHECK(t.update(v, 2050, false) == nullptr);
+        v[9] = 0.5f;  CHECK(t.update(v, 2100, false) == nullptr);
+        CHECK(t.update(v, 2299, false) == nullptr);
+        CHECK(std::string(t.update(v, 2300, false)) == "change");
+        CHECK(t.update(v, 2400, false) == nullptr && t.update(v, 5000, false) == nullptr);
+        // Changed and changed back before it settled: nothing to say.
+        v[0] = 0.3f; CHECK(t.update(v, 6000, false) == nullptr);
+        v[0] = 0.2f; CHECK(t.update(v, 6050, false) == nullptr && t.update(v, 7000, false) == nullptr);
+        // Entering LEAN: at once, and it takes a pending change with it.
+        v[1] = 0.5f; CHECK(t.update(v, 8000, false) == nullptr);
+        CHECK(std::string(t.update(v, 8010, true)) == "lean");
+        CHECK(t.update(v, 9000, false) == nullptr);
+        // A value that never settles still gets a line every MaxWaitMs.
+        int lines = 0;
+        for (uint32_t ms = 10000; ms < 12300; ms += 100) { // first change at 10100: lines at 11100 and 12200
+            v[8] = 0.3f + (ms - 10000) * 1e-4f;
+            if (t.update(v, ms, false)) ++lines;
+        }
+        CHECK(lines == 2);
+    });
+    test("DBG SET: the line's format", [] {
+        const float v[setline::Count] = {0.2f, 0.0f, 0.2f, 0.235f, 1.88f, 1.59f, 1.9f, 1.85f, 0.3f, 0.35f, 0.34f, 0.8f, 0.5f};
+        char line[200];
+        const int n = setline::format(line, sizeof(line), 1234, "boot", v, false);
+        const std::string want = "DBG SET 1234 why=boot b=0.200 bf=0.00 l=0.200 t=0.235 rf=1.88 rb=1.59 rl=1.90 rr=1.85 "
+                                 "ifg=0.300 isg=0.350 iyg=0.340 ihz=0.80 iz=0.50 d=0\n";
+        CHECK(n == static_cast<int>(want.size()) && want == line);
     });
     std::cout << "TOTAL " << passed + failed << " / PASS " << passed << " / FAIL " << failed << '\n';
     return failed ? 1 : 0;

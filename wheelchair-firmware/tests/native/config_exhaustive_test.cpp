@@ -465,7 +465,7 @@ static void protocolTests() {
     static_assert(Persistence::ProfileCapacity == 415 && Persistence::ProfileSlotSize == 447 &&
                   Persistence::SlotSize == 1024 && Persistence::StorageSize == 4153,
                   "Changing the EEPROM layout orphans the settings and profiles saved on the chair");
-    static_assert(ProfileUploadCapacity == 560, "debugViewer/configuration.js holds the same number");
+    static_assert(ProfileUploadCapacity == 640, "debugViewer/configuration.js holds the same number");
     // a and b (6 bytes each) plus `stored` persistent and `ramOnly` RAM-only
     // 64-bit fields (12 bytes a record), IDs from 100 and 200.
     struct Big : Fixture {

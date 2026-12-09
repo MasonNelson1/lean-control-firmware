@@ -78,7 +78,11 @@ struct IdAlias
     const char *name;
     uint16_t id;
 };
-const IdAlias idAliases[] = {{"breakaway", 134}, {"reverseBrake", 133}};
+// Option D's body model (135-139, 2026-12-09): by id too, so builds from before
+// them still compile; on those, and on any build without D, they do nothing.
+const IdAlias idAliases[] = {{"breakaway", 134},      {"reverseBrake", 133},   {"intentFwdGain", 135},
+                             {"intentSideGain", 136}, {"intentYawGain", 137},  {"intentBodyHz", 138},
+                             {"intentBodyDamping", 139}};
 
 config::Field *findField(const std::string &name)
 {

@@ -26,25 +26,40 @@ Every boot line now has a partner on the SD card and Bluetooth:
 So every ride file says what was ridden. Option A's `DBG TUNE` line (settings in force) is
 now kept on the SD card too (it was not; see "Bugs").
 
+Since 2026-12-09 (branch `charles/auto-tune-routine`), every build also has:
+
+- **`DBG SET`**, the compensation values in force, on Bluetooth and the SD card, at boot, on
+  every entry to LEAN, and 200 ms after any of them changes (a burst of writes gives one
+  line; a value that keeps changing still gets one a second). Log only.
+  `DBG SET <ms> why=<boot|lean|change> b=<97> bf=<98> l=<123> t=<125> rf= rb= rl= rr=<92-95>
+  ifg= isg= iyg= ihz= iz=<135-139> d=<1 if Option D is built in>` (`src/settings_line.h`).
+- **Option D's body model as live settings**, RAM only and never saved (not in a profile,
+  not in the tuning store; their defaults at every power-on and after a profile selection):
+  135 "Intent forward gain" (0-1.5, default 0.30), 136 "Intent side gain" (0-2.0, 0.35),
+  137 "Intent yaw gain" (0-1.5, 0.34), 138 "Intent body frequency" (0.3-3 Hz, 0.8),
+  139 "Intent body damping" (0.1-1.5, 0.5). They act only on a build with D on; at their
+  defaults a D build is unchanged. Twin names: `intentFwdGain`, `intentSideGain`,
+  `intentYawGain`, `intentBodyHz`, `intentBodyDamping`.
+
 ## The combinations
 
-Stamps are `src/build_stamp.h` after `pio run` with that selection, on this branch as committed on 2026-12-09 (a stamp is a hash of every file in `src/`: any later change to `src/` changes all of
+Stamps are `src/build_stamp.h` after `pio run` with that selection, on `charles/auto-tune-routine` as committed on 2026-12-09, with settings 135-139 and the `DBG SET` line in `src/`. `charles/options-integrated` as checked out in `LEAN-tuning` still builds the earlier stamps (off `edf37082`, D `1d3ece7e`, ...) until this branch is merged there. (A stamp is a hash of every file in `src/`: any later change to `src/` changes all of
 them; re-run `tools\options_select.py list`). Builds: `python -X utf8 tools\run_tests.py options`
 (`options_select.py --check`), which builds all ten and checks each stamp. "Tests" is the
 native suite (`run_tests.py native`, 27 tests) built with that selection.
 
 | Name | A_RUNG | B | C | D | Builds | Stamp | Native tests | For | In the options' own ladders |
 |---|---|---|---|---|---|---|---|---|---|
-| off | -1 | false | false | false | yes | `edf37082` | 27/27 | The baseline: mason-fixes-6 + the save fix | C's "Ride 0" (switch off); B's same-session comparison (bring-up step 4); D's "today" |
-| A1 | 1 | false | false | false | yes | `060cf999` | 27/27 | Fixes 4 + 5 with the lead limit back at 10 | A rung 1 |
-| A3 | 3 | false | false | false | yes | `d626a8a5` | 27/27 | A's recommended build | A rung 3 (A's "build"); rungs 4/5 branch from it |
-| D | -1 | false | false | true | yes | `1d3ece7e` | 23/27 (*) | What the chair is asked | D's ladder, rides 1-3 |
-| A3+C | 3 | false | true | false | yes | `e43b6df7` | 27/27 | A's settings under C's turn layer | C ladder ride 1 on A's settings (C §10: "their carry, crawl, spin and drift values carry over") |
-| D+C | -1 | false | true | true | yes | `0b874dea` | 23/27 (*) | Asked + spin | C's "Throws me about" row (C §5: D takes the throw out of the seat) |
-| D+B | -1 | true | false | true | yes | `c2252085` | 23/27 (*) | Asked + how the wheels obey near zero. **Bench first** | B bring-up steps 0-5 with D asking (B: "every reversal number assumes an ask arrives") |
-| D+B+C | -1 | true | true | true | yes | `9148cbe0` | 23/27 (*) | All three new layers. **Bench first** | None in one doc: B §"Dependencies" + C §2 + D §9 together |
-| B | -1 | true | false | false | yes | `a35b583b` | 27/27 | The torque loop alone. **Bench first** | B bring-up steps 0-5 |
-| C | -1 | false | true | false | yes | `6f19caab` | 27/27 | The yaw layer alone | C ladder ride 1 onward |
+| off | -1 | false | false | false | yes | `ce3cc6d8` | 27/27 | The baseline: mason-fixes-6 + the save fix | C's "Ride 0" (switch off); B's same-session comparison (bring-up step 4); D's "today" |
+| A1 | 1 | false | false | false | yes | `2f64dbae` | 27/27 | Fixes 4 + 5 with the lead limit back at 10 | A rung 1 |
+| A3 | 3 | false | false | false | yes | `7f55dd50` | 27/27 | A's recommended build | A rung 3 (A's "build"); rungs 4/5 branch from it |
+| D | -1 | false | false | true | yes | `733414de` | 23/27 (*) | What the chair is asked | D's ladder, rides 1-3 |
+| A3+C | 3 | false | true | false | yes | `b9b5ec1d` | 27/27 | A's settings under C's turn layer | C ladder ride 1 on A's settings (C §10: "their carry, crawl, spin and drift values carry over") |
+| D+C | -1 | false | true | true | yes | `54c1902c` | 23/27 (*) | Asked + spin | C's "Throws me about" row (C §5: D takes the throw out of the seat) |
+| D+B | -1 | true | false | true | yes | `8f8e21f3` | 23/27 (*) | Asked + how the wheels obey near zero. **Bench first** | B bring-up steps 0-5 with D asking (B: "every reversal number assumes an ask arrives") |
+| D+B+C | -1 | true | true | true | yes | `b0246c4b` | 23/27 (*) | All three new layers. **Bench first** | None in one doc: B §"Dependencies" + C §2 + D §9 together |
+| B | -1 | true | false | false | yes | `de01c8ff` | 27/27 | The torque loop alone. **Bench first** | B bring-up steps 0-5 |
+| C | -1 | false | true | false | yes | `c971a2fc` | 27/27 | The yaw layer alone | C ladder ride 1 onward |
 
 (*) With D on, `LeanDriveMode` starts with the estimator on, so the four tests that pin the
 pre-D corner command fail as designed: `corner_layout`, `corner_calibration`,
@@ -76,16 +91,16 @@ worktree moves, use wherever `charles/options-integrated` is checked out, with
 
 | Name | `expect` | `what` |
 |---|---|---|
-| off | `edf37082` | options off: mason-fixes-6 plus the save fix |
-| A1 | `060cf999` | options A1: Option A rung 1 |
-| A3 | `d626a8a5` | options A3: Option A rung 3 (A's pick) |
-| D | `1d3ece7e` | options D: rider-intent estimator |
-| A3+C | `e43b6df7` | options A3+C: A's pick with the yaw turn layer |
-| D+C | `0b874dea` | options D+C: intent estimator and yaw turn layer |
-| D+B | `c2252085` | options D+B: intent estimator and torque loop (bench first) |
-| D+B+C | `9148cbe0` | options D+B+C: intent, torque loop, yaw layer (bench first) |
-| B | `a35b583b` | options B: torque loop (bench first) |
-| C | `6f19caab` | options C: yaw turn layer |
+| off | `ce3cc6d8` | options off: mason-fixes-6 plus the save fix |
+| A1 | `2f64dbae` | options A1: Option A rung 1 |
+| A3 | `7f55dd50` | options A3: Option A rung 3 (A's pick) |
+| D | `733414de` | options D: rider-intent estimator |
+| A3+C | `b9b5ec1d` | options A3+C: A's pick with the yaw turn layer |
+| D+C | `54c1902c` | options D+C: intent estimator and yaw turn layer |
+| D+B | `8f8e21f3` | options D+B: intent estimator and torque loop (bench first) |
+| D+B+C | `b0246c4b` | options D+B+C: intent, torque loop, yaw layer (bench first) |
+| B | `de01c8ff` | options B: torque loop (bench first) |
+| C | `c971a2fc` | options C: yaw turn layer |
 
 `options_select.py <name>` prints this JSON ready to paste. B builds command motor current:
 ask before uploading, and run B's wheels-off sign check before anyone sits in it.

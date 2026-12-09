@@ -1,5 +1,7 @@
 #include "DriveSettings.h"
 
+#include "../lean_intent.h"
+
 #include <EEPROM.h>
 
 namespace settings
@@ -96,9 +98,9 @@ namespace settings
     //    bytes on the Teensy (Persistence::ProfileCapacity; "fits one saved
     //    profile"). 7 bytes are left, so the next float (8 bytes) does not fit:
     //    it needs a storage-format change or a retired field.
-    //  - upload: the dashboard sends every field, the RAM-only ones (bench
-    //    trigger, regen limit: 13 bytes) included, 421 of 480 bytes
-    //    (config::ProfileUploadCapacity; "dashboard profile upload").
+    //  - upload: the dashboard sends every field, the RAM-only ones included,
+    //    594 of 640 bytes on 2026-12-09 (config::ProfileUploadCapacity;
+    //    "dashboard profile upload").
     EnumField<lean::SensorLayout, 2> sensorLayout(registry(), 90,
                                                   {lean, "Sensor layout", "PLUS: one sensor in front of, behind, left and right of centre, steering from front-minus-back and right-minus-left. CORNER: one sensor at each corner, steering from the rider's centre of pressure. Takes effect at the next calibration."},
                                                   lean::SensorLayout::Corner, Layouts);
@@ -390,6 +392,73 @@ namespace settings
                                            "turn. Never saved.",
                                            "A/RPM", false, /*persistent=*/false},
                                           common::STOP_GUARD_BRAKE_A_PER_RPM_DEFAULT, 0.1f, 3.0f);
+
+    // Option D's body model, live (IDs 135-139, 2026-12-09, for the auto-tune
+    // routine in docs/AUTO-TUNE-ROUTINE.md: the laptop steps these over Bluetooth
+    // between reps, as it does 97/123/125). They feed intent::Params
+    // (lean_intent.h) on every estimator tick (LeanDriveMode::intentCornerCommand),
+    // so they act ONLY on a build with options::D_INTENT on; with D off nothing
+    // reads them. The defaults ARE intent::Params' defaults (Mason's fit), taken
+    // from the struct so the two can never differ: at their defaults a D build is
+    // bit for bit what it was. The protocol refuses a value outside the limits.
+    //
+    // NEVER SAVED, and that is stronger than the other RAM-only settings: they are
+    // also left out of the live tuning store (main.cpp tuningField), which is at
+    // 116 of its 120 bytes and would refuse every save with five more floats. So
+    // they are the defaults at every power-on and after a profile selection; the
+    // tuner sets them again before each set. Not in a profile either (the dashboard
+    // upload carries them and the firmware drops them, Protocol.h).
+    //
+    // Gains: 0 switches that part of the model off. Forward 1.5 is five times
+    // Mason's 0.30 and the same cap as Launch lean compensation (123): the 12/08
+    // fits for any rider so far were under 0.4. Sideways 2.0: the 12/08 big rider
+    // fitted about 1.5 sideways (docs/AUTO-TUNE-ROUTINE.md, search step 5), and a
+    // search that is to find him needs room above his number, or it pins at the
+    // cap. Yaw 1.5: about four times Mason's 0.34, the same headroom. An
+    // over-estimated body cannot latch the chair into a turn or a run
+    // (intent::limitCorrection) and the prediction is capped at 1.2 in
+    // (Params::maxThrowIn), which is why these may go further than 97/123/125.
+    ConfigField<float> intentForwardGain(registry(), 135,
+                                         {lean, "Intent forward gain",
+                                          "Option D builds only. How far the rider's body is thrown fore-aft per m/s2 of "
+                                          "the chair's acceleration, in the intent estimator's body model. 0 = off. "
+                                          "Never saved.",
+                                          "in per m/s2", false, /*persistent=*/false},
+                                         intent::Params{}.forwardGainInPerMS2, 0.0f, 1.5f);
+    ConfigField<float> intentSideGain(registry(), 136,
+                                      {lean, "Intent side gain",
+                                       "Option D builds only. How far the rider's body is thrown sideways per m/s2 of the "
+                                       "chair's sideways acceleration, in the intent estimator's body model. 0 = off. "
+                                       "Never saved.",
+                                       "in per m/s2", false, /*persistent=*/false},
+                                      intent::Params{}.lateralGainInPerMS2, 0.0f, 2.0f);
+    ConfigField<float> intentYawGain(registry(), 137,
+                                     {lean, "Intent yaw gain",
+                                      "Option D builds only. How far a change in turn rate twists the rider's body "
+                                      "sideways, in the intent estimator's body model. 0 = off. Never saved.",
+                                      "in per rad/s", false, /*persistent=*/false},
+                                     intent::Params{}.yawGainInPerRadS, 0.0f, 1.5f);
+    // Frequency 0.3-3 Hz. The 12/08 fits put Mason at 0.6-1.0 Hz and the twin's
+    // fitted body at 2.2 Hz (AUTO-TUNE-ROUTINE.md, probe_d.py); 0.3 is half the
+    // slowest fit, for a rider who cannot brace (Parker), and 3 is above the twin.
+    // The pendulum's integrator is stable for w*dt well under 2: 3 Hz at the 5 ms
+    // control period is 0.09, at a 20 ms replay 0.38.
+    ConfigField<float> intentBodyHz(registry(), 138,
+                                    {lean, "Intent body frequency",
+                                     "Option D builds only. How quickly the rider's body swings back after a jolt, in "
+                                     "the intent estimator's body model. Lower is a slower, looser body. Never saved.",
+                                     "Hz", false, /*persistent=*/false},
+                                    intent::Params{}.bodyHz, 0.3f, 3.0f);
+    // Damping 0.1-1.5: 0.3-0.7 is the fitted range; 0.1 rings for many swings, 1
+    // is critically damped (no overshoot) and 1.5 an over-damped, sluggish body.
+    // Under 0.1 the model would ring on long after any rider has stopped swinging.
+    ConfigField<float> intentBodyDamping(registry(), 139,
+                                         {lean, "Intent body damping",
+                                          "Option D builds only. How quickly the rider's body stops swinging after a "
+                                          "jolt, in the intent estimator's body model. 1 = no overshoot; lower rings "
+                                          "longer. Never saved.",
+                                          "", false, /*persistent=*/false},
+                                         intent::Params{}.bodyDamping, 0.1f, 1.5f);
 
     PidProfile::PidProfile(Group &group, uint16_t firstId, float lowTauDefault)
         : lowTau(registry(), firstId,

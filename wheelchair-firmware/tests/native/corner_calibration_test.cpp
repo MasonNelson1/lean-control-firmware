@@ -33,6 +33,16 @@ namespace
     using lean::SensorLayout;
 
     bool near(float a, float b, float tolerance = 0.0001f) { return std::fabs(a - b) <= tolerance; }
+    // A back lean's value on the old forward curve (old_forward_curve.h), taken onto
+    // the reverse curve the firmware uses since 2026-12-08 (drive_constants.h
+    // LEAN_REVERSE_EXPONENT; at 2 it is off and this returns the value unchanged).
+    float rev(float oldCurve)
+    {
+        const float e = lean::responseExponent(0.21f, 0.09f);
+        if (oldCurve >= 0.0f || !(e > common::LEAN_REVERSE_EXPONENT))
+            return oldCurve;
+        return -powf(powf(-oldCurve, 1.0f / e), common::LEAN_REVERSE_EXPONENT);
+    }
     bool logged(const char *text) { return messages.find(text) != std::string::npos; }
 
     void sensors(const lean::Counts &raw)
@@ -174,10 +184,12 @@ namespace
         cmd = drive(mode, Forward, &t);
         assert(near(cmd.speed, 0.49544f) && near(cmd.turn, 0.06865f)); // forward reach now from relaxed
         cmd = drive(mode, BackTouch, &t);
-        assert(near(cmd.speed, -0.99116f) && cmd.turn == 0);
+        // 0.99116 is the back touch on the old forward curve (old_forward_curve.h); since 2026-12-08 a back
+        // lean takes the reverse curve instead (drive_constants.h LEAN_REVERSE_EXPONENT, 2 = off).
+        assert(near(cmd.speed, rev(-0.99116f)) && cmd.turn == 0);
         drive(mode, ActiveNeutral); // BackTouch latched the reverse-turn flip; neutral releases it
         cmd = drive(mode, Left, &t);
-        assert(near(cmd.speed, -0.00265f) && near(cmd.turn, -1));
+        assert(near(cmd.speed, rev(-0.00265f)) && near(cmd.turn, -1));
 
         // A third press is a fresh neutral, and drops the relaxed posture.
         shortPress(mode, ActiveNeutral, 8000);

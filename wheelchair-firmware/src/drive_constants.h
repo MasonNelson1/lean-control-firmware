@@ -3,6 +3,20 @@
 #include <cstdint>
 
 namespace common {
+// Option A ladder (docs/tuning-options/OPTION-A-refine.md, 2026-12-09): which rung
+// of the tuning ladder this build rides. Each rung adds one or two changes to the
+// one before; flash the next rung by changing this one number. Settings the chair
+// stores follow it too: the tuning store's generation and the saved-settings seed
+// in main.cpp are keyed on it, so every rung reaches the chair on its first boot.
+// The save fix (known issue 1, main.cpp saveSettingsToActiveProfile) is in every
+// rung, rung 0 included: without it no flash-seeded value survives a power-off.
+//  0  as ridden on 2026-12-08 (build d655fff7, measured from the SD logs)
+//  1  fixes 4 + 5: forward command smoothed in a far side lean; reverse curve 1.2
+//  2  pivot lead limit 30 (fixes 6) + pivot drift gain 10
+//  3  forward smoothing near standstill 0.08 s, saved so it lasts (recommended)
+//  4  standstill breakaway 0.06 (a branch: costs creep on a shot)
+constexpr int OPTION_A_RUNG = 3;
+static_assert(OPTION_A_RUNG >= 0 && OPTION_A_RUNG <= 4, "rungs 0-4 exist");
 constexpr float WHEEL_CIRCUMFERENCE_M = 74.75f * 0.0254f;
 // Shared derived value, refreshed when the dashboard changes wheel circumference.
 inline float LINEAR_TO_RPM = 60.0f / WHEEL_CIRCUMFERENCE_M;
@@ -107,7 +121,16 @@ constexpr float LEAN_TURN_MAX_RATE_RPM_S = 120.0f; // 400 at first; 120 is where
 // 0.9-1.3 m/s, where they asked 0.05-0.13. 1.0 would be a straight line; a
 // little curve keeps the first tenth of the lean gentle (0.1 -> 0.06). The
 // standstill hold (10%) still covers body movement at rest. Not ridden.
-constexpr float LEAN_REVERSE_EXPONENT = 1.2f;
+// Option A check (2026-12-09, replay of the forward command from the seat in the
+// SD logs, docs/tuning-options/option-a/command_replay.py, which matches the
+// logged command to a median 0.0001): in 22 reversals from a 0.8-2.7 m/s roll the
+// command first asked 16 RPM backward 1.35 s after the forward lean was let go;
+// with 1.2 it would have been 0.63 s, and backing up from rest gets past the
+// standstill hold sooner. Cost: the braking compensation alone (rider not behind
+// the dead zone) makes a back ask over 5 RPM 9.4 times a minute rolling, against
+// 4.5 (4.1 against 2.6 in turns). Kept; the fallback is in the plan. 2.0 = off
+// (rung 0): the code below only uses this exponent when it is under the curve's.
+constexpr float LEAN_REVERSE_EXPONENT = OPTION_A_RUNG >= 1 ? 1.2f : 2.0f;
 // Forward command in a far side lean (ride of 21:01-21:05 on 2026-12-08, SD log,
 // build a69129e3). In slow hard turns the wheels still jolted (86 a minute), and
 // 70% of those jolts had no guard on the wheel at all: the FORWARD command was
@@ -125,9 +148,13 @@ constexpr float LEAN_REVERSE_EXPONENT = 1.2f;
 //    its size. The cost is that creeping forward or back in the middle of a
 //    hard pivot answers 0.15 s later.
 // First values, not ridden.
+// Option A check (2026-12-09, docs/tuning-options/option-a/whatifs.py over the SD
+// logs of 2026-12-08): with |turn| at 0.6 or more the logged forward command
+// jumped by more than 0.1 in one 21 ms row 296 times a minute; through this filter
+// 22. Kept. 0 = off (rung 0): the filter then passes the command through.
 constexpr float LEAN_SIDE_FORWARD_START = 0.6f;
 constexpr float LEAN_SIDE_FORWARD_FULL = 0.9f;
-constexpr float LEAN_SIDE_FORWARD_TAU_S = 0.15f;
+constexpr float LEAN_SIDE_FORWARD_TAU_S = OPTION_A_RUNG >= 1 ? 0.15f : 0.0f;
 constexpr float LEAN_FILTER_TAU_S = 0.0f; // off: 0.06 made the rocking bigger (0.34 -> 0.80 in, ride of 20:57)
 constexpr float LAUNCH_COMP_DEFAULT = 0.2f; // in per m/s^2: 0.2 ridden from 21:32 on 12/02 with no surge (the ride Mason liked) and all of 2026-12-05; 0.3 from 21:52 on 12/02 never had a clean ride
 // Defaults of two saved settings, as the chair stood at the end of 2026-12-02
@@ -141,6 +168,22 @@ constexpr float LAUNCH_COMP_DEFAULT = 0.2f; // in per m/s^2: 0.2 ridden from 21:
 //    21:42, 0.3 "took forever to go forward"; 0.07 from 21:58 on.
 constexpr float BRAKE_LEAN_COMP_DEFAULT = 0.2f; // 0.2 ridden all of 2026-12-05 (0.1 was never ridden)
 constexpr float LEAN_FORWARD_LOW_TAU_DEFAULT_S = 0.15f; // 0.15: the ride Mason liked, and all of 2026-12-05
+// Forward smoothing near standstill that the saved-settings seed in main.cpp puts
+// on the chair at each rung (Option A, 2026-12-09). The 0.08 s that the build of
+// 2026-12-08 21:00 meant to set never reached a ride: replayed against the SD logs
+// the smoother on every ridden build fits 0.15 s (kd 0.5), because the seed was
+// changed in RAM and the save that followed skipped it (Persistence::save writes
+// only when marked dirty). 0.08 s: a 20 RPM ask leaves the VESC dead band (5.2
+// RPM) at 0.07 s and reaches 16 RPM (0.5 m/s) at 0.23 s, against 0.08 and 0.385 s
+// at 0.15 (whatifs.py). 0.07 was ridden on 2026-12-02; 0.3 "took forever". Cost:
+// forward launches are snappier too.
+constexpr float LEAN_FORWARD_LOW_TAU_RUNG_S = OPTION_A_RUNG >= 3 ? 0.08f : 0.15f;
+// The smoother's other two saved values, put back by the same seed so the chair's
+// state is known: kd 0.5 and jerk 2500 RPM/s^2, as saved on the old Teensy and
+// seeded on 2026-12-05 (the code defaults are 2 and 500). The SD replay agrees: kd
+// 0.5 fits the rides, kd 2 with 0.15 does not.
+constexpr float LEAN_FORWARD_KD_SAVED = 0.5f;
+constexpr float LEAN_FORWARD_JERK_SAVED = 2500.0f;
 constexpr float LAUNCH_COMP_MAX_ACCEL = 4.0f;    // m/s^2, like brakecomp::MaxBelievedDecel
 constexpr float LAUNCH_COMP_MAX_SHIFT_IN = 1.0f; // never more than half the forward reach
 constexpr float LEAN_PIVOT_RPM = 52.0f;
@@ -187,6 +230,22 @@ constexpr float LEAN_PIVOT_DRIFT_MAX_RPM = 25.0f;
 // speed comes back in a slow far-over turn (lean_wheel_targets.h).
 constexpr float LEAN_PIVOT_CARRY_BAND_IN = 0.4f;
 constexpr float LEAN_PIVOT_DRIFT_GAIN_DEFAULT = 40.0f;
+// Pivot drift gain and pivot lead limit, defaults of settings 131 and 130 (Option
+// A, 2026-12-09, SD logs LEAN0019/0024). Spinning on the spot Mason's weight sits
+// 0.04 in back of neutral (median of the first 0.6 s; 10-90% -0.18 to +0.27), so
+// at 25 RPM/in from the 0.5 in set point the drift asked the chair's middle for
+// -13 RPM (0.42 m/s backward); the logged mean target was -14. The lead limit
+// then held the wheel that should go FORWARD at that negative middle: in the two
+// spins with a negative mean it was sent under 5 RPM against a target over 10
+// for 0.16-0.17 s and passed 10 RPM at 0.59-0.64 s, against 0.38 s in a spin with
+// a +3 RPM mean. That is the 0.2 s the chair lost at the start of a spin.
+//  - DRIFT 10 RPM/in: the same posture asks -5 RPM (0.17 m/s), the drift the
+//    team's hand-spun 180s had (0.12-0.26 m in 0.9-1.0 s, LEAN0025).
+//  - LEAD 30 RPM (fixes 6, kept): with the smaller drift the forward wheel may
+//    start at about +18 RPM at once instead of waiting.
+// Rungs 0-1: 25 and 10, as ridden.
+constexpr float PIVOT_DRIFT_GAIN_DEFAULT_RPM_IN = OPTION_A_RUNG >= 2 ? 10.0f : 25.0f;
+constexpr float PIVOT_LEAD_LIMIT_DEFAULT_RPM = OPTION_A_RUNG >= 2 ? 30.0f : 10.0f;
 constexpr float LEAN_PIVOT_RATE_DEFAULT_RPM_S = 300.0f;
 constexpr float LEAN_PIVOT_FADE_RPM = 25.0f;
 // Pivot lead limit without edges (lean_wheel_targets.h balancePivot, 2026-12-08).
@@ -236,7 +295,14 @@ constexpr float REVERSE_BRAKE_FULL_ASK = 0.15f;
 // that went nowhere (wheels under 20 RPM), 34 peaked under 0.10; of 37 real
 // starts none did (their smallest tenth peaked at 0.22). 0 = off.
 //  - STILL 3 RPM (0.1 m/s) on both wheels for HOLD 300 ms counts as stopped.
-constexpr float STANDSTILL_BREAKAWAY_DEFAULT = 0.10f;
+// Option A (2026-12-09): a spin from rest needs a quarter turn of 0.30 (a side lean
+// of about 45% of the reach) before a wheel is asked for 0.10, and the hold cost
+// 0.08-0.38 s at the start of each clean spin in the SD logs; backing up from rest
+// it waited 0.5 s once while the back lean hovered at -0.05..-0.07. Rung 4 tries
+// 0.06 (turn 0.18, a third of the reach): no real start of 22 is blocked at either
+// value, and of 65 asks from rest that went nowhere 0.10 holds back 43 and 0.06
+// holds back 40 (34 with the reverse curve at 1.2). Rungs 0-3 keep 0.10.
+constexpr float STANDSTILL_BREAKAWAY_DEFAULT = OPTION_A_RUNG >= 4 ? 0.06f : 0.10f;
 constexpr float STANDSTILL_STILL_RPM = 3.0f;
 constexpr uint32_t STANDSTILL_HOLD_MS = 300;
 constexpr float STOP_GUARD_ENGAGE_RPM = 14.0f;

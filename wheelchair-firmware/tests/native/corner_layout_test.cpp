@@ -30,6 +30,16 @@ namespace
     using lean::SensorLayout;
 
     bool near(float a, float b, float tolerance = 0.0001f) { return std::fabs(a - b) <= tolerance; }
+    // A back lean's value on the old forward curve (old_forward_curve.h), taken onto
+    // the reverse curve the firmware uses since 2026-12-08 (drive_constants.h
+    // LEAN_REVERSE_EXPONENT; at 2 it is off and this returns the value unchanged).
+    float rev(float oldCurve)
+    {
+        const float e = lean::responseExponent(0.21f, 0.09f);
+        if (oldCurve >= 0.0f || !(e > common::LEAN_REVERSE_EXPONENT))
+            return oldCurve;
+        return -powf(powf(-oldCurve, 1.0f / e), common::LEAN_REVERSE_EXPONENT);
+    }
 
     void sensors(const lean::Counts &raw)
     {
@@ -264,13 +274,23 @@ namespace
         cmd = drive(mode, Forward, &t);
         assert(near(cmd.speed, 1) && near(cmd.turn, 0.06865f) && near(t.left, 1) && near(t.right, 1 - 0.06865f * lean::TurnAuthorityFast));
         cmd = drive(mode, BackTouch, &t);
-        assert(near(cmd.speed, -0.99062f) && cmd.turn == 0 && near(t.left, -0.99062f) && near(t.right, -0.99062f));
+        // 0.99062 is the back touch on the old forward curve (old_forward_curve.h); since 2026-12-08 a back
+        // lean takes the reverse curve instead (drive_constants.h LEAN_REVERSE_EXPONENT, 2 = off).
+        const float back = rev(-0.99062f);
+        assert(near(cmd.speed, back) && cmd.turn == 0 && near(t.left, back) && near(t.right, back));
         // BackTouch latched the reverse-turn flip; neutral (speed 0, turn 0) releases it.
         drive(mode, ActiveNeutral);
         // A pure side lean drifts the CoP back (raw speed -0.162, shaped -0.06). The
         // latch acts on shaped speed, so this is NOT reversing: the turn stays right.
         cmd = drive(mode, Right, &t);
-        assert(near(cmd.speed, -0.06045f) && near(cmd.turn, 1) && near(t.left, -0.06045f + 0.42582f) && near(t.right, -0.06045f - 0.42582f)); // authority 0.45 fading toward 0.25
+        {
+            // -0.06045 on the old curve, and the authority 0.45 fading toward 0.25 with |speed|
+            // (0.42582 at that speed); both follow the reverse curve now (rev above).
+            const float drift = rev(-0.06045f);
+            const float mix = lean::TurnAuthorityStopped +
+                              std::fabs(drift) / lean::TurnAuthorityFadeSpeed * (lean::TurnAuthorityFast - lean::TurnAuthorityStopped);
+            assert(near(cmd.speed, drift) && near(cmd.turn, 1) && near(t.left, drift + mix) && near(t.right, drift - mix));
+        }
         drive(mode, ActiveNeutral);
         cmd = drive(mode, Left, &t);
         assert(cmd.speed == 0 && near(cmd.turn, -1) && near(t.left, -lean::TurnAuthorityStopped) && near(t.right, lean::TurnAuthorityStopped));

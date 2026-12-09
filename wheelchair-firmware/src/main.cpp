@@ -1182,6 +1182,38 @@ static void updateDrive()
         leanMode.setTickSeconds(dt);
         if (modeState.current() != LEAN)
             leanMode.clearLeanFilter();
+        // Rider intent estimator (lean_intent.h; common::LEAN_INTENT_ESTIMATOR,
+        // default off, and then nothing here is used). The chair's motion: the
+        // same filtered speed and acceleration as the compensation above, the turn
+        // rate from the VESC gyros when either is fresh, else from the wheels.
+        if (leanMode.intentEnabled())
+        {
+            intent::Motion motion;
+            motion.valid = brakeComp.valid();
+            motion.speedMS = brakeComp.speed();
+            motion.accelMS2 = brakeComp.accel();
+            const float leftRpm = measuredMotors[0].erpm / VESC_ERPM_PER_WHEEL_RPM;
+            const float rightRpm = measuredMotors[1].erpm / VESC_ERPM_PER_WHEEL_RPM;
+            motion.maxWheelRpm = fmaxf(fabsf(leftRpm), fabsf(rightRpm));
+            float yawSum = 0.0f;
+            int yawCount = 0;
+            if (VESC_IMU_SLIP_LOG)
+                for (const gyroyaw::Estimator &g : gyroYaw)
+                {
+                    const float y = g.yaw(now);
+                    if (!isnan(y))
+                    {
+                        yawSum += y;
+                        ++yawCount;
+                    }
+                }
+            motion.yawRate = yawCount ? yawSum / yawCount
+                                      : (rightRpm - leftRpm) * settings::wheelCircumference.get() / 60.0f /
+                                            brakecomp::TrackWidthEstimateM;
+            leanMode.setIntentMotion(motion);
+            if (modeState.current() != LEAN)
+                leanMode.resetIntent();
+        }
     }
     // The lean pivot drift uses the previous tick's forward lean.
     const bool leanDriving = modeState.current() == LEAN;
@@ -1276,7 +1308,8 @@ static void updateDrive()
     }
     else if (modeState.current() == LEAN || modeState.current() == REMOTE)
     {
-        if (leanDriving)
+        // With the intent estimator on, its own gate is the standstill hold.
+        if (leanDriving && !leanMode.intentEnabled())
             targets = standstillHold(targets, now);
         setMotorPower(targets, dt, leanForwardInches,
                       leanDriving ? settings::pivotDriftGain.get() : 0.0f);
@@ -1728,6 +1761,18 @@ static void publishTelemetry()
         // bytes; nothing at rest or in other modes, so the link is no busier there).
         if (modeState.current() == LEAN && brakeComp.moving())
             leanMode.publishBrakeLeanComp(now, brakeComp.accel(), brakeComp.lateralAccel());
+        // 20 Hz rider intent estimator line, only with it on and in LEAN: ms,
+        // state (0 still, 1 drive, 2 brake hold), predicted thrown body x and y
+        // (inches, + = right / forward), the corrected CoP offsets from neutral the
+        // command used (inches), and the held back offset (inches, 0 unless
+        // holding). The measured offsets are in DBG COP. About 50 bytes.
+        if (leanMode.intentEnabled() && modeState.current() == LEAN)
+        {
+            const intent::Estimator &est = leanMode.getIntent();
+            telemetry::Telemetry::logf("DBG INT %lu %d %.2f %.2f %.2f %.2f %.2f\n", static_cast<unsigned long>(now),
+                                       static_cast<int>(est.state()), est.throwX(), est.throwY(), est.correctedX(),
+                                       est.correctedY(), est.held());
+        }
     }
     publishMotorLine(now);
     telemetry::TelemetryFrame frame;

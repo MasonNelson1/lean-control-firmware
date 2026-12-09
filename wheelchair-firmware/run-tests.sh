@@ -69,6 +69,8 @@ run_native() {
                                "${LEAN_SRC[@]}" "${SETTINGS_SRC[@]}"
     native brake_lean_comp     "${LEAN_INC[@]}" tests/native/brake_lean_comp_test.cpp \
                                "${LEAN_SRC[@]}" "${SETTINGS_SRC[@]}"
+    native lean_intent         "${LEAN_INC[@]}" tests/native/lean_intent_test.cpp \
+                               "${LEAN_SRC[@]}" "${SETTINGS_SRC[@]}"
     native plus_golden         "${LEAN_INC[@]}" tests/native/plus_golden_test.cpp \
                                "${LEAN_SRC[@]}" "${SETTINGS_SRC[@]}"
     native vesc_decode         -I src tests/native/vesc_decode_test.cpp

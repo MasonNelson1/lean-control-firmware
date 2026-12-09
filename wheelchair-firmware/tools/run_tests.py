@@ -78,6 +78,7 @@ NATIVE = [  # (name, include dirs, sources)
     ("corner_layout", LEAN_INC, ["tests/native/corner_layout_test.cpp", *LEAN_SRC, *SETTINGS_SRC]),
     ("corner_calibration", LEAN_INC, ["tests/native/corner_calibration_test.cpp", *LEAN_SRC, *SETTINGS_SRC]),
     ("brake_lean_comp", LEAN_INC, ["tests/native/brake_lean_comp_test.cpp", *LEAN_SRC, *SETTINGS_SRC]),
+    ("lean_intent", LEAN_INC, ["tests/native/lean_intent_test.cpp", *LEAN_SRC, *SETTINGS_SRC]),
     ("plus_golden", LEAN_INC, ["tests/native/plus_golden_test.cpp", *LEAN_SRC, *SETTINGS_SRC]),
     ("vesc_decode", ["src"], ["tests/native/vesc_decode_test.cpp"]),
     ("vesc_monitor", VESC_INC, ["tests/native/vesc_monitor_test.cpp", *TELEMETRY_SRC]),

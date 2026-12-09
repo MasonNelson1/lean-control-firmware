@@ -155,6 +155,16 @@ constexpr float LEAN_PIVOT_CARRY_BAND_IN = 0.4f;
 constexpr float LEAN_PIVOT_DRIFT_GAIN_DEFAULT = 40.0f;
 constexpr float LEAN_PIVOT_RATE_DEFAULT_RPM_S = 300.0f;
 constexpr float LEAN_PIVOT_FADE_RPM = 25.0f;
+// Pivot lead limit without edges (lean_wheel_targets.h balancePivot, 2026-12-08).
+//  - BALANCE_FADE 10 RPM: the smaller of the two opposite wheel targets at which
+//    the lead limit is fully on. A real 180 asks 50-60 RPM each way, so it is
+//    fully on there within the first tenth of the lean; a slow turn whose inside
+//    wheel hovers within a few RPM of zero barely feels it.
+//  - AHEAD_BAND 10 RPM: the difference in how far ahead the two wheels are over
+//    which the hold moves from one to the other.
+// First values, not ridden.
+constexpr float LEAN_PIVOT_BALANCE_FADE_RPM = 10.0f;
+constexpr float LEAN_PIVOT_AHEAD_BAND_RPM = 10.0f;
 //  - 2026-12-02 21:42 ride: in rolling turns the inside wheel was asked for 0 RPM
 //    and rolled at about 15, because 0.5 A/RPM x 15 RPM is only 7.5 A against a
 //    chair that is being driven round by the outside wheel; the rider got about
@@ -175,7 +185,9 @@ constexpr float STOP_GUARD_RELEASE_RPM = 11.0f;
 // RELEASE before it may reverse: in the 180 of 18:21:26 the inside wheel sat at
 // 13-14 RPM for 0.4 s on about 15 A. In 30 forward-to-back leans in the game the
 // chair took 0.7 s to back up from rest, 1.5 s from a slow roll. So a wheel asked
-// to reverse now gets this much brake current flat, not a share of it. 24 A is the
+// to reverse now gets this much brake current flat, not a share of it, when BOTH
+// wheels are asked the same way (backing up). Not inside a pivot: there the lead
+// limit was grabbing and releasing the wheels, and a flat 24 A would hit harder. 24 A is the
 // hold brake's own ceiling and the VESCs' braking limit, nothing new. 0 = as
 // before. Not ridden when written.
 constexpr float REVERSE_BRAKE_DEFAULT_A = 24.0f;

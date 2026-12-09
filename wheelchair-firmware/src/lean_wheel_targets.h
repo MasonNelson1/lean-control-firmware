@@ -261,9 +261,29 @@ inline Wheels balancePivot(float left, float right, float leftMeasured, float ri
     const bool leftForward = targetLeft > 0.0f;
     const float aheadLeft = (leftForward ? 1.0f : -1.0f) * (leftMeasured - mean);
     const float aheadRight = (leftForward ? -1.0f : 1.0f) * (rightMeasured - mean);
-    if (aheadLeft >= aheadRight)
-        return {bound(left, leftForward, 2.0f * mean - rightMeasured), right};
-    return {left, bound(right, !leftForward, 2.0f * mean - leftMeasured)};
+    // No edges (game of 2026-12-08). "Is this a pivot" is read from the raw lean
+    // targets, and in a slow turn the inside wheel's target sits near zero and
+    // changes sign with every wobble of the lean: the rule switched on or off 150
+    // times a minute, half the pivots lasted under 0.3 s, and each switch-on cut a
+    // rolling wheel to the asked middle, where the stop guard braked it at up to
+    // 24 A, and the next tick let it go. Which wheel is "ahead" was also chosen
+    // afresh every tick, so inside a pivot the two wheels took turns being held,
+    // 7-12 times a second. Mason: "my chair's going like this". Slow-turn wheel
+    // jolts were 101 a minute against 27 on 12/05.
+    //  - The rule now comes in with how far the command is into a pivot: nothing
+    //    while the smaller of the two opposite targets is at zero, all of it from
+    //    LEAN_PIVOT_BALANCE_FADE_RPM. A target flickering through zero changes
+    //    nothing.
+    //  - The hold is shared by how far ahead each wheel is: all on one wheel only
+    //    when it leads the other by LEAN_PIVOT_AHEAD_BAND_RPM or more, half each
+    //    when they are level.
+    const float smaller = std::fmin(std::fabs(targetLeft), std::fabs(targetRight));
+    const float depth = std::fmin(smaller / common::LEAN_PIVOT_BALANCE_FADE_RPM, 1.0f);
+    float shareLeft = 0.5f + 0.5f * (aheadLeft - aheadRight) / common::LEAN_PIVOT_AHEAD_BAND_RPM;
+    shareLeft = shareLeft < 0.0f ? 0.0f : (shareLeft > 1.0f ? 1.0f : shareLeft);
+    const float boundLeft = bound(left, leftForward, 2.0f * mean - rightMeasured);
+    const float boundRight = bound(right, !leftForward, 2.0f * mean - leftMeasured);
+    return {left + depth * shareLeft * (boundLeft - left), right + depth * (1.0f - shareLeft) * (boundRight - right)};
 }
 
 // The turn's own smoother (drive_constants.h LEAN_TURN_*): a first-order follow

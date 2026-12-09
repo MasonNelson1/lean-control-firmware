@@ -269,13 +269,16 @@ static void setMotorPower(MotorTargets targets, float dt, float leanForwardInche
     // function (lastSent, the telemetry, the guard's own state) still sees the
     // floor command, so with the setting at 0 nothing changes.
     const float holdMaxA = settings::wheelHoldBrake.get();
-    const auto sendWheel = [holdMaxA](int side, uint8_t id, float guarded, float wanted, float measured) {
+    // Both wheels asked the same way: backing up or stopping, not a pivot. Only
+    // then the reverse brake (inside a pivot the lead limit decides who is held).
+    const bool sameWay = leftWanted * rightWanted > 0.0f;
+    const auto sendWheel = [holdMaxA, sameWay](int side, uint8_t id, float guarded, float wanted, float measured) {
         float amps = stopGuard[side].engaged()
                          ? stopguard::holdBrakeAmps(wanted, measured, settings::wheelHoldBrakeGain.get(), holdMaxA)
                          : 0.0f;
         // Reverse brake (drive_constants.h REVERSE_BRAKE_*): asked to go the other
         // way, the wheel gets the whole current, not a share that fades as it slows.
-        if (stopGuard[side].engaged() && holdMaxA > 0.0f)
+        if (stopGuard[side].engaged() && holdMaxA > 0.0f && sameWay)
             amps = stopguard::reverseBrakeAmps(amps, wanted, measured, settings::reverseBrake.get(), holdMaxA);
         if (amps > 0.0f)
             vescSetBrakeCurrent(can1, id, amps);
@@ -865,7 +868,24 @@ static void updateModeInputs()
     input.leanHeld = rawLow[btnguard::Lean];
     input.profileSettled = profileKnob.settled();
     input.pendingProfile = pendingProfile;
-    input.calibrationActive = leanMode.calibrationActive();
+    // Power-on (game of 2026-12-08): the regen limit starts at 3 A and is raised
+    // to the 7.5 A baseline only in DISARM, about 10-15 s after the battery comes
+    // on. After a restart at 18:37 the rider pressed LEAN first and rode 16 minutes
+    // at 3 A; his stops chattered five times as much. So for the first
+    // REGEN_BOOT_HOLD_MS, while that raise is still owed, presses in DISARM are
+    // discarded like during a calibration. Never while armed, and never for
+    // longer: a VESC that does not answer must not lock the chair.
+    constexpr uint32_t REGEN_BOOT_HOLD_MS = 20000;
+    const bool regenOwed = millis() < REGEN_BOOT_HOLD_MS && modeState.current() == DISARM &&
+                           settings::regenLimit.get() > regenControl.target() + regen::MatchA;
+    static bool regenHoldLogged = false;
+    if (regenOwed && !regenHoldLogged &&
+        (input.lean.edge || input.remote.edge))
+    {
+        regenHoldLogged = true;
+        telemetry::Telemetry::logf("DBG EVT %lu press-ignored why=regen-not-raised\n", static_cast<unsigned long>(millis()));
+    }
+    input.calibrationActive = leanMode.calibrationActive() || regenOwed;
     const mode selectedBefore = modeState.selected();
     // Refresh only the seat reading, leaving the control/telemetry sample intact.
     if (modeState.needsSeatSample(input))

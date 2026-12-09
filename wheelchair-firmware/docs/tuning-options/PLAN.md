@@ -34,12 +34,51 @@ The data, the hand targets and the evening's changes: `logs/sd/README-2026-12-08
    game. Settings that arrive by flash, and reach calibrations, are not written to
    permanent storage (the fix is one line and is in Option A).
 
+## What the simulator says (added 23:40, after the twin finished)
+
+`tools/twin.py` on branch `charles/chair-twin` runs the firmware's own `main.cpp`
+on the laptop against a chair, motor and rider model fitted to the 12/08 logs.
+Replaying the same leans as the ridden builds it lands within 0.03-0.14 s of the
+chair on stops, back-ups from a standstill and hard stops. Spin rates are off by
+15-20% either way, and it scores a faster build with the lean Mason used on the
+slower one. Use it to rank changes, not for absolute numbers.
+
+| Never-ridden change | Twin, against the build on the chair (fixes 3) |
+|---|---|
+| Fixes 4: forward smoothing in a side lean | almost no change in any score |
+| Fixes 5: reverse curve 1.2 | top reverse 0.69 -> 1.47 m/s; near zero 0.72 -> 0.41 s; standstill to 0.5 m/s back 1.43 -> 0.83 s (likely overstated) |
+| Fixes 6: pivot lead limit 30 | 90 degrees on the spot 1.52 -> 0.58 s; peak 149 -> 243 deg/s (hand 230-265); drift 2.35 -> 0.82 m |
+
+So the two cheapest changes in ride 0 and ride 1 are also the two the twin
+rates highest. Score any build with
+`python -X utf8 tools	win.py score --build <name or commit> --vs fixes3`.
+
+Three things it turned up that change the picture:
+
+- **The slow-turn "jolts" may be sensor glitches.** With single-frame
+  wheel-speed glitches removed (a 5-frame median) the jolts in the events it
+  checked disappear, and the VESC's speed reading does drop to zero for one
+  frame in 1-4% of frames. So the jolt counts in E18 and in this plan overstate
+  real wheel motion. Mason still felt jitter and the forward command still jumps
+  in a far side lean (that is the command, not a wheel reading); what he felt
+  has not been tied to a signal yet. Before tuning against "jolts per minute",
+  filter the glitches and recount.
+- **The two VESCs are configured differently:** `foc_openloop_rpm` is 1400 on
+  the right and 700 on the left. Worth making equal on the bench before B0.
+- **Corrections to numbers used elsewhere:** min ERPM 150 is 2.6 wheel RPM, not
+  5.2, and below it the VESC shorts the motor, which is also why brake-current
+  mode fades under about 0.5 m/s. `tools/lean_replay.py` matches the logged lean
+  command within 0.01 on 70% of samples and the sent RPM within 1 RPM on 44%,
+  not "reproduces" as first reported; the twin's own harness gets 94-98% and
+  81-95%. Prefer the twin where both can answer.
+
 ## Before anyone rides
 
 | # | What | Why |
 |---|---|---|
 | 1 | Repair the left idler pulley and inspect the list in E18 (fracture surface, left belt teeth, idler bracket, left wheel fixing, motor mount, the right idler) | The left drive came apart once at 18:16:41 already; when the idler broke cannot be seen in the data |
 | 2 | Spin each wheel by hand, belt on and belt off, left against right | The left has drawn 10-30% more current on two separate days |
+| 2b | Compare the two VESCs' motor configuration line by line and make them equal | `foc_openloop_rpm` is 1400 on the right, 700 on the left |
 | 3 | Check the battery connector and its protection board | Two "regen trips" (19:27:08, 21:20:18) show the bus swinging 41-58 V with under 1 A of braking: the battery dropping off. Possibly also the restart at 18:37 |
 | 4 | Decide on merging 12/08 into main | Main is still the morning's code. The Flash button, the SD log and 7.5 A regen all live on branches. Flashing a build older than fixes 3 re-seeds the 12/05 settings |
 | 5 | A build with the settings-save fix on the chair, then one power cycle and a read-back | Until that fix rides, no flashed setting can be trusted to stay |
@@ -157,7 +196,7 @@ this path.
 | `tools/lean_replay.py` | `charles/lean-replay` | What the chair would have been asked, on recorded leans, under other settings. Reproduces the logged commands |
 | `tools/intent_replay.py` | `charles/option-d-intent` | The same for D's estimator |
 | `tools/option_b/` | `charles/option-b-torque` | Wheel and motor model fitted to the logs; the torque loop against it |
-| `tools/twin/` | `charles/chair-twin` | Closed-loop simulator with the firmware in the loop. Not finished when this was written |
+| `tools/twin.py`, `tools/twin/` | `charles/chair-twin` | Closed-loop simulator with the firmware's `main.cpp` in the loop; scores a build against the hand targets in seconds. Method and limits in `tools/twin/README.md` |
 | `docs/tuning-options/COMBINATIONS.md` | `charles/options-integrated` | One branch with every option behind its switch, and the build stamp of each combination. In progress when this was written |
 
 ## What is not known

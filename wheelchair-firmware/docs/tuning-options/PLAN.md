@@ -56,6 +56,20 @@ flashes, not one perfect one.
 Everything else in this page (bench runs, one change per ride, hardware checks)
 is advice. Charles decides.
 
+## The loop runs through Pit Wall (from 2026-12-09)
+
+Sessions run on the **Pit Wall** page (http://127.0.0.1:7788, code in
+`tools/pitwall/`, skill "pitwall"). It is how Charles wants to iterate: the
+team sees live data, taps radio-call marks, writes notes and presses **Send to
+AI**. The agent answers on the page and puts each change on a card with three
+parts: what changes, how it should feel in the game, and what to test. The team
+applies a card with one button: flash over USB, or set over Bluetooth with
+read-back. Every press wakes the agent's watcher, and everything lands in one
+history aligned with the chair clock. Start it with
+`python -X utf8 tools\pitwall\pitwall.py up` and arm `pitwall.py watch` under
+Monitor. Everything below still applies; the page is just where it happens.
+Prefer cards over writing `flash_target.json` by hand, so the team always sees why.
+
 ## The loop, mechanically
 
 All builds come from one folder, the `charles/options-integrated` worktree:

@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LEAN Pit Wall</title>
+<link rel="stylesheet" href="/app.css">
+</head>
+<body>
+<header class="top">
+  <div class="brand"><span class="logo">LEAN</span><span class="sub">PIT WALL</span></div>
+  <div class="chips">
+    <div class="chip" id="chip-stamp" title="The build the chair reports over Bluetooth (DBG BOOT)"><label>On chair</label><b>—</b></div>
+    <div class="chip" id="chip-staged" title="What the Flash button would upload"><label>Staged</label><b>—</b></div>
+    <div class="chip" id="chip-mode"><label>Mode</label><b>—</b></div>
+    <div class="chip" id="chip-bt"><label>Bluetooth</label><b>off</b></div>
+    <div class="chip" id="chip-usb"><label>USB</label><b>out</b></div>
+    <div class="chip" id="chip-ai" title="Whether the agent's watcher is connected right now"><label>AI</label><b>away</b></div>
+    <div class="chip rider"><label>Rider</label>
+      <select id="rider"><option value="">who?</option><option>Mason</option><option>Brian</option><option>Parker</option><option>Charles</option><option value="__other">other…</option></select>
+    </div>
+  </div>
+  <div class="tools">
+    <button id="btn-tap" title="Start the Bluetooth tap (chair_tap.py)">Connect BT</button>
+    <button id="btn-pull" title="Copy the SD card's ride logs over USB">Pull SD</button>
+    <button id="btn-flash" class="warm" title="Upload the staged build over USB">Flash staged</button>
+    <button id="btn-ride" class="ride"><span class="dot"></span><span id="ride-label">Start ride</span><span id="ride-timer"></span></button>
+  </div>
+</header>
+
+<main>
+  <section class="col live">
+    <div class="panel">
+      <div class="panel-head"><h2>Live</h2><span class="hint" id="live-hint">waiting for Bluetooth data</span></div>
+      <div class="instruments">
+        <div class="inst"><canvas id="seat" width="260" height="260"></canvas><div class="cap">Seat lean <i>(grey)</i> and what it asks <i>(colour)</i></div></div>
+        <div class="inst"><canvas id="chair" width="260" height="260"></canvas><div class="cap">Wheels: target <i>(outline)</i> vs actual</div></div>
+        <div class="readouts">
+          <div class="ro"><label>Speed</label><b id="ro-speed">—</b><span>m/s</span></div>
+          <div class="ro"><label>Spin</label><b id="ro-spin">—</b><span>deg/s</span></div>
+          <div class="ro"><label>Ask fwd</label><b id="ro-ask">—</b><span></span></div>
+          <div class="ro"><label>Ask turn</label><b id="ro-turn">—</b><span></span></div>
+          <div class="ro"><label>Chair clock</label><b id="ro-ms">—</b><span>s</span></div>
+        </div>
+      </div>
+      <div class="strip"><div class="strip-title">What the seat asks <span class="key"><i class="k c1"></i>forward <i class="k c2"></i>turn</span></div><canvas id="ch-ask" height="120"></canvas></div>
+      <div class="strip"><div class="strip-title">Wheels, RPM <span class="key"><i class="k c3"></i>left <i class="k c4"></i>right <i class="k dash"></i>target</span></div><canvas id="ch-wheels" height="150"></canvas></div>
+    </div>
+    <div class="panel calls">
+      <div class="panel-head"><h2>Radio calls</h2><span class="hint">tap while it happens; keys 1–6, space = mark</span></div>
+      <div class="call-row" id="calls"></div>
+    </div>
+    <div class="job" id="job" hidden><div class="job-title" id="job-title"></div><pre id="job-lines"></pre></div>
+  </section>
+
+  <section class="col deck">
+    <div class="panel">
+      <div class="panel-head"><h2>On deck</h2><span class="hint">changes the AI has proposed: each one says what it does and how it should feel</span></div>
+      <div id="cards"><div class="empty">Nothing on deck yet. Tell the AI what you felt, and it will put a change here.</div></div>
+    </div>
+    <div class="panel">
+      <details id="library"><summary><h2>Build library</h2><span class="hint">ready-made builds, each explained</span></summary><div id="lib-cards"></div></details>
+    </div>
+  </section>
+
+  <section class="col feed">
+    <div class="panel feed-panel">
+      <div class="panel-head"><h2>History</h2>
+        <div class="filters" id="filters">
+          <button data-f="all" class="on">All</button><button data-f="talk">Talk</button><button data-f="act">Actions</button><button data-f="chair">Chair</button>
+        </div>
+      </div>
+      <div id="feed"></div>
+      <div class="composer">
+        <div class="quick" id="quick"></div>
+        <textarea id="text" rows="3" placeholder="What did it feel like? (Enter = note, Ctrl+Enter = send to AI)"></textarea>
+        <div class="compose-row">
+          <span class="pending" id="pending"></span>
+          <button id="btn-note">Note</button>
+          <button id="btn-send" class="primary">Send to AI ➜</button>
+        </div>
+      </div>
+    </div>
+  </section>
+</main>
+
+<dialog id="confirm">
+  <form method="dialog">
+    <h3 id="cf-title"></h3>
+    <p id="cf-body"></p>
+    <p class="risk" id="cf-risk" hidden></p>
+    <p class="fine">The AI is told the moment you press this, and the result goes in the history.</p>
+    <div class="cf-row"><button value="cancel">Cancel</button><button id="cf-alt" value="alt" hidden></button><button id="cf-go" value="go" class="primary"></button></div>
+  </form>
+</dialog>
+<script src="/app.js"></script>
+</body>
+</html>

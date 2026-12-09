@@ -1,18 +1,18 @@
 {
  "params": {
-  "accelPerAmp.0": 0.029999999999999995,
-  "accelPerAmp.1": 0.022,
-  "yawPerAmp.0": 0.15,
-  "yawPerAmp.1": 0.12000000000000001,
-  "side": 0.0,
-  "dragL": 2.0,
-  "dragR": 2.0,
-  "viscL": 0.02,
-  "viscR": 0.02,
-  "stictionAccel": 0.2,
-  "stictionYaw": 0.5,
-  "scrubYaw": 0.5,
-  "currentTau": 0.004000000000000002
+  "accelPerAmp.0": 0.04523173684033879,
+  "accelPerAmp.1": 0.029026161159655332,
+  "yawPerAmp.0": 0.34334708262234714,
+  "yawPerAmp.1": 0.14499086672243558,
+  "side": -0.03490171423890662,
+  "dragL": 4.214992590571588,
+  "dragR": 4.253803122619219,
+  "viscL": 0.01495091418986662,
+  "viscR": 0.0,
+  "stictionAccel": 0.16427311381199652,
+  "stictionYaw": 0.0,
+  "scrubYaw": 1.9962761950043924,
+  "currentTau": 0.0010209464822159215
  },
  "fixed": {
   "dutyPerRpm": 0.00384

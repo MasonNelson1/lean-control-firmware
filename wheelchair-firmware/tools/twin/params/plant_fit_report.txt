@@ -1,25 +1,25 @@
 Plant fit: simulated vs logged wheel speed (STATUS_1), 2.5 s windows started from the log.
-Parameters: {"accelPerAmp.0": 0.03, "accelPerAmp.1": 0.022, "yawPerAmp.0": 0.15, "yawPerAmp.1": 0.12, "side": 0.0, "dragL": 2.0, "dragR": 2.0, "viscL": 0.02, "viscR": 0.02, "stictionAccel": 0.2, "stictionYaw": 0.5, "scrubYaw": 0.5, "currentTau": 0.004}
+Parameters: {"accelPerAmp.0": 0.04523, "accelPerAmp.1": 0.02903, "yawPerAmp.0": 0.34335, "yawPerAmp.1": 0.14499, "side": -0.0349, "dragL": 4.21499, "dragR": 4.2538, "viscL": 0.01495, "viscR": 0.0, "stictionAccel": 0.16427, "stictionYaw": 0.0, "scrubYaw": 1.99628, "currentTau": 0.00102}
 
 TRAIN windows (fitted on)
   rider  class      windows  frames  RMS RPM  median |err|  p90 |err|  RMS under 15 RPM (frames)
-  Brian  cruise           1     238     1.57          0.61       2.69  -
-  Brian  other           19    4523     3.43          1.43       5.77    2.95 (2309)
-  Brian  pivot            4     952     5.85          2.81       9.91    6.08 (598)
-  Brian  reversal         1     238     3.53          2.03       5.91    3.53 (238)
-  Mason  cruise          39    9299     9.17          5.21      15.41    6.79 (15)
-  Mason  other           76   18110     4.30          0.56       6.23    2.84 (14141)
-  Mason  pivot           80   19093     7.01          2.89      11.27    5.88 (10432)
-  Mason  reversal         7    1670     5.00          2.71       8.40    5.26 (1193)
-  Mason  stop             8    1909     7.95          3.91      12.92    7.40 (684)
+  Brian  cruise           1     238     1.82          1.35       3.08  -
+  Brian  other           19    4523     3.34          1.37       5.58    2.82 (2309)
+  Brian  pivot            4     952     6.25          3.59      10.30    5.69 (598)
+  Brian  reversal         1     238     2.80          1.71       5.02    2.80 (238)
+  Mason  cruise          39    9299     6.81          4.00      11.31    7.61 (15)
+  Mason  other           76   18110     3.16          0.46       5.16    2.39 (14141)
+  Mason  pivot           80   19093     5.37          2.57       8.43    4.67 (10432)
+  Mason  reversal         7    1670     2.88          1.55       4.83    2.82 (1193)
+  Mason  stop             8    1909     8.09          3.36      11.84    4.68 (684)
 
 HELD-OUT windows (never fitted on: LEAN0022, odd Brian windows)
   rider  class      windows  frames  RMS RPM  median |err|  p90 |err|  RMS under 15 RPM (frames)
-  Brian  cruise           3     714     1.82          0.96       3.21  -
-  Brian  other           16    3810     4.75          2.61       7.64    3.70 (2154)
-  Brian  pivot            5    1191     7.99          3.55      12.83    6.79 (889)
-  Mason  cruise           1     238    11.94          5.28      13.24  -
-  Mason  other           23    5467     5.09          1.57       7.08    3.52 (3155)
-  Mason  pivot           13    3092     9.42          4.07      14.39    7.76 (1433)
-  Mason  reversal         3     714     4.58          2.68       7.24    4.76 (541)
-  Mason  stop             4     954     7.70          4.90      12.25    8.36 (412)
+  Brian  cruise           3     714     1.33          0.62       2.21  -
+  Brian  other           16    3810     4.56          2.41       7.33    3.52 (2154)
+  Brian  pivot            5    1191     7.20          3.39      11.04    5.96 (889)
+  Mason  cruise           1     238    10.00          5.62      13.70  -
+  Mason  other           23    5467     3.67          1.75       6.01    3.00 (3155)
+  Mason  pivot           13    3092     6.01          3.27       8.96    5.26 (1433)
+  Mason  reversal         3     714     3.87          2.09       6.56    3.21 (541)
+  Mason  stop             4     954     5.65          2.44       8.94    4.38 (412)

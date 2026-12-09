@@ -105,14 +105,22 @@ struct Params
     float maxBelievedYawRate = 6.0f;
 
     // ---- Back lean --------------------------------------------------------
-    // Inches behind neutral for a full back command. 1.0: stopped and leaning
+    // Inches behind neutral for the full back command. 1.0: stopped and leaning
     // back, Mason's CoP sat 0.55-0.76 in behind neutral (LEAN0022 19.1, 24.4,
-    // 31.8 s and the rest of that ride); the configured back reach is 1.35 in
-    // (fixes 3) and his calibrated peaks were higher only because a hold
-    // calibration counts the moment of throwing himself back. With the 0.25 in
-    // dead zone a 0.6 in back lean then asks for (0.6-0.25)/(1.0-0.25) = 0.47 of
-    // full, against 0.05-0.13 logged. Knob: "still slow to back up".
+    // 31.8 s and the rest of that ride); the back reach in force was 1.59 in
+    // (the 1.35 of fixes 3 was lost at a power-off and never ridden; session
+    // write-up on charles/session-writeup-1208), so the old square law turned
+    // his lean into 0.05-0.13 of full. Knob: "still slow to back up".
     float backFullIn = 1.0f;
+    // The full back command, as a fraction of full speed. Nothing downstream
+    // caps reverse: a logged -0.10 asked for 15 wheel RPM, so -1 is about
+    // 150 RPM, 4.8 m/s. 0.35 is 1.7 m/s, the top of the hand-pulled reverse
+    // (0.8-1.7 m/s, README-2026-12-08). Mason's 0.55-0.76 in leans then ask for
+    // 0.14-0.24 of full, 0.7-1.2 m/s; the hand target is 0.5 m/s within 0.2 s
+    // of stopping, and the replay on charles/lean-replay put a straight line at
+    // 0.82 m/s at that moment. Knob: "still slow to back up" (raise), "backs up
+    // too fast" (lower).
+    float backMaxCommand = 0.35f;
     // Straight line below neutral (exponent 1.0). Fixes 5 chose 1.2 to keep
     // the first tenth gentle; here the standstill gate does that job.
     float backExponent = 1.0f;
@@ -178,17 +186,17 @@ struct Params
     // 37 real starts did. 0.30 turn: the same 10% on the wheels after the
     // stopped turn authority (0.45) and the reference knob (0.75), 0.10 / 0.34.
     // Knob: "moves when I shoot".
-    // Back asks get their own threshold, 0.30 of full (about 0.48 in behind
-    // neutral with the back line). In the game (LEAN0003) and LEAN0019/24, the
+    // Back asks get their own threshold, 0.105 of full: 0.30 of the back line's
+    // span, about 0.48 in behind neutral. In the game (LEAN0003) and LEAN0019/24, the
     // back leans the old 10% gate stopped were of two kinds: held 1.1-3.2 s at
     // 0.64-0.94 in with the chair creeping back (seven: real back-up attempts the
     // old square law answered with 0.05-0.10), and brief, 0.1-0.7 s at 0.43-0.60
-    // in (five: body movement, or a change of mind). 0.30 lets all seven through
+    // in (five: body movement, or a change of mind). 0.48 in lets all seven through
     // the moment they pass 0.48 in and stops three of the five.
     uint32_t stillMs = 300;
     float stillRpm = 3.0f;
     float startSpeed = 0.10f;
-    float startBack = 0.30f;
+    float startBack = 0.105f;
     float startTurn = 0.30f;
 };
 
@@ -397,7 +405,7 @@ public:
         if (!(inchesBehindDead > 0.0f) || !(span > 0.0f))
             return 0.0f;
         const float f = clampf(inchesBehindDead / span, 0.0f, 1.0f);
-        return -(p.backExponent == 1.0f ? f : std::pow(f, p.backExponent));
+        return -p.backMaxCommand * (p.backExponent == 1.0f ? f : std::pow(f, p.backExponent));
     }
 
     // Step 3, after shaping: the standstill gate. speed and turn are the shaped

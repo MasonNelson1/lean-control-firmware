@@ -261,7 +261,7 @@ namespace
         e.gate(s, t, DtMs, still);
         assert(t == 0.0f);
         // Back asks have their own, higher start (brief back sways at rest).
-        s = -0.25f, t = 0.0f;
+        s = -0.09f, t = 0.0f;
         e.gate(s, t, DtMs, still);
         assert(s == 0.0f && e.state() == State::Still);
         // A real ask goes through on the same tick, untouched.
@@ -306,9 +306,10 @@ namespace
         assert(near(e.sideForwardShift(5.0f, 0.0f), 0.8f));
         assert(near(e.sideForwardShift(2.5f, 1.75f), 0.2625f));
         assert(e.sideForwardShift(2.5f, 2.6f) == 0.0f);
-        // Mason's back lean, 0.6 in behind neutral, 0.25 dead zone: 0.47 of full.
-        assert(near(e.backCommand(0.35f, 0.25f), -0.35f / 0.75f));
-        assert(e.backCommand(0.0f, 0.25f) == 0.0f && e.backCommand(5.0f, 0.25f) == -1.0f);
+        // Mason's back lean, 0.6 in behind neutral, 0.25 dead zone: 0.47 of the
+        // back line, 0.16 of full (0.8 m/s).
+        assert(near(e.backCommand(0.35f, 0.25f), -0.35f * 0.35f / 0.75f));
+        assert(e.backCommand(0.0f, 0.25f) == 0.0f && near(e.backCommand(5.0f, 0.25f), -0.35f));
     }
 
     // ---- Through LeanDriveMode --------------------------------------------------
@@ -427,10 +428,10 @@ namespace
         }
         const float dy = on.getCentreOfPressure().at.y - on.getNeutral().at.y;
         const float oldSpeed = off.getTelemetry().speed, newSpeed = on.getTelemetry().speed;
-        std::printf("  back lean %.2f in: old %.3f, estimator %.3f\n", dy, oldSpeed, newSpeed);
+        std::fprintf(stderr, "  back lean %.2f in: old %.3f, estimator %.3f\n", dy, oldSpeed, newSpeed);
         assert(dy < -0.4f);
-        assert(newSpeed < oldSpeed - 0.1f);
-        assert(near(newSpeed, on.getIntent().params.backFullIn > 0 ? -std::fmin((-dy - 0.25f) / 0.75f, 1.0f) : 0, 0.02f));
+        assert(newSpeed < oldSpeed);
+        assert(near(newSpeed, -0.35f * std::fmin((-dy - 0.25f) / 0.75f, 1.0f), 0.01f));
     }
 } // namespace
 

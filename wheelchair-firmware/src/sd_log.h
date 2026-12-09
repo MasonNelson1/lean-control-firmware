@@ -272,7 +272,10 @@ inline bool keepLine(const char *line, size_t length)
     if (starts("DBG "))
         return starts("DBG EVT ") || starts("DBG VFAULT ") || starts("DBG SYS ") || starts("DBG BATT ") ||
                starts("DBG SD ") || starts("DBG BOOT ") || starts("DBG REGEN ") || starts("DBG BENCH ") ||
-               starts("DBG VWRITE ") || starts("DBG VAPPLY ");
+               starts("DBG VWRITE ") || starts("DBG VAPPLY ") ||
+               // Rider intent estimator, 20 Hz, about 1 kB/s; printed only with
+               // common::LEAN_INTENT_ESTIMATOR on (lean_intent.h), so off it costs nothing.
+               starts("DBG INT ");
     // Plain messages ("Mode: LEAN", "Knobs: ...", "Empty plate re-zeroed"): rare,
     // and written for people. Not the 1 Hz gains dump.
     return !starts("DYNAMIC_GAINS");

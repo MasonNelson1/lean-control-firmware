@@ -49,7 +49,7 @@ int main(int argc, char **argv)
         return 2;
     }
     std::map<std::string, float> opt = {
-        {"fwd", 1.7f}, {"back", 1.65f}, {"side", 1.9f}, {"speedexp", 2.0f}, {"turnexp", 1.5f}, {"dead", 0.25f},
+        {"fwd", 1.7f}, {"back", 1.59f}, {"side", 1.9f}, {"speedexp", 2.0f}, {"turnexp", 1.5f}, {"dead", 0.25f},
         {"circ", 74.75f * 0.0254f},
     };
     intent::Estimator est;

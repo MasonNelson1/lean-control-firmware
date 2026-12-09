@@ -12,10 +12,13 @@ key=value overrides the reach and curve in force (fwd, back, side, speedexp,
 turnexp, dead) or the rider model (gfwd, glat, gyaw, hz, zeta, backfull,
 sideslope, startspeed, holdtau).
 
-The reach and curves were not logged; the defaults (forward 1.7 in, back 1.65,
-side 1.9, exponents 2 and 1.5, dead zone 0.25) are what reproduces the logged
-speed and turn columns of LEAN0003/15/18/22/24 at steady speed (mean squared
-error under 0.005).
+The reach and curves were not logged; the defaults (forward 1.7 in, back 1.59,
+side 1.9, exponents 2 and 1.5, dead zone 0.25) reproduce the logged speed and
+turn columns of LEAN0003/15/18/22/24 at steady speed (fitted back reach
+1.60-1.65, mean squared error under 0.005; 1.59 is the back reach the
+2026-12-08 session write-up found in force on every LEAN0022/24 ride).
+The branch charles/lean-replay has a general replay tool (tools/lean_replay.py)
+that links the whole firmware lean path; this one only adds the estimator.
 
 OPEN LOOP: the chair's motion in each log is what the firmware's own commands
 produced, and the rider reacted to that chair. The numbers say what the

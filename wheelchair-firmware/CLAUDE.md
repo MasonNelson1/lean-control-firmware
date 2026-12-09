@@ -13,3 +13,4 @@ the code; the docs can be stale.
 - PCB (KiCad, plain text): `../pcb/`, see its README.
 - Meeting history and decisions: `../notes/` (`2026-11-21-summary.md` for the short version, `2026-11-21-meeting-detailed.md` for every decision and number). Session telemetry: `logs/sessions/`. Every Claude Code session (how decisions were reached): `../notes/claude-sessions/`.
 - Live chair setup (Bluetooth telemetry, tools, upload rules, experiments): `building-with-charles.md`.
+- **New rider in the chair:** `docs/TUNING-ROUTINE.md`, run from the dashboard's Rider tuning page; `node debugViewer/tuning-replay.cjs <log>` scores a tap log the same way.

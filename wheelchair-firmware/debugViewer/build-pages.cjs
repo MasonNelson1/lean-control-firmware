@@ -10,7 +10,7 @@ const assets = [
   'assets/lean-full.svg', 'assets/lean-wheelchair.svg',
   'vendor/fflate-0.8.3.js', 'vendor/fflate-LICENSE.txt', 'profile-files.js',
   'config-protocol.js', 'pid-preview.js', 'plate-view.js', 'vesc-conf-layout.js', 'vesc-panel.js',
-  'configuration.js', 'bluetooth.js'
+  'configuration.js', 'tuning-score.js', 'tuning.js', 'bluetooth.js'
 ];
 function build(output = path.join(__dirname, 'dist')) {
   const destination = path.resolve(output);

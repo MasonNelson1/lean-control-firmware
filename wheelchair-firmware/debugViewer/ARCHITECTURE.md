@@ -51,6 +51,17 @@ never automatically retried because a missing acknowledgement does not prove
 that the operation failed to execute.
 
 
+The Rider tuning page (`tuning.js`, scores in `tuning-score.js`, routine in
+`../docs/TUNING-ROUTINE.md`) is the one exception to "never retry a mutation":
+a Set whose reply is lost is followed by a Read of the same field, and the Set
+is sent again only when the chair does not hold the new value (at most six
+tries); a status reply (refused) ends it at once. It sends only while fresh
+telemetry says DISARM (the firmware itself also accepts Set in LEAN), follows
+every acknowledged Set with a read-back and a Save, never sends 110 or 111, and
+shares the configuration link's single request slot with the Configuration
+page (it waits while that page has a request out). It receives rows and DBG
+lines through `window.tuningRow`/`tuningLine` hooks in `bluetooth.js`.
+
 The firmware requires Disarm for active configuration writes and profile uploads.
 The browser can edit drafts, stage defaults, and load onboard profiles in every
 mode. On connection the browser queries only the profile catalog. An explicit

@@ -121,6 +121,7 @@ function showDisconnected(message) {
 function renderBluetooth() {
   const stale = !bluetoothRows.length || performance.now() - bluetoothLastRowAt > 2000;
   window.configurationModeChanged?.(stale ? null : bluetoothRows.at(-1).mode);
+  window.tuningMode?.(stale ? null : bluetoothRows.at(-1).mode); // the Rider tuning page (tuning.js)
   if (connectionMode === 'bluetooth') applyTelemetry(bluetoothRows, stale, 'Bluetooth');
 }
 
@@ -147,6 +148,7 @@ async function readBluetooth(port) {
       if (bluetoothRows.length && row.time_ms < bluetoothRows.at(-1).time_ms) bluetoothRows = [];
       bluetoothRows.push(row);
       bluetoothLastRowAt = performance.now();
+      window.tuningRow?.(row);
       while (bluetoothRows.length > 13000 || row.time_ms - bluetoothRows[0].time_ms > 60000) bluetoothRows.shift();
     } else if (line.trim() && !line.trimStart().startsWith('time_ms')) {
       // CSV rejected by the parser is telemetry, not a human status message.
@@ -159,7 +161,7 @@ async function readBluetooth(port) {
       // DBG lines are debug status for log taps, not for the console. The layout,
       // neutral zone and centre of pressure among them feed the plate view.
       // The VESC lines feed the read-only VESC panel.
-      else if (line.startsWith('DBG ')) { if (connectionMode === 'bluetooth') { plateLine(line); if (typeof vescLine === 'function') vescLine(line); } }
+      else if (line.startsWith('DBG ')) { if (connectionMode === 'bluetooth') { plateLine(line); if (typeof vescLine === 'function') vescLine(line); window.tuningLine?.(line); } }
       else appendConsole(line);
     }
   }, frame => window.configLink?.receive(frame),

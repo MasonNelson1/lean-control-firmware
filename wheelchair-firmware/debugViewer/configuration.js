@@ -811,11 +811,15 @@
     byId('config-page').hidden = !configPage;
     const vescPage = byId('vesc-page');
     if (vescPage) vescPage.hidden = page !== 'vesc';
+    const tuningPage = byId('tuning-page');
+    if (tuningPage) tuningPage.hidden = page !== 'tuning';
     for (const item of document.querySelectorAll('[data-page]')) {
       if (item.dataset.page === page) item.setAttribute('aria-current', 'page');
       else item.removeAttribute('aria-current');
     }
-    if (page === 'telemetry' || page === 'vesc') {
+    if (page === 'tuning') {
+      window.tuningShown?.();
+    } else if (page === 'telemetry' || page === 'vesc') {
       if (page === 'telemetry') {
         graphs();
         sensors(lastRow);
@@ -832,6 +836,7 @@
   // Discard device-specific schema and drafts before discovering the new source.
   window.configurationConnectionChanged = port => {
     const closing = link.attach(port);
+    window.tuningConnectionChanged?.(port);
     groups.clear();
     fields.clear();
     drafts.clear();
@@ -848,6 +853,15 @@
     return closing;
   };
 
+  // The Rider tuning page (tuning.js) uses the discovered schema when there is
+  // one, and reports what it wrote so these pages do not show a stale value.
+  window.configurationField = id => loaded ? fields.get(id) || null : null;
+  window.configurationNoteValue = (id, value) => {
+    const field = fields.get(id);
+    if (!field) return;
+    field.value = value;
+    if (!drafts.has(id) && (page === 'configuration' || page === 'advanced') && !busy) render();
+  };
   window.configurationModeChanged = mode => {
     const nextCanWrite = mode === 'DISARM';
     if (canWrite === nextCanWrite) return;

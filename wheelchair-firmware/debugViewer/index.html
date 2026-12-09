@@ -829,6 +829,28 @@
     .vesc-settings tr.group th { background: #f5f7fa; font-size: 12px; color: #5d6a79 }
     .vesc-settings tr.differs td { background: #fff8e6 }
     #vesc-filter { min-width: 200px }
+    .tuning-page #tuning-body { padding: 0 22px 22px }
+    .tuning-nav { margin: 4px 0 14px; flex-wrap: wrap }
+    .tuning-cols { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 20px }
+    @media (max-width: 1000px) { .tuning-cols { grid-template-columns: 1fr } }
+    .tuning-ready { font-size: 17px; font-weight: 700; padding: 12px 14px; border-radius: 10px; margin-bottom: 12px }
+    .tuning-ready.ready { background: #e3f6ee; color: #0d5a3e; border: 2px solid #22a280 }
+    .tuning-ready.not-ready { background: #fff1e0; color: #7a4300; border: 2px solid #cc9244 }
+    .tuning-what dt { font-weight: 700; margin-top: 8px }
+    .tuning-what dd { margin: 2px 0 0; font-size: 15px }
+    .tuning-rule { font-size: 13px; color: #5d6a79 }
+    .tuning-setting-row { display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: center; padding: 8px 0; border-top: 1px solid #eef1f5 }
+    .tuning-setting-row label { font-weight: 600; display: flex; gap: 8px; align-items: center }
+    .tuning-setting-row input { font-size: 16px; padding: 4px 6px }
+    .tuning-meta { font-size: 12px; color: #6b7685 }
+    .tuning-warn, .tuning-guard.bad, td.bad { color: #a33a00; font-weight: 600 }
+    .tuning-headline strong { font-size: 34px; font-variant-numeric: tabular-nums }
+    .tuning-details dt { font-size: 12px; color: #6b7685; margin-top: 6px }
+    .tuning-details dd { margin: 0; font-variant-numeric: tabular-nums }
+    .tuning-history { border-collapse: collapse; width: 100%; font-size: 13px; font-variant-numeric: tabular-nums }
+    .tuning-history th, .tuning-history td { text-align: left; padding: 4px 6px; border-bottom: 1px solid #eef1f5 }
+    .tuning-rider { margin-top: 22px }
+    .tuning-log { font-size: 12px; max-height: 160px; overflow: auto; background: #f5f7fa; color: #253345; padding: 8px; white-space: pre-wrap }
   </style>
 </head>
 
@@ -839,6 +861,7 @@
       <button type="button" data-page="configuration">Configuration</button>
       <button type="button" data-page="advanced">Advanced Configuration</button>
       <button type="button" data-page="vesc">VESC settings</button>
+      <button type="button" data-page="tuning">Rider tuning</button>
     </nav>
     <div class="dashboard-content">
       <header>
@@ -989,6 +1012,16 @@
               differences</label></div>
         </div>
         <div id="vesc-settings" class="vesc-settings-wrap"></div>
+      </section>
+      <section id="tuning-page" class="panel tuning-page" hidden aria-labelledby="tuning-heading">
+        <div class="panelhead">
+          <div>
+            <h2 id="tuning-heading">Rider tuning</h2>
+            <div class="sub">The routine in docs/TUNING-ROUTINE.md, one setting per step. Settings change only in DISARM;
+              every change is retried until the chair acknowledges or refuses it, read back and saved. Never touches the regen limit (111).</div>
+          </div>
+        </div>
+        <div id="tuning-body"></div>
       </section>
       <section id="config-page" class="panel configuration" hidden aria-labelledby="config-heading">
         <header>
@@ -1317,6 +1350,8 @@
   <script src="./config-protocol.js"></script>
   <script src="./pid-preview.js"></script>
   <script src="./configuration.js"></script>
+  <script src="./tuning-score.js"></script>
+  <script src="./tuning.js"></script>
   <script src="./bluetooth.js"></script>
 </body>
 

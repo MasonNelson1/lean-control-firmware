@@ -1,12 +1,17 @@
 // Browser-test-only device. Never include this file in the deployment artifact.
-module.exports = async function mockSerial(page) {
-  await page.addInitScript(() => {
-    let controller, dirty = false;
+// options.extraFields: more f32 settings ({id, value}) the device answers Read/Set
+// for (not discovered); options.loseSetReplies: that many Set replies are lost
+// after the value is applied, as the HC-06 link does.
+module.exports = async function mockSerial(page, options = {}) {
+  await page.addInitScript(options => {
+    let controller, dirty = false, loseSetReplies = options.loseSetReplies || 0;
     const fields = [
       {id: 10, group: 1, type: 1, name: 'Front gain', min: .01, max: 100, default: 2, value: 2},
       {id: 30, group: 1, type: 13, editor: 1, name: 'Response curve', default: [.21, .09], value: [.21, .09]},
       {id: 60, group: 2, type: 4, name: 'Left VESC ID', min: 0, max: 253, default: 1, value: 1}
     ];
+    const extra = (options.extraFields || []).map(f => ({group: 1, type: 1, name: 'Extra ' + f.id, min: 0, max: 10, default: f.value, ...f}));
+    window.serialTestValue = id => [...fields, ...extra].find(f => f.id === id)?.value;
     let saved = fields.map(f => structuredClone(f.value));
     window.serialTestCommands = [];
     const profiles = Array(7).fill(null);
@@ -28,7 +33,7 @@ module.exports = async function mockSerial(page) {
           const command = raw[3], body = raw.subarray(4, -2), id = body.length >= 2 ? body[0] | body[1] << 8 : 0;
           window.serialTestCommands.push(command);
           let content = [], status = 0;
-          const field = fields.find(f => f.id === id);
+          const field = [...fields, ...extra].find(f => f.id === id);
           if (command === 1) content = [...u16(2), ...u16(fields.length)];
           else if (command === 2) content = [...u16(id + 1), ...u16(0), id === 1 ? 1 : 0,
             ...text(id === 0 ? 'Sensor gains' : 'Motor configuration')];
@@ -40,13 +45,14 @@ module.exports = async function mockSerial(page) {
               ...text('Knee output'), ...f32(f.default[1]), ...f32(.001), ...f32(.999));
             else content.push(...valueBytes(f, f.default), ...valueBytes(f, f.min), ...valueBytes(f, f.max));
             content.push(...valueBytes(f));
-          } else if (command === 4) content = valueBytes(field);
+          } else if (command === 4) { if (field) content = valueBytes(field); else status = 3; }
           else if (command === 5) {
             const reader = new ConfigWire.Reader(body.subarray(2));
             if (field.type === 13) { reader.u8(); field.value = [reader.get(1), reader.get(1)]; }
             else field.value = reader.get(field.type);
             dirty = true;
             content = valueBytes(field);
+            if (loseSetReplies > 0) { loseSetReplies--; return; }
           } else if (command === 6) { saved = fields.map(f => structuredClone(f.value)); dirty = false; }
           else if (command === 7) { fields.forEach((f, i) => { f.value = structuredClone(saved[i]); }); dirty = false; }
           else if (command === 8) { fields.filter(f => !id || f.group === id).forEach(f => { f.value = structuredClone(f.default); }); dirty = true; }
@@ -68,5 +74,5 @@ module.exports = async function mockSerial(page) {
       async close() {}
     };
     Object.defineProperty(navigator, 'serial', {configurable: true, value: {requestPort: async () => port}});
-  });
+  }, options);
 };

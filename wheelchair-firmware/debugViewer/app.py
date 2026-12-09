@@ -218,6 +218,10 @@ async def pid_preview_script(): return FileResponse(ROOT/'pid-preview.js', media
 async def plate_view_script(): return FileResponse(ROOT/'plate-view.js', media_type='text/javascript')
 @app.get('/vesc-panel.js')
 async def vesc_panel_script(): return FileResponse(ROOT/'vesc-panel.js', media_type='text/javascript')
+@app.get('/tuning-score.js')
+async def tuning_score_script(): return FileResponse(ROOT/'tuning-score.js', media_type='text/javascript')
+@app.get('/tuning.js')
+async def tuning_script(): return FileResponse(ROOT/'tuning.js', media_type='text/javascript')
 @app.get('/vesc-conf-layout.js')
 async def vesc_conf_layout_script(): return FileResponse(ROOT/'vesc-conf-layout.js', media_type='text/javascript')
 

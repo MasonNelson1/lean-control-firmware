@@ -8,6 +8,8 @@ namespace common {
 // one before; flash the next rung by changing this one number. Settings the chair
 // stores follow it too: the tuning store's generation and the saved-settings seed
 // in main.cpp are keyed on it, so every rung reaches the chair on its first boot.
+// The save fix (known issue 1, main.cpp saveSettingsToActiveProfile) is in every
+// rung, rung 0 included: without it no flash-seeded value survives a power-off.
 //  0  as ridden on 2026-12-08 (build d655fff7, measured from the SD logs)
 //  1  fixes 4 + 5: forward command smoothed in a far side lean; reverse curve 1.2
 //  2  pivot lead limit 30 (fixes 6) + pivot drift gain 10

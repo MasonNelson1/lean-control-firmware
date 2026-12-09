@@ -156,8 +156,10 @@ static void logStopGuard(int side, float measured, float command, uint32_t now)
 static leantargets::TurnSmoother turnSmoother;
 
 // Ride log on the microSD card in the Teensy's own slot (sd_log.h, 2026-12-05:
-// Bluetooth lost whole rides). LOG ONLY. false = the card is never touched and
-// nothing is buffered; DBG SD then says st=off. Nothing else changes either way.
+// Bluetooth lost whole rides). LOG ONLY. false = the card is never touched,
+// nothing is buffered and the card thread is not started; DBG SD then says
+// st=off. (The TeensyThreads library is linked either way: its 1 kHz GPT1 tick
+// then runs with nothing to switch to.)
 constexpr bool SD_LOG_ENABLED = true;
 // For that log only, nothing in the firmware reads it: the pivot weight (0..1)
 // leantargets::shape gave on the last RPM-drive tick, 0 on a tick without one.
@@ -654,8 +656,8 @@ void setup()
     attachInterrupt(digitalPinToInterrupt(PIN_DISARM_BUTTON), onButtonChange<btnguard::Disarm, PIN_DISARM_BUTTON>, CHANGE);
     attachInterrupt(digitalPinToInterrupt(PIN_CAL_BUTTON), onButtonChange<btnguard::Cal, PIN_CAL_BUTTON>, CHANGE);
 
-    // The SD card: mount it and open this boot's log file. The only place the
-    // card may take its time (sd_store.h); before the CAN bus starts filling.
+    // The SD card log: starts its thread, which mounts the card and opens this
+    // boot's file on its own time (sd_store.h). Nothing here waits for the card.
     sdstore::begin(BUILD_STAMP, SD_LOG_ENABLED);
 
     // motors
@@ -1607,7 +1609,7 @@ static void publishTelemetry()
     case 18:
     {
         // DBG SD: the card log's health (sd_store.h statusLine).
-        char line[200];
+        char line[400];
         if (sdstore::statusLine(line, sizeof(line), now))
             telemetry::Telemetry::logf("%s", line);
         break;
@@ -1662,11 +1664,11 @@ static void publishTelemetry()
 
 // The SD card log, every loop (sd_log.h). A sample of what is already in RAM
 // goes into the log's buffer about 50 times a second; then the card layer gets
-// its turn, with what the chair is doing, so it can tell whether the card may
-// be touched at all (sdlog::mayWrite: DISARM, wheels stopped, nothing braking).
-// Called last in loop(): a control tick that was due has just gone out. Reads
-// only; the one thing it changes outside the log is the USB serial input, which
-// nothing else reads (the SD commands, sd_store.cpp).
+// its turn, with what the chair is doing (sdlog::quietMoment: when the laptop
+// may fetch files). It never waits for the card: the card has its own thread
+// (sd_store.cpp). Called last in loop(). Reads only; the one thing it changes
+// outside the log is the USB serial input, which nothing else reads (the SD
+// commands, sd_store.cpp).
 static void updateSdLog()
 {
     const uint32_t now = millis();

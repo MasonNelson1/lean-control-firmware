@@ -107,8 +107,13 @@ class Chair:
     def _refused(line):
         why = line.decode("ascii", "replace")
         hints = {"not-disarmed-and-stopped": "the chair must be in DISARM and standing still",
-                 "no-card": "the chair found no SD card when it was switched on",
+                 "no-card": "the chair finds no SD card (it keeps trying: wait a minute, or power-cycle)",
                  "bad-format": "the card is not FAT32/exFAT formatted",
+                 "starting": "the chair is still mounting the card: try again in a few seconds",
+                 "write-error": "the card failed and is being mounted again: try again in a minute",
+                 "stalled": "the card stopped answering and is being mounted again: try again in a minute",
+                 "hung": "the card stopped answering and is being mounted again: try again in a minute",
+                 "card": "the chair's card thread did not answer",
                  "off": "SD logging is switched off in this firmware (SD_LOG_ENABLED)",
                  "aborted": "the chair left DISARM or started to roll",
                  "busy": "another transfer is still running"}

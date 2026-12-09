@@ -1,23 +1,21 @@
 #pragma once
 
 // The SD card itself, for the ride log (sd_log.h has the format, the RAM buffer
-// and the rules; this is only the part that talks to the card and to the USB
-// port). LOG ONLY.
+// and the writer; sd_logger.h what the card thread does). LOG ONLY.
 //
-// When the card is touched:
-//   - begin(), once, from setup(): mount, cut the previous boot's file to its
-//     real length, pre-allocate and open this boot's file. Blocking, and that
-//     is fine there: nothing is being driven yet.
-//   - service(), every loop pass: at most ONE card operation, and only when
-//     sdlog::mayWrite() allows it: DISARM, both wheels stopped, the safety
-//     brake not holding, no bench run. Never in LEAN, REMOTE or ASSIST, standing
-//     still or not (sd_log.h mayTouchCard says why). Normally that is one
-//     512-byte sector handed to a card that has just said it is not busy.
-//   - the USB commands (list, fetch, delete), under the same rule
-//     (sdlog::mayTransfer()), a slice per loop pass.
-// Any failure (no card, no room, a write error, a card call that stalls) ends
-// logging until the next power-on. Nothing is retried, and driving is not told.
-// A card put in after power-on is not noticed: switch the chair off and on.
+// The control loop (main.cpp) never touches the card. It calls:
+//   - begin(), once, from setup(): starts the card thread. Nothing else; the
+//     card is mounted by that thread.
+//   - add() / addLine(): a record into the RAM buffer (a copy with interrupts
+//     off, microseconds).
+//   - service(), every loop pass: passes on whether this is a quiet moment,
+//     reads USB commands, forwards the card thread's replies to USB, prints its
+//     DBG EVT lines, and restarts the thread if a card call never comes back.
+//     It never waits for the thread.
+//   - statusLine(): the once-a-second DBG SD line, from a copy of the thread's
+//     counters.
+// Every card call is made by the card thread (sd_store.cpp, top: why that keeps
+// the control loop's timing whatever the card does).
 
 #include "sd_log.h"
 
@@ -29,13 +27,16 @@ void begin(uint32_t buildStamp, bool enabled);
 void add(const sdlog::Sample &sample);
 // A telemetry text line (telemetry::Telemetry::setSink); kept if sdlog::keepLine() says so.
 void addLine(const char *line, size_t length);
-// Every loop pass.
+// Every loop pass. Never waits for the card.
 void service(uint32_t nowMs, const sdlog::Motion &motion);
 // The once-a-second line:
-//   DBG SD <ms> st=<ok|no-card|bad-format|no-space|full|write-error|stalled|off> file=<number, 0 none>
-//          kb=<written to this file> buf=<bytes waiting in RAM> peak=<most this second>
-//          drop=<records>/<bytes dropped since boot, RAM buffer full> wr=<sectors written since boot>
-//          maxUs=<slowest sector write since boot> slow=<writes over 2 ms> cmtUs=<slowest commit>
-//          err=<SdFat card error code> openMs=<time the card took in setup()>
+//   DBG SD <ms> st=<state, sdlog::stateName> file=<number, 0 none> kb=<written to this file>
+//          buf=<bytes waiting in RAM> peak=<most this second> drop=<records>/<bytes dropped since boot, RAM full>
+//          wr=<sectors written since boot> maxUs=<slowest sector write> slow=<writes over 2 ms>
+//          cmtUs=<slowest commit> err=<SdFat card error code> openMs=<the last mount-and-open>
+//          age=<ms since the last sector write, -1 none> cmt=<ms since the last commit, -1 none>
+//          totKb=<kB written since boot> stall=<card calls over 100 ms> errs=<failures since boot>
+//          last=<the last failure, ok = none> mounts=<since boot> del=<old logs deleted for room>
+//          hung=<card thread restarts>
 size_t statusLine(char *out, size_t size, uint32_t nowMs);
 } // namespace sdstore

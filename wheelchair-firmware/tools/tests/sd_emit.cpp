@@ -111,8 +111,14 @@ int main(int argc, char **argv)
     uint32_t now = 100000;
     while (ring->pending())
     {
-        now += FlushMs; // the chair stands still: every pass may write, part sectors too
-        if (writer.next(now, true, false, false, *ring) != Writer::Step::Write)
+        now += PartialMs; // every pass may write, part sectors too
+        Writer::Step step = writer.next(now, false, *ring);
+        if (step == Writer::Step::Commit)
+        {
+            writer.committed(true, 5, now);
+            step = writer.next(now, false, *ring);
+        }
+        if (step != Writer::Step::Write)
             return 1;
         fwrite(writer.sector(*ring), 1, SectorSize, out);
         writer.wrote(true, 5, now);

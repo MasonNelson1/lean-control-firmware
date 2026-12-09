@@ -2,196 +2,314 @@
 
 #include <Arduino.h>
 #include <SdFat.h>
+#include <TeensyThreads.h>
+#include <atomic>
 #include <cstdarg>
 #include <cstdio>
 
+#include "sd_logger.h"
 #include "telemetry/Telemetry.h"
 
-// See sd_store.h for when the card is touched, sd_log.h for everything else.
+// See sd_store.h for the calls the control loop makes, sd_logger.h for what
+// the card thread does, sd_log.h for the format.
 //
-// What the write path costs, from the library source (SdFat 2.1.2 as shipped
-// with the Teensy core, SdCard/SdioTeensy.cpp, FIFO_SDIO mode):
-//   - SdioCard::isBusy() only reads controller registers.
-//   - SdioCard::writeSector() to the sector after the last one written, on a
-//     card that is not busy, copies 512 bytes into the controller's FIFO and
-//     returns; the controller sends them on its own. The first sector after a
-//     pause also sends two commands (CMD13, CMD25). The library's own
-//     TeensySdioLogger example gives 11 µs for that first sector and 5 µs for
-//     the rest on a Teensy 4.1.
-//   - Every wait inside the driver gives up after BUSY_TIMEOUT_MICROS = 1 s
-//     (SdioTeensy.cpp:36, waitTimeout :615, yieldTimeout :593), and it cannot
-//     be lowered from here. One call can go through several of them:
-//       writeSector() :1030  waitTransferComplete (1 s); if the stream is not
-//                            open at this sector, syncDevice (CMD12: 2 waits,
-//                            then DAT0 busy: 1 s) and writeStart :1097 (the
-//                            CMD13 poll: 1 s, which a card that has been pulled
-//                            out takes in full; then CMD25: 2 waits);
-//       writeData() :1004    the FIFO wait (1 s), then eight loops on the
-//                            FIFO flag with NO timeout (:1019).
-//       syncDevice() :989    waitTransferComplete (1 s), CMD12 (2 waits), DAT0
-//                            busy (1 s): the commit.
-//     So the ceiling for one call is several seconds, and none at all if the
-//     SD controller's FIFO flag never comes up. That is why the card is only
-//     touched in DISARM with the wheels stopped (sdlog::mayTouchCard), and each
-//     call is timed: a write over 100 ms (sdlog::StallUs) or a commit over
-//     200 ms (sdlog::CommitStallUs) ends logging for this boot, and the slowest
-//     so far are in DBG SD maxUs= and cmtUs=. Not timed: begin(), the next
-//     file when one fills, and the calls a USB command makes.
-// The file is pre-allocated and written by sector number, past the file system,
-// so a write never reads or updates the card's allocation table.
+// ---------------------------------------------------------------- why a thread
+// A card call cannot be bounded from outside the SdFat driver (SdFat 2.1.2 as
+// shipped with the Teensy core, SdCard/SdioTeensy.cpp, FIFO_SDIO mode): every
+// wait in it is its own BUSY_TIMEOUT_MICROS = 1 s (:36, waitTimeout :615,
+// yieldTimeout :593), one writeSector() can go through several (:1030:
+// waitTransferComplete, syncDevice = CMD12 + DAT0 busy, writeStart's CMD13 poll,
+// CMD25), and writeData() (:1004) loops on the FIFO flag with no timeout at all
+// (:1019). A card doing housekeeping, a worn card or one pulled out mid-write
+// can therefore hold a call for seconds, or for good. Made from loop(), that
+// stops the 5 ms control tick: past 250 ms the VESCs brake both wheels at 5 A
+// on their own timeout and the rider's lean and the DISARM button go unread.
 //
-// NOT MEASURED ON THE CHAIR YET (written without the hardware): the real write
-// times, how long begin() takes, and the USB transfer rate.
+// So the control loop never makes a card call. Every one is made from a second
+// thread (TeensyThreads, shipped with the Teensy core), and the TeensyThreads
+// scheduler takes the processor back from it on a hardware timer, whatever it
+// is doing:
+//   - GPT1 interrupts every TickUs = 100 µs, at priority 255 (the lowest, so
+//     it never delays another interrupt; TeensyThreads.cpp gtp1_init).
+//   - The control loop (thread 0) runs MainTicks = 10 ticks (1 ms), then the
+//     card thread gets ONE tick (setDefaultTimeSlice(1): it is switched out at
+//     the next timer interrupt, <= 100 µs), or less if it has nothing to do
+//     (threads.yield()). The switch saves r4-r11, s0-s31, FPSCR.
+//   - The SDIO driver never turns interrupts off for long (one noInterrupts()
+//     around two register writes, SdioTeensy.cpp :848), so the timer cannot be
+//     held off.
+// WORST CASE for the control loop, whatever the card does: it is paused for at
+// most one tick (100 µs, plus the two context switches, about 1 µs) once per
+// millisecond, i.e. about 9% of the processor while the card thread is busy,
+// nothing while it is idle. A 5 ms control tick can start up to about 0.1 ms
+// late. Enforced by the GPT1 interrupt and the time slices set in begin(),
+// not by anything in SdFat. And the RAM buffer copies (LockedRing, below):
+// interrupts off for one record (<= 257 bytes) or one sector (496 bytes),
+// a microsecond or two.
+//
+// What moves to the thread: every SdFat call (mount, files, sectors, commits,
+// the USB transfers' reads). What stays in loop(): everything else, unchanged.
+// What they share, and how:
+//   - the RAM ring: loop() pushes, the thread takes sectors out; each with
+//     interrupts off (no switch can happen in between);
+//   - `quiet` (loop -> thread) and the counters for DBG SD (thread -> loop, a
+//     copy taken with interrupts off): plain values;
+//   - the USB commands: loop() reads the port and writes every reply; the
+//     thread only fills a one-reply mailbox (Mailbox below). The thread never
+//     touches Serial, Serial1, telemetry, CAN, the ADC or any drive state.
+// A thread that never comes back from a card call (writeData's loop on a dead
+// card) is restarted by loop() after HangMs (watchdog in service()), at most
+// MaxRestarts times; until then it costs the loop its one tick a millisecond.
+//
+// NOT MEASURED ON THE CHAIR YET (written without the hardware): everything
+// above as it runs on the Teensy. building-with-charles.md has the check to
+// run with the wheels off the ground before anyone rides.
 
 namespace sdstore
 {
 namespace
 {
+constexpr int TickUs = 100;
+constexpr int MainTicks = 10;
+constexpr uint32_t HangMs = 60000; // a card call this long has hung (the longest real one, a mount with deletions, is seconds)
+constexpr uint32_t MaxRestarts = 5;
+
+// Interrupts off (and so no thread switch) for a few instructions; nests.
+class IrqLock
+{
+public:
+    IrqLock()
+    {
+        __asm__ volatile("mrs %0, primask" : "=r"(primask_)::"memory");
+        __disable_irq();
+    }
+    ~IrqLock()
+    {
+        if (!(primask_ & 1))
+            __enable_irq();
+    }
+
+private:
+    uint32_t primask_;
+};
+
 // RAM2 has 511 kB free in this build and the firmware does not use malloc.
-// 448 kB leaves 63 kB of it. At about 3.6 kB/s (50 samples of 64 bytes, and the
-// text lines) that is about two minutes of driving without a standstill.
+// 448 kB leaves 63 kB of it: about two minutes of logging, which is how long
+// the card may stall before the oldest records go.
 constexpr size_t RingBytes = 448 * 1024;
 DMAMEM uint8_t ringStorage[RingBytes];
 sdlog::Ring ring(ringStorage, RingBytes);
-sdlog::Writer writer;
+
+// The card thread's side of the ring.
+class LockedRing final : public sdlog::Source
+{
+public:
+    size_t pending() const override
+    {
+        IrqLock lock;
+        return ring.pending();
+    }
+    size_t fill(uint8_t *payload, size_t capacity) override
+    {
+        IrqLock lock;
+        return ring.fill(payload, capacity);
+    }
+};
+LockedRing source;
 
 SdFs sd;
-SdioCard *card = nullptr; // set once the volume is mounted
-uint32_t firstSector = 0; // the card sector that holds the file's sector 0
-uint32_t stamp = 0;
-uint32_t bootNumber = 0;
-uint16_t part = 0;
-uint32_t openMs = 0;
-uint8_t cardError = 0;
-bool needSettle = false;      // the card was left mid-transfer; end that before writing
-bool failureReported = false; // the DBG EVT sd-stop line went out
-alignas(4) uint8_t block[2048];
-
-constexpr uint32_t SmallestFileBytes = 4UL * 1024 * 1024;
 const char CounterFile[] = "LEANSEQ.TXT";
 
 void fileName(char out[24], uint32_t number) { snprintf(out, 24, "LEAN%04lu.BIN", static_cast<unsigned long>(number)); }
 
-// ---------------------------------------------------------------- setup-time file work (blocking)
-uint32_t readCounter()
+// ---------------------------------------------------------------- the card, over SdFat (card thread only)
+class SdCardIo final : public sdlog::Card
 {
-    FsFile f;
-    if (!f.open(CounterFile, O_RDONLY))
-        return 0;
-    char text[12] = {};
-    const int n = f.read(text, sizeof(text) - 1);
-    f.close();
-    uint32_t value = 0;
-    for (int i = 0; i < n && text[i] >= '0' && text[i] <= '9'; ++i)
-        value = value * 10 + static_cast<uint32_t>(text[i] - '0');
-    return value;
-}
-
-void writeCounter(uint32_t value)
-{
-    FsFile f;
-    if (!f.open(CounterFile, O_WRONLY | O_CREAT | O_TRUNC))
-        return; // the directory scan in begin() still keeps numbers from repeating
-    char text[12];
-    const int n = snprintf(text, sizeof(text), "%lu\n", static_cast<unsigned long>(value));
-    f.write(text, static_cast<size_t>(n));
-    f.close();
-}
-
-// The highest LEANnnnn.BIN on the card, 0 if none.
-uint32_t highestFile()
-{
-    FsFile root, f;
-    uint32_t highest = 0;
-    if (!root.open("/"))
-        return 0;
-    while (f.openNext(&root, O_RDONLY))
+public:
+    bool mount() override
     {
-        char name[32];
-        f.getName(name, sizeof(name));
-        if (!f.isDir() && sdlog::validName(name))
-            highest = max(highest, sdlog::fileNumberOf(name));
+        card_ = nullptr;
+        if (!sd.begin(SdioConfig(FIFO_SDIO)))
+        {
+            // An error code = the card did not answer (none in the slot, most
+            // likely). No error code = it answered but holds no FAT/exFAT volume.
+            error_ = sd.card() ? sd.card()->errorCode() : 0xFF;
+            return false;
+        }
+        card_ = static_cast<SdioCard *>(sd.card());
+        error_ = 0;
+        return true;
+    }
+    uint8_t error() override { return card_ ? card_->errorCode() : error_; }
+    uint32_t nowUs() override { return micros(); }
+    bool busy() override { return card_ && card_->isBusy(); }
+    bool write(uint32_t sector, const uint8_t *data) override { return card_ && card_->writeSector(sector, data); }
+    bool commit() override { return card_ && card_->syncDevice(); }
+
+    uint32_t counter() override
+    {
+        FsFile f;
+        if (!f.open(CounterFile, O_RDONLY))
+            return 0;
+        char text[12] = {};
+        const int n = f.read(text, sizeof(text) - 1);
+        f.close();
+        uint32_t value = 0;
+        for (int i = 0; i < n && text[i] >= '0' && text[i] <= '9'; ++i)
+            value = value * 10 + static_cast<uint32_t>(text[i] - '0');
+        return value;
+    }
+    void setCounter(uint32_t value) override
+    {
+        // Fixed width, written over the old text: after the first time the
+        // file never changes size, so this is a data sector, not the
+        // allocation table. (The directory scan in Logger still keeps numbers
+        // from repeating if this fails.)
+        FsFile f;
+        if (!f.open(CounterFile, O_WRONLY | O_CREAT))
+            return;
+        char text[12];
+        const int n = snprintf(text, sizeof(text), "%010lu\n", static_cast<unsigned long>(value));
+        f.write(text, static_cast<size_t>(n));
         f.close();
     }
-    root.close();
-    return highest;
-}
-
-bool readFileSector(FsFile &f, uint32_t index)
-{
-    return f.seekSet(static_cast<uint64_t>(index) * sdlog::SectorSize) &&
-           f.read(block, sdlog::SectorSize) == static_cast<int>(sdlog::SectorSize);
-}
-
-// The previous boot's file still has its pre-allocated size. Find its last
-// written sector (the sectors are numbered and checked, and written in order,
-// so a binary search finds the end in about 17 reads) and cut the file there.
-void finishFile(uint32_t number)
-{
-    char name[24];
-    fileName(name, number);
-    FsFile f;
-    if (!f.open(name, O_RDWR))
-        return;
-    const uint32_t sectors = static_cast<uint32_t>(f.fileSize() / sdlog::SectorSize);
-    if (!(sectors >= 1 && readFileSector(f, 0) && sdlog::fileHeaderValid(block, number)))
+    uint32_t highest() override { return scan(0, 0, true); }
+    uint32_t oldest(uint32_t keepA, uint32_t keepB) override { return scan(keepA, keepB, false); }
+    bool remove(uint32_t number) override
     {
-        // The power went between creating the file and writing its header: it
-        // holds nothing. Emptied, not deleted, so its number is not used again.
-        f.truncate(0);
+        char name[24];
+        fileName(name, number);
+        return sd.remove(name);
     }
-    else
+    Created create(uint32_t number, uint32_t bytes, uint32_t &first, uint32_t &sectors) override
     {
-        uint32_t whole = 1, end = sectors; // sectors below `whole` are good; `end` is past the last candidate
-        while (whole < end)
+        char name[24];
+        fileName(name, number);
+        FsFile f;
+        if (!f.open(name, O_RDWR | O_CREAT | O_EXCL))
+            return Created::Failed;
+        // In one piece, so a sector's place on the card is first + index.
+        if (!f.preAllocate(bytes))
         {
-            const uint32_t mid = whole + (end - whole) / 2;
-            if (readFileSector(f, mid) && sdlog::dataSectorValid(block, number, mid))
-                whole = mid + 1;
-            else
-                end = mid;
+            const bool cardFailed = card_ && card_->errorCode();
+            f.remove();
+            return cardFailed ? Created::Failed : Created::NoRoom;
         }
-        if (static_cast<uint64_t>(whole) * sdlog::SectorSize < f.fileSize())
-            f.truncate(static_cast<uint64_t>(whole) * sdlog::SectorSize);
+        uint32_t last = 0;
+        if (!f.contiguousRange(&first, &last))
+        {
+            f.remove();
+            return Created::Failed;
+        }
+        f.close();
+        sectors = min(bytes / static_cast<uint32_t>(sdlog::SectorSize), last - first + 1);
+        return Created::Ok;
     }
-    f.close();
-}
-
-// Creates, pre-allocates and heads the next file. Blocking: setup(), or DISARM
-// with the wheels stopped when a file has filled.
-bool openNextFile()
-{
-    const uint32_t number = max(readCounter(), highestFile()) + 1;
-    writeCounter(number);
-    if (bootNumber == 0)
-        bootNumber = number;
-    char name[24];
-    fileName(name, number);
-    FsFile f;
-    if (!f.open(name, O_RDWR | O_CREAT | O_EXCL))
-        return false;
-    // Contiguous, so a sector's place on the card is first + index. Less than
-    // 64 MB free in one piece: take what there is, down to 4 MB.
-    uint32_t bytes = sdlog::FileBytes;
-    while (bytes >= SmallestFileBytes && !f.preAllocate(bytes))
-        bytes /= 2;
-    uint32_t first = 0, last = 0;
-    if (bytes < SmallestFileBytes || !f.contiguousRange(&first, &last))
+    uint32_t fileSectors(uint32_t number) override
     {
-        f.remove();
-        return false;
+        char name[24];
+        fileName(name, number);
+        FsFile f;
+        if (!f.open(name, O_RDONLY))
+            return 0;
+        return static_cast<uint32_t>(f.fileSize() / sdlog::SectorSize);
     }
-    f.close();
-    static uint8_t header[sdlog::SectorSize] __attribute__((aligned(4)));
-    sdlog::buildFileHeader(header, stamp, number, bootNumber, part);
-    if (!card->writeSector(first, header) || !card->syncDevice())
-        return false;
-    firstSector = first;
-    writer.begin(number, min(bytes / static_cast<uint32_t>(sdlog::SectorSize), last - first + 1));
-    return true;
+    bool read(uint32_t number, uint32_t index, uint8_t *out) override
+    {
+        char name[24];
+        fileName(name, number);
+        FsFile f;
+        return f.open(name, O_RDONLY) && f.seekSet(static_cast<uint64_t>(index) * sdlog::SectorSize) &&
+               f.read(out, sdlog::SectorSize) == static_cast<int>(sdlog::SectorSize);
+    }
+    bool truncate(uint32_t number, uint32_t sectors) override
+    {
+        char name[24];
+        fileName(name, number);
+        FsFile f;
+        return f.open(name, O_RDWR) && f.truncate(static_cast<uint64_t>(sectors) * sdlog::SectorSize) && f.close();
+    }
+
+private:
+    // The highest log file number, or the lowest one other than keepA/keepB; 0 = none.
+    uint32_t scan(uint32_t keepA, uint32_t keepB, bool wantHighest)
+    {
+        FsFile root, f;
+        uint32_t found = 0;
+        if (!root.open("/"))
+            return 0;
+        while (f.openNext(&root, O_RDONLY))
+        {
+            char name[32];
+            f.getName(name, sizeof(name));
+            if (!f.isDir() && sdlog::validName(name))
+            {
+                const uint32_t n = sdlog::fileNumberOf(name);
+                if (wantHighest)
+                    found = max(found, n);
+                else if (n != keepA && n != keepB && (found == 0 || n < found))
+                    found = n;
+            }
+            f.close();
+        }
+        root.close();
+        return found;
+    }
+
+    SdioCard *card_ = nullptr;
+    uint8_t error_ = 0;
+};
+SdCardIo cardIo;
+sdlog::Logger logger(cardIo, source);
+
+// ---------------------------------------------------------------- shared between loop() and the card thread
+bool off = false;     // SD_LOG_ENABLED is false (records are collected from the first line until begin() says so)
+bool started = false; // begin() has run
+uint32_t stamp = 0;
+int threadId = -1;
+uint32_t restarts = 0;
+std::atomic<bool> quiet{false};               // loop -> thread
+std::atomic<bool> inStep{false};              // thread -> loop: in a card call since stepStartMs
+std::atomic<uint32_t> stepStartMs{0};
+sdlog::Logger::Stats published;               // thread -> loop, under IrqLock
+alignas(8) uint8_t threadStack[16 * 1024];    // RAM1 (270 kB free in this build)
+
+sdlog::Logger::Stats snapshot()
+{
+    IrqLock lock;
+    return published;
 }
 
-// ---------------------------------------------------------------- the USB commands
+// The USB commands. loop() reads them and writes every reply; the card thread
+// does the card work and leaves one reply at a time here. Each command gets an
+// id; a reply is sent only if it belongs to the command loop() is still
+// waiting on, so nothing from an abandoned transfer reaches the port.
+struct Mailbox
+{
+    std::atomic<uint32_t> requestId{0}; // loop -> thread: a command is waiting
+    sdlog::Command command;             // written before requestId
+    std::atomic<uint32_t> abortId{0};   // loop -> thread: give up this job
+    std::atomic<uint32_t> jobId{0};     // thread -> loop: the job open now (0 none)
+    std::atomic<bool> full{false};      // thread -> loop: the reply below is ready
+    uint32_t id = 0;
+    char text[112] = {};
+    size_t textLength = 0;
+    uint8_t data[2048] __attribute__((aligned(4)));
+    size_t dataLength = 0; // raw bytes after the text, then a newline
+    bool last = false;     // the job's final reply
+};
+Mailbox mail;
+
+// ---------------------------------------------------------------- the card thread's side of the USB commands
+// The size the laptop should fetch: for the file being written, what has been
+// written (its size on the card is the whole pre-allocation).
+uint32_t usedBytes(uint32_t number, uint64_t sizeOnCard)
+{
+    if (number == logger.currentFile())
+        return logger.bytesInFile();
+    return static_cast<uint32_t>(sizeOnCard / sdlog::SectorSize) * sdlog::SectorSize;
+}
+
 enum class Job : uint8_t
 {
     None,
@@ -199,17 +317,217 @@ enum class Job : uint8_t
     Get,
 };
 Job job = Job::None;
-sdlog::CommandParser parser;
+uint32_t jobId = 0;
 FsFile jobDir, jobFile;
 char jobName[16] = {};
-uint32_t jobCount = 0;
-uint32_t getSize = 0, getOffset = 0, getCrc = 0;
-uint32_t jobWaitingSince = 0;
+uint32_t jobCount = 0, getSize = 0, getOffset = 0, getCrc = 0;
 
-// A data chunk, and room left over for the telemetry lines of the same pass,
-// so a transfer never makes the ordinary USB output wait.
-constexpr int ChunkBytes = sizeof(block);
-constexpr int UsbRoomNeeded = ChunkBytes + 64 + 1024;
+void post(bool last, const char *format, ...) __attribute__((format(printf, 2, 3)));
+void post(bool last, const char *format, ...)
+{
+    va_list args;
+    va_start(args, format);
+    const int n = vsnprintf(mail.text, sizeof(mail.text), format, args);
+    va_end(args);
+    mail.textLength = n > 0 && static_cast<size_t>(n) < sizeof(mail.text) ? static_cast<size_t>(n) : 0;
+    mail.dataLength = 0;
+    mail.last = last;
+    mail.id = jobId;
+    mail.full.store(true);
+}
+
+void closeJob()
+{
+    jobFile.close();
+    jobDir.close();
+    job = Job::None;
+    jobId = 0;
+    mail.jobId.store(0);
+}
+
+void startJob(const sdlog::Command &c)
+{
+    using Kind = sdlog::Command::Kind;
+    const char *verb = c.kind == Kind::List ? "LS" : c.kind == Kind::Get ? "GET" : "RM";
+    if (!logger.writing())
+    {
+        post(true, "SD ERR %s why=%s\n", verb, sdlog::stateName(logger.stats().state));
+        closeJob();
+        return;
+    }
+    if (c.kind == Kind::List)
+    {
+        if (!jobDir.open("/"))
+        {
+            post(true, "SD ERR LS why=fs\n");
+            closeJob();
+            return;
+        }
+        jobCount = 0;
+        job = Job::List;
+        return;
+    }
+    const uint32_t number = sdlog::fileNumberOf(c.name);
+    if (c.kind == Kind::Remove)
+    {
+        if (number == logger.currentFile())
+            post(true, "SD ERR RM why=current-file\n"); // it is cut to length and can go after the next power-on
+        else if (sd.remove(c.name))
+            post(true, "SD RM OK %s\n", c.name);
+        else
+            post(true, "SD ERR RM why=fs\n");
+        closeJob();
+        return;
+    }
+    if (!jobFile.open(c.name, O_RDONLY))
+    {
+        post(true, "SD ERR GET why=no-such-file\n");
+        closeJob();
+        return;
+    }
+    getSize = usedBytes(number, jobFile.fileSize());
+    if (c.offset > getSize || !jobFile.seekSet(c.offset))
+    {
+        post(true, "SD ERR GET why=offset\n");
+        closeJob();
+        return;
+    }
+    memcpy(jobName, c.name, sizeof(jobName)); // both 16 bytes, c.name is terminated
+    getOffset = c.offset;
+    getCrc = 0;
+    job = Job::Get;
+    post(false, "SD GET OK %s %lu %lu\n", jobName, static_cast<unsigned long>(getSize),
+         static_cast<unsigned long>(getOffset));
+}
+
+// One reply's worth of the job in progress: one directory entry, or one chunk of a file.
+//     SD FILE <name> <bytes> <1 = the file being written now>
+//     SD LS OK n=<files>
+//     SD DATA <offset> <length> <crc32 of these bytes, hex>\n<length raw bytes>\n
+//     SD END <name> <bytes> <crc32 of every byte sent by this GET, hex>
+void continueJob()
+{
+    if (job == Job::List)
+    {
+        FsFile f;
+        while (f.openNext(&jobDir, O_RDONLY))
+        {
+            char name[32];
+            f.getName(name, sizeof(name));
+            if (!f.isDir() && sdlog::validName(name))
+            {
+                const uint32_t number = sdlog::fileNumberOf(name);
+                post(false, "SD FILE %s %lu %d\n", name, static_cast<unsigned long>(usedBytes(number, f.fileSize())),
+                     number == logger.currentFile() ? 1 : 0);
+                ++jobCount;
+                return;
+            }
+            f.close();
+        }
+        post(true, "SD LS OK n=%lu\n", static_cast<unsigned long>(jobCount));
+        closeJob();
+        return;
+    }
+    if (getOffset < getSize)
+    {
+        const uint32_t n = min(static_cast<uint32_t>(sizeof(mail.data)), getSize - getOffset);
+        if (jobFile.read(mail.data, n) != static_cast<int>(n))
+        {
+            post(true, "SD ERR GET why=read\n");
+            closeJob();
+            return;
+        }
+        const uint32_t crc = sdlog::crc32(mail.data, n);
+        getCrc = sdlog::crc32(mail.data, n, getCrc);
+        const uint32_t at = getOffset;
+        getOffset += n;
+        // The data is already in place in the mailbox.
+        const int t = snprintf(mail.text, sizeof(mail.text), "SD DATA %lu %lu %08lx\n", static_cast<unsigned long>(at),
+                               static_cast<unsigned long>(n), static_cast<unsigned long>(crc));
+        mail.textLength = t > 0 && static_cast<size_t>(t) < sizeof(mail.text) ? static_cast<size_t>(t) : 0;
+        mail.dataLength = n;
+        mail.last = false;
+        mail.id = jobId;
+        mail.full.store(true);
+        return;
+    }
+    post(true, "SD END %s %lu %08lx\n", jobName, static_cast<unsigned long>(getSize), static_cast<unsigned long>(getCrc));
+    closeJob();
+}
+
+// Returns whether the card was used.
+bool jobStep()
+{
+    if (jobId && mail.abortId.load() == jobId)
+    {
+        closeJob();
+        return true;
+    }
+    if (mail.full.load())
+        return false; // loop() has not sent (or dropped) the last reply yet
+    const uint32_t request = mail.requestId.load();
+    if (!jobId && request)
+    {
+        const sdlog::Command c = mail.command;
+        jobId = request;
+        mail.jobId.store(request);
+        mail.requestId.store(0);
+        if (mail.abortId.load() == jobId)
+        {
+            closeJob();
+            return false;
+        }
+        startJob(c);
+        return true;
+    }
+    if (jobId && job != Job::None)
+    {
+        continueJob();
+        return true;
+    }
+    return false;
+}
+
+void cardThread(void *)
+{
+    // A restarted thread: whatever the last one had open is dropped (closing a
+    // read-only file is bookkeeping, no card call). The logger mounts again.
+    jobFile.close();
+    jobDir.close();
+    job = Job::None;
+    jobId = 0;
+    for (;;)
+    {
+        const uint32_t now = millis();
+        stepStartMs.store(now);
+        inStep.store(true);
+        bool used = jobStep();
+        used = logger.step(now, quiet.load()) || used;
+        inStep.store(false);
+        {
+            const sdlog::Logger::Stats s = logger.stats();
+            IrqLock lock;
+            published = s;
+        }
+        if (!used)
+            threads.yield();
+    }
+}
+
+void startThread()
+{
+    threadId = threads.addThread(cardThread, nullptr, sizeof(threadStack), threadStack);
+}
+
+// ---------------------------------------------------------------- loop()'s side of the USB commands
+sdlog::CommandParser parser;
+uint32_t activeId = 0, nextId = 0;
+const char *activeVerb = "?";
+uint32_t waitingSince = 0;
+
+// Room for a reply and the telemetry lines of the same pass, so a transfer
+// never makes the ordinary USB output wait.
+constexpr int UsbRoomNeeded = sizeof(Mailbox::data) + 64 + 1024;
 // The laptop stopped reading: give up rather than hold the file open.
 constexpr uint32_t HostStallMs = 3000;
 
@@ -226,34 +544,14 @@ void reply(const char *format, ...)
         Serial.write(reinterpret_cast<const uint8_t *>(line), static_cast<size_t>(n));
 }
 
-// The file system left the card in whatever state its last call needed. Back to
-// idle, so the next log write starts cleanly.
-void settle()
+void abandon(const char *why)
 {
-    needSettle = false;
-    writer.streamClosed();
-    if (card && !card->syncDevice() && writer.state() == sdlog::State::Ready)
-        writer.fail(sdlog::State::WriteError);
-}
-
-void endJob(bool maySettleNow)
-{
-    jobFile.close();
-    jobDir.close();
-    job = Job::None;
-    if (maySettleNow)
-        settle();
-    else
-        needSettle = true;
-}
-
-// The size the laptop should fetch: for this boot's file, what has been written
-// (its size on the card is the whole pre-allocation).
-uint32_t usedBytes(uint32_t number, uint64_t sizeOnCard)
-{
-    if (number == writer.fileNumber())
-        return writer.bytesInFile();
-    return static_cast<uint32_t>(sizeOnCard / sdlog::SectorSize) * sdlog::SectorSize;
+    if (!activeId)
+        return;
+    if (why)
+        reply("SD ERR %s why=%s\n", activeVerb, why);
+    mail.abortId.store(activeId);
+    activeId = 0;
 }
 
 void startCommand(const sdlog::Command &c, uint32_t nowMs, const sdlog::Motion &motion)
@@ -262,8 +560,7 @@ void startCommand(const sdlog::Command &c, uint32_t nowMs, const sdlog::Motion &
     const char *verb = c.kind == Kind::List ? "LS" : c.kind == Kind::Get ? "GET" : c.kind == Kind::Remove ? "RM" : "?";
     if (c.kind == Kind::Stop)
     {
-        if (job != Job::None)
-            endJob(sdlog::mayWrite(motion));
+        abandon(nullptr);
         reply("SD STOP OK\n");
         return;
     }
@@ -272,9 +569,10 @@ void startCommand(const sdlog::Command &c, uint32_t nowMs, const sdlog::Motion &
         reply("SD ERR ? why=bad-command\n");
         return;
     }
-    if (!card)
+    const sdlog::State state = snapshot().state;
+    if (state != sdlog::State::Ready)
     {
-        reply("SD ERR %s why=%s\n", verb, sdlog::stateName(writer.state()));
+        reply("SD ERR %s why=%s\n", verb, sdlog::stateName(state));
         return;
     }
     if (!sdlog::mayTransfer(motion))
@@ -282,121 +580,16 @@ void startCommand(const sdlog::Command &c, uint32_t nowMs, const sdlog::Motion &
         reply("SD ERR %s why=not-disarmed-and-stopped\n", verb);
         return;
     }
-    if (job != Job::None)
+    if (activeId || mail.requestId.load() || mail.jobId.load())
     {
         reply("SD ERR %s why=busy\n", verb);
         return;
     }
-    writer.streamClosed(); // the file system ends the write stream itself when it needs the card
-    jobWaitingSince = nowMs;
-    if (c.kind == Kind::List)
-    {
-        if (!jobDir.open("/"))
-        {
-            reply("SD ERR LS why=fs\n");
-            settle();
-            return;
-        }
-        jobCount = 0;
-        job = Job::List;
-        return;
-    }
-    const uint32_t number = sdlog::fileNumberOf(c.name);
-    if (c.kind == Kind::Remove)
-    {
-        if (number == writer.fileNumber())
-            reply("SD ERR RM why=current-file\n"); // it is cut to length and can go after the next power-on
-        else if (sd.remove(c.name))
-            reply("SD RM OK %s\n", c.name);
-        else
-            reply("SD ERR RM why=fs\n");
-        settle();
-        return;
-    }
-    if (!jobFile.open(c.name, O_RDONLY))
-    {
-        reply("SD ERR GET why=no-such-file\n");
-        settle();
-        return;
-    }
-    getSize = usedBytes(number, jobFile.fileSize());
-    if (c.offset > getSize || !jobFile.seekSet(c.offset))
-    {
-        reply("SD ERR GET why=offset\n");
-        endJob(true);
-        return;
-    }
-    memcpy(jobName, c.name, sizeof(jobName)); // both 16 bytes, c.name is terminated
-    getOffset = c.offset;
-    getCrc = 0;
-    job = Job::Get;
-    reply("SD GET OK %s %lu %lu\n", jobName, static_cast<unsigned long>(getSize), static_cast<unsigned long>(getOffset));
-}
-
-// One slice of the job in progress: one directory entry, or one chunk of a file.
-//     SD FILE <name> <bytes> <1 = this boot's file, still being written>
-//     SD LS OK n=<files>
-//     SD DATA <offset> <length> <crc32 of these bytes, hex>\n<length raw bytes>\n
-//     SD END <name> <bytes> <crc32 of every byte sent by this GET, hex>
-void runJob(uint32_t nowMs, const sdlog::Motion &motion)
-{
-    const char *verb = job == Job::List ? "LS" : "GET";
-    if (!sdlog::mayTransfer(motion))
-    {
-        reply("SD ERR %s why=aborted\n", verb);
-        endJob(sdlog::mayWrite(motion));
-        return;
-    }
-    if (Serial.availableForWrite() < UsbRoomNeeded)
-    {
-        if (nowMs - jobWaitingSince > HostStallMs)
-        {
-            reply("SD ERR %s why=host-stalled\n", verb);
-            endJob(true);
-        }
-        return;
-    }
-    jobWaitingSince = nowMs;
-    if (job == Job::List)
-    {
-        FsFile f;
-        if (!f.openNext(&jobDir, O_RDONLY))
-        {
-            reply("SD LS OK n=%lu\n", static_cast<unsigned long>(jobCount));
-            endJob(true);
-            return;
-        }
-        char name[32];
-        f.getName(name, sizeof(name));
-        if (!f.isDir() && sdlog::validName(name))
-        {
-            const uint32_t number = sdlog::fileNumberOf(name);
-            reply("SD FILE %s %lu %d\n", name, static_cast<unsigned long>(usedBytes(number, f.fileSize())),
-                  number == writer.fileNumber() ? 1 : 0);
-            ++jobCount;
-        }
-        f.close();
-        return;
-    }
-    if (getOffset < getSize)
-    {
-        const uint32_t n = min(static_cast<uint32_t>(ChunkBytes), getSize - getOffset);
-        if (jobFile.read(block, n) != static_cast<int>(n))
-        {
-            reply("SD ERR GET why=read\n");
-            endJob(true);
-            return;
-        }
-        reply("SD DATA %lu %lu %08lx\n", static_cast<unsigned long>(getOffset), static_cast<unsigned long>(n),
-              static_cast<unsigned long>(sdlog::crc32(block, n)));
-        Serial.write(block, n);
-        Serial.write('\n');
-        getCrc = sdlog::crc32(block, n, getCrc);
-        getOffset += n;
-        return;
-    }
-    reply("SD END %s %lu %08lx\n", jobName, static_cast<unsigned long>(getSize), static_cast<unsigned long>(getCrc));
-    endJob(true);
+    mail.command = c;
+    activeId = ++nextId;
+    activeVerb = verb;
+    waitingSince = nowMs;
+    mail.requestId.store(activeId);
 }
 
 void pollCommands(uint32_t nowMs, const sdlog::Motion &motion)
@@ -413,144 +606,187 @@ void pollCommands(uint32_t nowMs, const sdlog::Motion &motion)
     }
 }
 
-void reportFailure()
+void forwardReply(uint32_t nowMs, const sdlog::Motion &motion)
 {
-    const sdlog::State s = writer.state();
-    if (failureReported || (s != sdlog::State::WriteError && s != sdlog::State::Stalled))
+    if (activeId && !sdlog::mayTransfer(motion))
+        abandon("aborted");
+    if (!mail.full.load())
+    {
+        if (activeId && nowMs - waitingSince > HostStallMs + HangMs)
+            abandon("card"); // the thread never answered (the watchdog restarts it)
         return;
-    failureReported = true;
-    cardError = card ? card->errorCode() : cardError;
-    // DBG EVT <ms> sd-stop why=<write-error|stalled> err=<card error code> maxUs=<slowest write> cmtUs=<slowest commit>
-    telemetry::Telemetry::logf("DBG EVT %lu sd-stop why=%s err=%u maxUs=%lu cmtUs=%lu\n",
-                               static_cast<unsigned long>(millis()), sdlog::stateName(s), cardError,
-                               static_cast<unsigned long>(writer.maxWriteUs()),
-                               static_cast<unsigned long>(writer.maxCommitUs()));
+    }
+    if (mail.id != activeId)
+    {
+        mail.full.store(false); // from a transfer given up on
+        return;
+    }
+    if (Serial.availableForWrite() < UsbRoomNeeded)
+    {
+        if (nowMs - waitingSince > HostStallMs)
+            abandon("host-stalled");
+        return;
+    }
+    Serial.write(reinterpret_cast<const uint8_t *>(mail.text), mail.textLength);
+    if (mail.dataLength)
+    {
+        Serial.write(mail.data, mail.dataLength);
+        Serial.write('\n');
+    }
+    if (mail.last)
+        activeId = 0;
+    waitingSince = nowMs;
+    mail.full.store(false);
+}
+
+// ---------------------------------------------------------------- loop()'s DBG EVT lines and the watchdog
+uint32_t seenOpens = 0, seenFailures = 0;
+
+void reportEvents(uint32_t nowMs, const sdlog::Logger::Stats &s)
+{
+    if (s.opens != seenOpens)
+    {
+        seenOpens = s.opens;
+        // DBG EVT <ms> sd-open st=<state> file=<number> stamp=<BUILD_STAMP> took=<ms to mount and open> err=<card error code> del=<old logs deleted since boot>
+        telemetry::Telemetry::logf("DBG EVT %lu sd-open st=%s file=%lu stamp=%08lx took=%lu err=%u del=%lu\n",
+                                   static_cast<unsigned long>(nowMs), sdlog::stateName(s.state),
+                                   static_cast<unsigned long>(s.file), static_cast<unsigned long>(stamp),
+                                   static_cast<unsigned long>(s.openMs), s.cardError,
+                                   static_cast<unsigned long>(s.deleted));
+    }
+    if (s.failures != seenFailures)
+    {
+        seenFailures = s.failures;
+        // DBG EVT <ms> sd-error why=<state> err=<card error code> n=<failures since boot> wr=<sectors since boot>
+        // Logging carries on into RAM and the card is mounted again (sd_logger.h).
+        telemetry::Telemetry::logf("DBG EVT %lu sd-error why=%s err=%u n=%lu wr=%lu\n", static_cast<unsigned long>(nowMs),
+                                   sdlog::stateName(s.lastFailure), s.cardError,
+                                   static_cast<unsigned long>(s.failures),
+                                   static_cast<unsigned long>(s.sectorsWritten));
+    }
+}
+
+void watchdog(uint32_t nowMs)
+{
+    if (threadId < 0)
+        return;
+    // Hung in a card call, or ended by TeensyThreads (a stack overflow ends a thread quietly).
+    const bool hung = inStep.load() && nowMs - stepStartMs.load() > HangMs;
+    if (!hung && threads.getState(threadId) == Threads::RUNNING)
+        return;
+    const uint32_t stuckMs = nowMs - stepStartMs.load();
+    // The thread is not running (this is loop()), so it is not in the middle
+    // of a ring copy or a mailbox write: those happen with interrupts off or
+    // end with a single store.
+    threads.kill(threadId);
+    threadId = -1;
+    inStep.store(false);
+    abandon("card");
+    mail.requestId.store(0);
+    mail.abortId.store(0);
+    mail.jobId.store(0);
+    mail.full.store(false);
+    ++restarts;
+    logger.restart(nowMs);
+    {
+        const sdlog::Logger::Stats s = logger.stats();
+        IrqLock lock;
+        published = s;
+    }
+    // DBG EVT <ms> sd-hung n=<restarts since boot> ms=<how long the card call had run>
+    telemetry::Telemetry::logf("DBG EVT %lu sd-hung n=%lu ms=%lu\n", static_cast<unsigned long>(nowMs),
+                               static_cast<unsigned long>(restarts), static_cast<unsigned long>(stuckMs));
+    if (restarts <= MaxRestarts)
+        startThread();
 }
 } // namespace
 
-void begin(uint32_t buildStamp, bool enabled)
+void begin(uint32_t buildStamp, bool on)
 {
     stamp = buildStamp;
-    if (!enabled)
+    off = !on;
+    if (off)
     {
-        writer.fail(sdlog::State::Disabled);
+        IrqLock lock;
+        published.state = sdlog::State::Disabled;
+        ring = sdlog::Ring(ringStorage, RingBytes); // anything collected before this goes
         return;
     }
-    const uint32_t started = millis();
-    if (!sd.begin(SdioConfig(FIFO_SDIO)))
-    {
-        // An error code = the card did not answer (none in the slot, most
-        // likely). No error code = it answered but holds no FAT/exFAT volume.
-        cardError = sd.card() ? sd.card()->errorCode() : 0xFF;
-        writer.fail(cardError ? sdlog::State::NoCard : sdlog::State::BadFormat);
-    }
-    else
-    {
-        card = static_cast<SdioCard *>(sd.card());
-        const uint32_t previous = highestFile();
-        if (previous)
-            finishFile(previous);
-        if (!openNextFile())
-        {
-            cardError = card->errorCode();
-            writer.fail(sdlog::State::NoSpace);
-        }
-    }
-    openMs = millis() - started;
-    // DBG EVT <ms> sd-open st=<state> file=<number, 0 none> stamp=<BUILD_STAMP> took=<ms in the card> err=<card error code>
-    telemetry::Telemetry::logf("DBG EVT %lu sd-open st=%s file=%lu stamp=%08lx took=%lu err=%u\n",
-                               static_cast<unsigned long>(millis()), sdlog::stateName(writer.state()),
-                               static_cast<unsigned long>(writer.fileNumber()), static_cast<unsigned long>(stamp),
-                               static_cast<unsigned long>(openMs), cardError);
+    started = true;
+    logger.begin(buildStamp);
+    // The scheduler (sd_store.cpp, top): a 100 µs tick; the control loop 10
+    // ticks, every other thread (only this one) one tick at a time.
+    threads.setMicroTimer(TickUs);
+    threads.setDefaultTimeSlice(1);
+    threads.setTimeSlice(0, MainTicks);
+    startThread();
 }
 
 void add(const sdlog::Sample &sample)
 {
-    if (!sdlog::collecting(writer.state()))
+    if (off)
         return;
     uint8_t record[2 + sdlog::SampleSize];
-    ring.push(record, sdlog::encodeSample(sample, record));
+    const size_t size = sdlog::encodeSample(sample, record);
+    IrqLock lock;
+    ring.push(record, size);
 }
 
 void addLine(const char *line, size_t length)
 {
-    if (!sdlog::collecting(writer.state()) || !sdlog::keepLine(line, length))
+    if (off || !sdlog::keepLine(line, length))
         return;
     uint8_t record[sdlog::RecordMax];
-    ring.push(record, sdlog::encodeText(millis(), line, length, record));
+    const size_t size = sdlog::encodeText(millis(), line, length, record);
+    IrqLock lock;
+    ring.push(record, size);
 }
 
 void service(uint32_t nowMs, const sdlog::Motion &motion)
 {
+    if (!started)
+        return;
+    quiet.store(sdlog::quietMoment(motion));
     pollCommands(nowMs, motion);
-    if (job != Job::None)
+    forwardReply(nowMs, motion);
+    static uint32_t lastCheck = 0;
+    if (nowMs - lastCheck >= 10) // 100 times a second is plenty for events and the watchdog
     {
-        runJob(nowMs, motion); // the log waits in RAM while a transfer runs
-        return;
+        lastCheck = nowMs;
+        reportEvents(nowMs, snapshot());
+        watchdog(nowMs);
     }
-    const bool mayTouch = sdlog::mayWrite(motion);
-    if (!card || !mayTouch)
-        return;
-    if (needSettle)
-    {
-        settle();
-        return;
-    }
-    // This file is full: the next one (it takes as long as it did in setup();
-    // mayTouch already says DISARM with the wheels stopped).
-    if (writer.state() == sdlog::State::Full)
-    {
-        ++part;
-        if (!openNextFile())
-            writer.fail(sdlog::State::NoSpace);
-        telemetry::Telemetry::logf("DBG EVT %lu sd-open st=%s file=%lu stamp=%08lx took=0 err=%u\n",
-                                   static_cast<unsigned long>(millis()), sdlog::stateName(writer.state()),
-                                   static_cast<unsigned long>(writer.fileNumber()), static_cast<unsigned long>(stamp),
-                                   card->errorCode());
-        return;
-    }
-    if (writer.state() != sdlog::State::Ready)
-        return;
-    switch (writer.next(nowMs, mayTouch, /*mayCommit=*/mayTouch, card->isBusy(), ring))
-    {
-    case sdlog::Writer::Step::Write:
-    {
-        const uint32_t index = writer.index();
-        const uint8_t *sector = writer.sector(ring);
-        const uint32_t t = micros();
-        const bool ok = card->writeSector(firstSector + index, sector);
-        writer.wrote(ok, micros() - t, nowMs);
-        break;
-    }
-    case sdlog::Writer::Step::Commit:
-    {
-        const uint32_t t = micros();
-        const bool ok = card->syncDevice();
-        writer.committed(ok, micros() - t, nowMs);
-        break;
-    }
-    case sdlog::Writer::Step::None:
-        break;
-    }
-    reportFailure();
 }
 
 size_t statusLine(char *out, size_t size, uint32_t nowMs)
 {
+    const sdlog::Logger::Stats s = snapshot();
+    size_t used, peak;
+    uint32_t droppedRecords, droppedBytes;
+    {
+        IrqLock lock;
+        used = ring.used();
+        peak = ring.takePeak();
+        droppedRecords = ring.droppedRecords();
+        droppedBytes = ring.droppedBytes();
+    }
+    const long age = s.everWritten ? static_cast<long>(nowMs - s.lastWriteMs) : -1;
+    const long sinceCommit = s.everCommitted ? static_cast<long>(nowMs - s.lastCommitMs) : -1;
     const int n = snprintf(out, size,
                            "DBG SD %lu st=%s file=%lu kb=%lu buf=%lu peak=%lu drop=%lu/%lu wr=%lu maxUs=%lu slow=%lu "
-                           "cmtUs=%lu err=%u openMs=%lu\n",
-                           static_cast<unsigned long>(nowMs), sdlog::stateName(writer.state()),
-                           static_cast<unsigned long>(writer.fileNumber()),
-                           static_cast<unsigned long>(writer.fileNumber() ? writer.bytesInFile() / 1024 : 0),
-                           static_cast<unsigned long>(ring.used()), static_cast<unsigned long>(ring.takePeak()),
-                           static_cast<unsigned long>(ring.droppedRecords()),
-                           static_cast<unsigned long>(ring.droppedBytes()),
-                           static_cast<unsigned long>(writer.sectorsWritten()),
-                           static_cast<unsigned long>(writer.maxWriteUs()),
-                           static_cast<unsigned long>(writer.slowWrites()),
-                           static_cast<unsigned long>(writer.maxCommitUs()), cardError,
-                           static_cast<unsigned long>(openMs));
+                           "cmtUs=%lu err=%u openMs=%lu age=%ld cmt=%ld totKb=%lu stall=%lu errs=%lu last=%s "
+                           "mounts=%lu del=%lu rew=%lu hung=%lu\n",
+                           static_cast<unsigned long>(nowMs), sdlog::stateName(s.state),
+                           static_cast<unsigned long>(s.file), static_cast<unsigned long>(s.bytesInFile / 1024),
+                           static_cast<unsigned long>(used), static_cast<unsigned long>(peak),
+                           static_cast<unsigned long>(droppedRecords), static_cast<unsigned long>(droppedBytes),
+                           static_cast<unsigned long>(s.sectorsWritten), static_cast<unsigned long>(s.maxWriteUs),
+                           static_cast<unsigned long>(s.slowWrites), static_cast<unsigned long>(s.maxCommitUs),
+                           s.cardError, static_cast<unsigned long>(s.openMs), age, sinceCommit,
+                           static_cast<unsigned long>(s.sectorsWritten / 2), static_cast<unsigned long>(s.stalls),
+                           static_cast<unsigned long>(s.failures), sdlog::stateName(s.lastFailure),
+                           static_cast<unsigned long>(s.mounts), static_cast<unsigned long>(s.deleted),
+                           static_cast<unsigned long>(s.rewritten), static_cast<unsigned long>(restarts));
     return n > 0 && static_cast<size_t>(n) < size ? static_cast<size_t>(n) : 0;
 }
 } // namespace sdstore

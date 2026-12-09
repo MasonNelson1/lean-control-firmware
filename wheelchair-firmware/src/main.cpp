@@ -6,6 +6,8 @@
 #include "regen_limit.h"
 #include "rpm_setpoint_pid.h"
 #include "stop_band_guard.h"
+#include "torque_loop.h"
+#include "torque_bench.h"
 #include "lean_wheel_targets.h"
 #include "turn_brake_hold.h"
 #include "brake_lean_comp.h"
@@ -165,11 +167,94 @@ constexpr bool SD_LOG_ENABLED = true;
 // leantargets::shape gave on the last RPM-drive tick, 0 on a tick without one.
 static float sdLogPivotWeight = 0.0f;
 
+// Option B (docs/tuning-options/OPTION-B-torque.md, 2026-12-08): in LEAN and
+// REMOTE the Teensy closes the wheel speed loop itself and sends each VESC a
+// motor CURRENT (torque_loop.h), instead of an RPM setpoint behind the stop-band
+// guard and hold brake. At standstill (park), on lost status frames (fallback)
+// and in every other mode the wheels stay on today's RPM path. The wheels-off
+// bench runs a current sign check (torque_bench.h) before its steps, which then
+// go through the loop with bench gains.
+// false = today's firmware exactly: every line it guards is dead code.
+// Bring the chair up with the doc's "Bring-up" sequence; never ride it first.
+constexpr bool TORQUE_LOOP_ENABLED = false;
+static torque::Loop torqueLoop;                             // LEAN / REMOTE
+static torque::Loop torqueBenchLoop(torque::benchTuning()); // the bench's RPM steps, wheels off
+static torque::SignCheck torqueSignCheck;
+static bool sdLogTorque = false; // the wheels were on current control on the last tick (SD flag)
+
+// One tick's inputs for a torque loop: the references and both VESCs' latest STATUS_1.
+static torque::Inputs torqueInputs(float refL, float refR, float dt, uint32_t now)
+{
+    torque::Inputs in;
+    in.dt = dt;
+    in.nowMs = now;
+    in.ref[0] = refL;
+    in.ref[1] = refR;
+    for (int i = 0; i < 2; ++i)
+    {
+        const VescStatus &m = measuredMotors[i];
+        in.meas[i] = m.erpm / VESC_ERPM_PER_WHEEL_RPM;
+        in.age[i] = m.rpmFrames ? now - m.lastRpmMs : 1000;
+        in.frames[i] = m.rpmFrames;
+        in.motorA[i] = m.current;
+    }
+    return in;
+}
+
+// DBG EVT lines for the torque loop (log only):
+//   DBG EVT <ms> torque mode=<torque|park|hold|fallback> estL= estR= intM= intD= glitches= parks= fallbacks=
+//     on a change of mode, at most one per 100 ms;
+//   DBG EVT <ms> torque-sign-suspect wheel=<L|R> n=<since boot>   (a wheel speeding up against its current)
+//   DBG EVT <ms> torque-diverge mode=<mean|diff> n=<since boot>   (saturated, error over 25 RPM and growing)
+//   DBG EVT <ms> torque-vesc-limited on|off n=<episodes> vinL= vinR= (a VESC delivering under half the ask:
+//     bus voltage out of range, regen cut; the loop holds its integrators meanwhile)
+static void logTorque(const torque::Loop &loop, uint32_t now)
+{
+    static torque::Mode logged = torque::Mode::Park;
+    static uint32_t lastMs = 0, sus = 0, div = 0;
+    static bool limited = false;
+    if (loop.vescLimited() != limited)
+    {
+        limited = loop.vescLimited();
+        telemetry::Telemetry::logf("DBG EVT %lu torque-vesc-limited %s n=%lu vinL=%.1f vinR=%.1f\n",
+                                   static_cast<unsigned long>(now), limited ? "on" : "off",
+                                   static_cast<unsigned long>(loop.vescLimits()), measuredMotors[0].inputVoltage,
+                                   measuredMotors[1].inputVoltage);
+    }
+    if (loop.mode() != logged && now - lastMs >= 100)
+    {
+        logged = loop.mode();
+        lastMs = now;
+        telemetry::Telemetry::logf(
+            "DBG EVT %lu torque mode=%s estL=%.1f estR=%.1f intM=%.2f intD=%.2f glitches=%lu parks=%lu fallbacks=%lu\n",
+            static_cast<unsigned long>(now), torque::modeName(logged), loop.estimate(0), loop.estimate(1),
+            loop.integratorMean(), loop.integratorDiff(), static_cast<unsigned long>(loop.glitches()),
+            static_cast<unsigned long>(loop.parks()), static_cast<unsigned long>(loop.fallbacks()));
+    }
+    if (loop.signSuspects() != sus)
+    {
+        sus = loop.signSuspects();
+        telemetry::Telemetry::logf("DBG EVT %lu torque-sign-suspect wheel=%c n=%lu\n", static_cast<unsigned long>(now),
+                                   loop.lastSignSuspectWheel() ? 'R' : 'L', static_cast<unsigned long>(sus));
+    }
+    if (loop.diverges() != div)
+    {
+        div = loop.diverges();
+        telemetry::Telemetry::logf("DBG EVT %lu torque-diverge mode=%s n=%lu\n", static_cast<unsigned long>(now),
+                                   loop.lastDivergeMode() ? "diff" : "mean", static_cast<unsigned long>(div));
+    }
+}
+
 // Clear RPM-drive state when there is no RPM command.
 static void idleRpmDrive(uint32_t now)
 {
     turnSmoother = {};
     sdLogPivotWeight = 0.0f;
+    if (TORQUE_LOOP_ENABLED)
+    {
+        torqueLoop.reset(); // the next LEAN/REMOTE tick starts parked, on today's path
+        sdLogTorque = false;
+    }
     for (int side = 0; side < 2; ++side)
     {
         stopGuard[side].reset();
@@ -258,6 +343,30 @@ static void setMotorPower(MotorTargets targets, float dt, float leanForwardInche
     // own direction instead of a near-zero or reversed command (stop_band_guard.h).
     const uint32_t now = millis();
     const float leftWanted = leftRpms, rightWanted = rightRpms;
+    // Option B: these are the loop's references. On current control the guard,
+    // hold brake and reverse brake below have nothing to do: a current command
+    // never shorts the motor (torque_loop.h), which is all the guard prevents.
+    if (TORQUE_LOOP_ENABLED)
+    {
+        const torque::Output o = torqueLoop.update(torqueInputs(leftWanted, rightWanted, dt, now));
+        logTorque(torqueLoop, now);
+        sdLogTorque = o.torque();
+        if (o.torque())
+        {
+            for (int side = 0; side < 2; ++side)
+            {
+                stopGuard[side].reset();
+                logStopGuard(side, side ? rightMeasuredRPM : leftMeasuredRPM, side ? rightWanted : leftWanted, now);
+            }
+            vescSetCurrent(can1, motors.leftId, o.amps[0]);
+            vescSetCurrent(can1, motors.rightId, o.amps[1]);
+            lastSent[0] = leftWanted;
+            lastSent[1] = rightWanted;
+            motorTelemetry = {wheels.left, wheels.right, leftWanted, rightWanted};
+            sdLogPivotWeight = wheels.pivot;
+            return;
+        }
+    }
     const auto fresh = [now](const VescStatus &m) { return m.rpmFrames != 0 && now - m.lastRpmMs <= STOP_GUARD_FRESH_MS; };
     leftRpms = stopGuard[0].apply(leftRpms, leftMeasuredRPM, fresh(measuredMotors[0]));
     rightRpms = stopGuard[1].apply(rightRpms, rightMeasuredRPM, fresh(measuredMotors[1]));
@@ -1109,6 +1218,28 @@ static bench::Output updateBench(uint32_t now)
         in.rpm[i] = m.erpm / VESC_ERPM_PER_WHEEL_RPM;
         in.current[i] = m.current;
     }
+    if (TORQUE_LOOP_ENABLED)
+    {
+        // Option B: the current sign check (torque_bench.h) runs first; the bench
+        // steps start only once it has passed for this request.
+        if (!in.requested)
+            torqueSignCheck.clear();
+        else if (!torqueSignCheck.passed() && !benchRoutine.active())
+        {
+            if (!torqueSignCheck.active() && !torqueSignCheck.failed())
+                torqueSignCheck.start(in);
+            const torque::SignCheck::Output sc = torqueSignCheck.update(in);
+            if (torqueSignCheck.failed())
+                settings::benchTest.reset();
+            bench::Output out;
+            out.cmd = sc.cmd == torque::SignCheck::Cmd::Current   ? bench::Cmd::Current
+                      : sc.cmd == torque::SignCheck::Cmd::Brake   ? bench::Cmd::Brake
+                      : sc.cmd == torque::SignCheck::Cmd::Release ? bench::Cmd::Release
+                                                                  : bench::Cmd::None;
+            out.value = sc.value;
+            return out;
+        }
+    }
     const bench::Output out = benchRoutine.update(in);
     if (out.clearRequest)
         settings::benchTest.reset(); // RAM only; the dashboard shows OFF on its next read
@@ -1320,8 +1451,25 @@ static void updateDrive()
         switch (benchCommand.cmd)
         {
         case bench::Cmd::Rpm:
+            if (TORQUE_LOOP_ENABLED)
+            {
+                // Option B: the bench's RPM steps through the torque loop, wheels-off gains.
+                const torque::Output o =
+                    torqueBenchLoop.update(torqueInputs(benchCommand.value, benchCommand.value, dt, now));
+                logTorque(torqueBenchLoop, now);
+                if (o.torque())
+                {
+                    vescSetCurrent(can1, motors.leftId, o.amps[0]);
+                    vescSetCurrent(can1, motors.rightId, o.amps[1]);
+                    break;
+                }
+            }
             vescSetWheelRPM(can1, motors.leftId, static_cast<int32_t>(lroundf(benchCommand.value)));
             vescSetWheelRPM(can1, motors.rightId, static_cast<int32_t>(lroundf(benchCommand.value)));
+            break;
+        case bench::Cmd::Current: // Option B sign check only
+            vescSetCurrent(can1, motors.leftId, benchCommand.value);
+            vescSetCurrent(can1, motors.rightId, benchCommand.value);
             break;
         case bench::Cmd::Brake:
             vescSetBrakeCurrent(can1, motors.leftId, benchCommand.value);
@@ -1835,7 +1983,8 @@ static void updateSdLog()
         const bool stopped = current == DISARM || (current == LEAN ? lean.stopped : remoteMode.getTelemetry().stopped);
         s.flags = (stopGuard[0].engaged() ? sdlog::FlagGuardL : 0) | (stopGuard[1].engaged() ? sdlog::FlagGuardR : 0) |
                   (leanMode.isSeated() ? sdlog::FlagSeated : 0) | (safetyBrake ? sdlog::FlagSafetyBrake : 0) |
-                  (stopped ? sdlog::FlagStopped : 0) | (rpmDrive ? sdlog::FlagRpmDrive : 0);
+                  (stopped ? sdlog::FlagStopped : 0) | (rpmDrive ? sdlog::FlagRpmDrive : 0) |
+                  (TORQUE_LOOP_ENABLED && rpmDrive && sdLogTorque ? sdlog::FlagTorque : 0);
         s.ageL = l.rpmFrames ? now - l.lastRpmMs : 255;
         s.ageR = r.rpmFrames ? now - r.lastRpmMs : 255;
         s.speed = lean.speed;
@@ -1968,6 +2117,12 @@ void loop()
     {
         telemetry::Telemetry::logf("%s", benchRoutine.line());
         benchRoutine.popLine();
+    }
+    if (TORQUE_LOOP_ENABLED && torqueSignCheck.hasLine() &&
+        telemetry::Telemetry::hasRoom(strlen(torqueSignCheck.line())))
+    {
+        telemetry::Telemetry::logf("%s", torqueSignCheck.line());
+        torqueSignCheck.popLine();
     }
     {
         const bool disarmed = modeState.current() == DISARM;

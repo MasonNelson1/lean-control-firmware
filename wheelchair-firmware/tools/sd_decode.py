@@ -54,6 +54,7 @@ SAMPLE = struct.Struct("<IBBBB12hHH2h4h4H2hBB")  # 62 bytes, src/sd_log.h struct
 NAN_I16 = -32768
 MODES = ("LEAN", "REMOTE", "DISARM", "ASSIST")
 FLAG_GUARD_L, FLAG_GUARD_R, FLAG_SEATED, FLAG_SAFETY_BRAKE, FLAG_STOPPED, FLAG_RPM_DRIVE = 1, 2, 4, 8, 16, 32
+FLAG_TORQUE = 64  # Option B (torque_loop.h): the wheels were on Teensy current control; 0 on every older build
 
 # The tap log's header (tools/chair_tap.py HEADER).
 TAP_HEADER = ("host_time,time_ms,F,B,L,R,total,userWeight,speed,turn,leftTargetRPM,rightTargetRPM,"
@@ -63,7 +64,7 @@ TAP_HEADER = ("host_time,time_ms,F,B,L,R,total,userWeight,speed,turn,leftTargetR
 COLUMNS = ["time_ms", "mode", "speed", "turn", "targetL", "targetR", "sentL", "sentR", "rpmL", "rpmR",
            "ageL", "ageR", "motorL", "motorR", "batteryL", "batteryR", "vinL", "vinR", "dutyL", "dutyR",
            "copX", "copY", "copDx", "copDy", "rawF", "rawB", "rawL", "rawR", "yawL", "yawR", "pivot",
-           "brakeLevel", "guardL", "guardR", "seated", "safetyBrake", "stopped", "rpmDrive"]
+           "brakeLevel", "guardL", "guardR", "seated", "safetyBrake", "stopped", "rpmDrive", "torque"]
 
 # Same numbers as the firmware and tools/drive_log.py use.
 CIRC_M = 74.75 * 0.0254   # wheel circumference (setting "Wheel circumference" can override it on the chair)
@@ -121,6 +122,7 @@ def _sample(payload):
         "guardL": int(bool(flags & FLAG_GUARD_L)), "guardR": int(bool(flags & FLAG_GUARD_R)),
         "seated": int(bool(flags & FLAG_SEATED)), "safetyBrake": int(bool(flags & FLAG_SAFETY_BRAKE)),
         "stopped": int(bool(flags & FLAG_STOPPED)), "rpmDrive": int(bool(flags & FLAG_RPM_DRIVE)),
+        "torque": int(bool(flags & FLAG_TORQUE)),
     }
 
 

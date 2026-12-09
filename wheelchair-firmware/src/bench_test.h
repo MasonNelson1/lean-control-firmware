@@ -118,7 +118,8 @@ enum class Cmd : uint8_t
     None,  // not running: main.cpp does what DISARM always does
     Rpm,   // vescSetWheelRPM(value) on both
     Brake, // vescSetBrakeCurrent(value) on both
-    Release // vescSetCurrent(0) on both
+    Release, // vescSetCurrent(0) on both
+    Current  // vescSetCurrent(value) on both: only the Option B sign check (torque_bench.h) asks for it
 };
 
 struct Output

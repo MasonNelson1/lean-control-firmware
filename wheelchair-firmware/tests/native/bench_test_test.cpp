@@ -57,6 +57,7 @@ struct Motor
             }
             current = -o.value * (rpm != 0);
             break;
+        case Cmd::Current: // only the Option B sign check sends it; the routine never does
         case Cmd::Release:
         case Cmd::None:
             if (!stuck)

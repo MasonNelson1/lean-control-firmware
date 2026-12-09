@@ -170,6 +170,8 @@ constexpr uint8_t FlagSeated = 1 << 2;      // seat load says someone is in the 
 constexpr uint8_t FlagSafetyBrake = 1 << 3; // safety brake latched
 constexpr uint8_t FlagStopped = 1 << 4;     // the telemetry row's "stopped" column
 constexpr uint8_t FlagRpmDrive = 1 << 5;    // LEAN or REMOTE: the target/sent RPM are live commands
+constexpr uint8_t FlagTorque = 1 << 6;      // Option B: the wheels were on Teensy current control (torque_loop.h);
+                                            // "sent" is then the loop's reference, not an RPM setpoint
 
 // One 50 Hz sample: what the firmware already holds in RAM. Offsets are those
 // of the record's payload; "x100" means the stored integer is the value times 100.

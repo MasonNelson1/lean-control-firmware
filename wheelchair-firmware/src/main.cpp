@@ -399,6 +399,16 @@ static void applyKnobs()
 // active profile and the main bank, so they survive e-stops (Charles, 2026-11-22).
 static void saveSettingsToActiveProfile(const char *why)
 {
+    // Known issue 1 in docs/CONTROL-SYSTEM.md, fixed 2026-12-09 (Option A, rung 1 of
+    // the ladder): Persistence::save() writes only when the store is marked dirty,
+    // and only a Bluetooth change (Protocol::changed) marked it. A value set here in
+    // the firmware (a flash's seed, a reach calibration) was changed in RAM, the save
+    // logged mainOk=1 and wrote nothing, and the next power-on brought the old value
+    // back: on 2026-12-08 the back reach 1.35 in and smoothing 0.08 s of build
+    // d655fff7 were never ridden. Comparing RAM against what was last saved first
+    // makes every save here real. Behaviour change: a reach calibration now survives
+    // a power-off, as the comment in finishReachCalibration always said it should.
+    settings::persistence.refreshDirty();
     static uint8_t payload[config::Persistence::ProfileCapacity];
     static uint8_t existing[config::Persistence::ProfileCapacity];
     uint8_t name[config::Persistence::ProfileNameSize] = {};
@@ -692,7 +702,8 @@ void setup()
         // and only a Bluetooth change marks it (Protocol::changed). So the save
         // logged mainOk=1 and wrote nothing, and from the next power-on the chair
         // was back on 0.15 s and 1.59 in: the SD replay of every later ride fits
-        // lowTau 0.15 and reach 1.88/1.59. The rung seed calls refreshDirty().
+        // lowTau 0.15 and reach 1.88/1.59. saveSettingsToActiveProfile now calls
+        // refreshDirty() itself (known issue 1); the calls here say so where it matters.
         // reachBack 1.35 is dropped: with the reverse curve at 1.2 the leans Mason
         // made already ask 0.9-1.5 m/s at 1.59 (docs/tuning-options/OPTION-A-refine.md).
         constexpr uint8_t SEED_RUNG = 0xB0 + common::OPTION_A_RUNG;

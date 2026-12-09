@@ -1,0 +1,68 @@
+                                                      events                   chair (log)                          twin   median |twin-chair|
+fwd->back: stop (s)                                        3              0.69 [0.60-0.73]              0.71 [0.62-0.80]                  0.03
+fwd->back: near zero, +-3 RPM (s)                          3              0.81 [0.70-1.65]              0.86 [0.73-1.69]                  0.09
+fwd->back: zero to 0.5 m/s back (s)                        3    0.50 [0.38-0.50] never 1/3    1.34 [0.25-1.34] never 1/3                  0.84
+fwd->back: top reverse (m/s)                               3              0.64 [0.44-0.84]              0.71 [0.33-1.06]                  0.11
+standstill -> 0.5 m/s back, from the lean (s)             10   1.30 [0.63-2.34] never 5/10   1.43 [0.81-2.38] never 5/10                  0.14
+standstill -> 0.5 m/s back, from first motion (s)         10   0.56 [0.32-0.76] never 5/10   0.67 [0.30-0.87] never 5/10                  0.11
+180 on the spot: 90 deg (s)                                3              0.83 [0.77-1.54]              1.52 [0.89-1.71]                  0.17
+180 on the spot: 180 deg (s)                               3                2.19 never 2/3                2.34 never 2/3                  0.15
+180 on the spot: peak (deg/s)                              3        179.03 [151.47-183.26]        149.35 [144.80-168.85]                 14.41
+180 on the spot: drift (m)                                 3              1.94 [0.96-2.23]              2.35 [1.04-2.36]                  0.13
+left into right: gap (s)                                   1                          0.23                   never (1/1)                     -
+left into right: body thrown sideways (in)                 1                           nan                          0.84                   nan
+180 from a roll: 180 deg (s)                              10   2.27 [2.01-3.04] never 7/10   2.00 [1.84-2.00] never 8/10                  0.26
+180 from a roll: peak (deg/s)                             10        139.22 [100.99-213.08]        170.55 [103.32-199.34]                 33.47
+180 from a roll: forward travel (m)                       10              1.81 [0.73-5.23]              1.43 [0.55-4.24]                  0.44
+hard stop from 2.5 m/s (s)                                 6              1.18 [0.60-2.44]              1.22 [0.52-2.56]                  0.12
+slow tight turn: wheel jolts / min                        10            30.02 [0.00-90.23]              0.00 [0.00-0.00]                 30.02
+  ... same, glitches removed (5-frame median)             10             0.00 [0.00-60.15]              0.00 [0.00-0.00]                  0.00
+shooting: chair creep (m)                                 10              0.00 [0.00-0.00]              0.00 [0.00-0.00]                  0.00
+
+Same events, same leans: each row runs Mason's lean from a ridden build's log (LEAN0018/19 on a69129e3,
+LEAN0022/24 on d655fff7) through that build in the twin, from the speed the chair had, and measures the
+log over the same window. 'never' = not reached within the window.
+
+RIDDEN builds (compare with the README's chair column):
+                                                                a69129e3 (fixes 2)            d655fff7 (fixes 3)   hand (README)        chair d655fff7
+fwd->back: stop (s)                                               0.83 [0.80-0.88]              0.88 [0.80-0.88]       0.45-0.85               1.4-2.1
+fwd->back: near zero, +-3 RPM (s)                                 0.72 [0.59-2.79]              0.72 [0.59-2.90]            ~0.1              0.45-1.1
+fwd->back: zero to 0.5 m/s back (s)                     1.32 [0.25-1.32] never 1/3    1.32 [0.24-1.32] never 1/3        0.02-0.4     0.75-1.2 or never
+fwd->back: top reverse (m/s)                                      0.69 [0.26-1.07]              0.69 [0.20-1.08]         0.8-1.7              0.3-0.75
+standstill -> 0.5 m/s back, from the lean (s)           1.43 [1.04-2.38] never 3/6    1.43 [1.04-2.38] never 3/6       0.02-0.13                   1.2
+standstill -> 0.5 m/s back, from first motion (s)       0.67 [0.30-0.69] never 3/6    0.67 [0.30-0.69] never 3/6               -                     -
+180 on the spot: 90 deg (s)                                       1.52 [0.89-1.71]              1.52 [0.89-1.71]       0.46-0.52              0.70-1.0
+180 on the spot: 180 deg (s)                                        2.34 never 2/3                2.34 never 2/3        0.87-1.0               1.4-1.8
+180 on the spot: peak (deg/s)                               149.35 [144.80-168.85]        149.35 [144.80-168.85]         230-265               100-200
+180 on the spot: drift (m)                                        2.35 [1.04-2.36]              2.35 [1.04-2.36]       0.12-0.26                     -
+left into right: gap (s)                                               never (1/1)                   never (1/1)       0.04-0.08          not measured
+left into right: body thrown sideways (in)                                    0.84                          0.84               -                     -
+180 from a roll: 180 deg (s)                                        2.11 never 5/6                2.11 never 5/6       0.95-1.25                     -
+180 from a roll: peak (deg/s)                               175.94 [106.01-207.89]        175.94 [106.01-207.89]         205-255                  ~135
+180 from a roll: forward travel (m)                               1.36 [0.92-3.54]              1.36 [0.92-3.54]         0.5-1.6               1.4-8.6
+hard stop from 2.5 m/s (s)                              0.98 [0.93-2.41] never 1/6              1.12 [0.93-2.50]               -                     -
+slow tight turn: wheel jolts / min                                0.00 [0.00-0.00]              0.00 [0.00-0.00]               -86 (a69129e3, 21 s), 101 (game)
+  ... same, glitches removed (5-frame median)                     0.00 [0.00-0.00]              0.00 [0.00-0.00]               -                     -
+shooting: chair creep (m)                                         0.00 [0.00-0.00]              0.00 [0.00-0.00]               0"chair moves under him"
+
+NEVER RIDDEN (predictions):
+                                                                           fixes 4                       fixes 5                       fixes 6   hand (README)        chair d655fff7
+fwd->back: stop (s)                                               0.88 [0.80-0.88]              0.76 [0.75-0.87]              0.76 [0.75-0.87]       0.45-0.85               1.4-2.1
+fwd->back: near zero, +-3 RPM (s)                                 0.72 [0.59-2.90]              0.41 [0.17-0.46]              0.41 [0.17-0.46]            ~0.1              0.45-1.1
+fwd->back: zero to 0.5 m/s back (s)                     1.32 [0.24-1.32] never 1/3              0.76 [0.19-0.81]              0.76 [0.19-0.81]        0.02-0.4     0.75-1.2 or never
+fwd->back: top reverse (m/s)                                      0.69 [0.20-1.08]              1.47 [1.14-1.57]              1.47 [1.14-1.57]         0.8-1.7              0.3-0.75
+standstill -> 0.5 m/s back, from the lean (s)           1.43 [1.04-2.38] never 3/6    0.83 [0.46-2.18] never 3/6    0.83 [0.46-2.18] never 3/6       0.02-0.13                   1.2
+standstill -> 0.5 m/s back, from first motion (s)       0.67 [0.30-0.69] never 3/6    0.21 [0.20-0.56] never 3/6    0.21 [0.20-0.56] never 3/6               -                     -
+180 on the spot: 90 deg (s)                                       1.56 [0.79-1.65]              1.56 [0.78-1.69]              0.58 [0.54-0.60]       0.46-0.52              0.70-1.0
+180 on the spot: 180 deg (s)                                        2.35 never 2/3                2.35 never 2/3              1.78 [1.55-1.93]        0.87-1.0               1.4-1.8
+180 on the spot: peak (deg/s)                               162.27 [147.91-166.39]        162.42 [147.91-166.39]        242.71 [229.75-246.37]         230-265               100-200
+180 on the spot: drift (m)                                        2.27 [0.93-2.38]              2.26 [0.85-2.38]              0.82 [0.08-1.43]       0.12-0.26                     -
+left into right: gap (s)                                               never (1/1)                   never (1/1)                   never (1/1)       0.04-0.08          not measured
+left into right: body thrown sideways (in)                                    1.21                          1.10                          1.56               -                     -
+180 from a roll: 180 deg (s)                                        2.07 never 5/6                2.07 never 5/6                1.73 never 5/6       0.95-1.25                     -
+180 from a roll: peak (deg/s)                               173.07 [122.77-205.38]        174.64 [122.77-202.50]        189.96 [143.67-250.93]         205-255                  ~135
+180 from a roll: forward travel (m)                               1.27 [0.92-2.76]              1.27 [0.92-2.76]              1.27 [0.90-3.40]         0.5-1.6               1.4-8.6
+hard stop from 2.5 m/s (s)                                        1.12 [0.93-2.50]              1.12 [0.93-2.60]              1.12 [0.93-2.60]               -                     -
+slow tight turn: wheel jolts / min                                0.00 [0.00-0.00]              0.00 [0.00-0.00]              0.00 [0.00-0.00]               -86 (a69129e3, 21 s), 101 (game)
+  ... same, glitches removed (5-frame median)                     0.00 [0.00-0.00]              0.00 [0.00-0.00]              0.00 [0.00-0.00]               -                     -
+shooting: chair creep (m)                                         0.00 [0.00-0.00]              0.00 [0.00-0.00]              0.00 [0.00-0.00]               0"chair moves under him"

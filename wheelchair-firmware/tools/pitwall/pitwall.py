@@ -47,7 +47,7 @@ PORT = 7788
 # The folder the option builds come from (branch charles/options-integrated, 2026-12-09).
 # Override with PITWALL_WORK if the worktree moves.
 WORK = os.environ.get("PITWALL_WORK") or (
-    "C:/Users/CharlesFriley/.t3/worktrees/LEAN-Codebase/t3-e17e7435-f0dc3423aed06bcd/wheelchair-firmware")
+    "C:/Users/CharlesFriley/Projects/LEAN-tuning/wheelchair-firmware")
 LIVE = os.environ.get("PITWALL_LIVE") or os.path.join(ROOT, "logs", "live", "current.csv")
 SD_DIR = os.path.join(ROOT, "logs", "sd")
 FLASH_TARGET = os.path.join(TOOLS, "flash_target.json")

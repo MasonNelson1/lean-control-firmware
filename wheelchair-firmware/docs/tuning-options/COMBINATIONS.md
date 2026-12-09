@@ -68,7 +68,7 @@ than `expect`. One folder serves every combination: select the combination there
 worktree moves, use wherever `charles/options-integrated` is checked out, with
 `\wheelchair-firmware` on the end):
 
-`C:/Users/CharlesFriley/.t3/worktrees/LEAN-Codebase/t3-e17e7435-f0dc3423aed06bcd/wheelchair-firmware`
+`C:/Users/CharlesFriley/Projects/LEAN-tuning/wheelchair-firmware`
 
 ```json
 {"dir": "<that folder>", "expect": "<stamp from the table>", "what": "options <name>: <one line>"}

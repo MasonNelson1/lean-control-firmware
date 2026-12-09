@@ -73,7 +73,7 @@ Prefer cards over writing `flash_target.json` by hand, so the team always sees w
 ## The loop, mechanically
 
 All builds come from one folder, the `charles/options-integrated` worktree:
-`C:/Users/CharlesFriley/.t3/worktrees/LEAN-Codebase/t3-e17e7435-f0dc3423aed06bcd/wheelchair-firmware`
+`C:/Users/CharlesFriley/Projects/LEAN-tuning/wheelchair-firmware`
 
 **Switch option combination (about 1 minute):**
 `python -X utf8 tools\options_select.py <name>`. It prints the stamp and the

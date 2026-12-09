@@ -1228,7 +1228,7 @@ static void updateRegen(uint32_t now)
         if (values)
             in.fault[i] = v.values.fault;
     }
-    // The setting starts at the 8.5 A baseline at power-on (drive_constants.h),
+    // The setting starts at the 7.5 A baseline at power-on (drive_constants.h),
     // before either VESC has been heard from, and the controller refuses a raise
     // it can't make yet and resets the setting to 3 A. So a raise is only passed
     // on once it would be accepted (DISARM, no VESC write running, both VESCs
@@ -1276,8 +1276,9 @@ static vescpatch::Gate vescPatchGate()
     g.safetyBrake = safetyBrake;
     g.benchActive = benchRoutine.active();
     g.writerBusy = vescJobActive();
-    // Above the 8.5 A baseline only: a write stores the live limit on the VESC,
+    // Above the 7.5 A baseline only: a write stores the live limit on the VESC,
     // and the baseline is what the team wants stored (REGEN_LIMIT_BASELINE_A).
+    // The -8.5 A both VESCs still hold in flash counts as above it.
     g.regenRaised = !regenControl.atOrBelow(common::REGEN_LIMIT_BASELINE_A);
     for (int i = 0; i < 2; ++i)
         g.fresh[i] = measuredMotors[i].rpmFrames != 0 && now - measuredMotors[i].lastRpmMs <= vescpatch::FreshMs;

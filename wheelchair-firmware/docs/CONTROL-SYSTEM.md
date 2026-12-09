@@ -43,7 +43,7 @@ These came out of reading the whole system end to end. The first five change how
 | 1 | **A reach calibration is not saved to the main EEPROM bank.** `finishReachCalibration()` writes settings 92-95 with `Field::update()`, which does not mark the bank dirty. `Persistence::save()` then returns `true` without writing (`config/Persistence.cpp:95`), and the log still says `mainOk=1`. | With no active profile (true on the replacement Teensy unless a profile was uploaded), **every hold calibration is lost at power-off**. The first-boot seed has the same problem. A later Bluetooth settings change does mark the bank dirty and saves everything in RAM, which hides the bug when it happens. | `driveModes/LeanDriveMode.cpp:698-708`, `main.cpp:376-394`, `main.cpp:629-642` | Call `settings::persistence.refreshDirty()` at the top of `saveSettingsToActiveProfile()`. One line. Behaviour change, so flag it before flashing. |
 | 2 | **Settings writes are accepted in LEAN, including Save, Revert, Defaults and ProfileMove.** | An explicit Save mid-ride stalls the loop for up to ~121 ms. Revert or Defaults mid-ride snaps every live-tuning field (112, 113, 120-132) back to its code default at once, and 1 s later that overwrites the live tuning store. | `main.cpp:1383` | Allow only `Set` (and `Read`) in LEAN; keep Save/Revert/Defaults/Profile* DISARM-only. |
 | 3 | **The seeded empty-plate values look like the pre-2026-12-01 channel order.** The seed is F/B/L/R = 391/406/427/400; the code defaults (current wiring) are 427/391/406/400. | If channel F really sits near 427 empty, the 36-count gap exceeds `EmptyMaxShift = 30` and the automatic empty-seat zero is refused for good. Every corner baseline is then up to 36 counts off. | `main.cpp:635-638`, `driveModes/lean_layout.h:83-86`, `:240` | Check an empty-seat `DBG R` and `DBG CORNER ... auto=` on the chair. If `auto=0` persists, set 100-103 to the empty readings. |
-| 4 | **Boot dip and sticky fall-back of the regen limit.** Each VESC is sent 3 A of regen first and 8.5 A about 0.3 s later after every Teensy boot. Any VESC silence over 500 ms, or a failed read-back, drops the limit to 3 A until someone raises it by hand (3 → 5.5 → 8 → 8.5). | A rider who leaves DISARM in that window, or after a fall-back, rides with 3 A of regen per side: weak, chattering stops (E17). Nothing on the chair shows it. | `regen_limit.h`, `main.cpp:1280-1310` | Start the controller's target at the baseline when the VESC read-back already says 8.5 A; flash the LEDs while the limit is below the baseline (already on the to-build list in `WHERE-WE-ARE.md`). |
+| 4 | **Boot dip and sticky fall-back of the regen limit.** Each VESC is sent 3 A of regen first and 7.5 A about 0.3 s later after every Teensy boot. Any VESC silence over 500 ms, or a failed read-back, drops the limit to 3 A until someone raises it by hand (3 → 5.5 → 7.5). | A rider who leaves DISARM in that window, or after a fall-back, rides with 3 A of regen per side: weak, chattering stops (E17). Nothing on the chair shows it. | `regen_limit.h`, `main.cpp:1280-1310` | When a VESC's first read-back is at or above the baseline (both hold −8.5 A in flash, the baseline is 7.5 A), send the baseline at once instead of 3 A; flash the LEDs while the limit is below the baseline (already on the to-build list in `WHERE-WE-ARE.md`). |
 | 5 | **Holding DISARM for 0.5 s enters ASSIST from any mode, LEAN included.** ASSIST pushes in whatever direction the wheels are rolling, in pulses of up to 25 A, with no speed cap and no check that the rider is pushing. | A rider who holds the stop button gets about 0.5 s of free-wheel, then powered assist. Only a 1 Hz DISARM LED blink shows it. | `ModeStateMachine.cpp`, `driveModes/PushAssist.h` | Only allow the DISARM-hold into ASSIST from DISARM itself, with the wheels still. |
 | 6 | The gyro yaw rate is described as "LOG ONLY" in `gyro_yaw.h:3-4` and `main.cpp:169-172`, but it feeds the turn lean compensation (setting 125) whenever a fresh reading exists. | Turning `VESC_IMU_SLIP_LOG` off changes how the chair turns, despite the comment saying nothing changes. | `main.cpp:1099-1113` | Fix the comments. |
 | 7 | The safety brake cannot fire today. `SENSOR_FAULTS_LOG_ONLY = true` turns the rail, CoP-jump and seat-empty disarms into `would-disarm` log lines. | Intended for now ("no safety shut-offs yet"), but the brake and its LED path are untested on the chair. | `drive_constants.h:189`, `main.cpp:927-966`, `:1014-1035`, `:1150-1177` | When false positives reach zero, turn one check on at a time. |
@@ -273,7 +273,7 @@ All calibration goes through the CAL button, and only in LEAN with the rider sea
 
 ### 5.1 Starting one
 
-The CAL rule (`main.cpp:794-821`, `button_guard.h`, `drive_constants.h:291-304`): a calibration starts when the CAL line has been LOW **without a break for `CAL_HOLD_MS = 1000` ms**, while LEAN is selected and current, and the chair is stopped:
+The CAL rule (`main.cpp:794-821`, `button_guard.h`, `drive_constants.h:312-325`): a calibration starts when the CAL line has been LOW **without a break for `CAL_HOLD_MS = 1000` ms**, while LEAN is selected and current, and the chair is stopped:
 
 - both wheels under `CAL_STILL_RPM = 2` by a STATUS_1 frame no older than `CAL_STATUS_FRESH_MS = 200` ms, and
 - nothing commanding motion (target and sent RPM both under 2).
@@ -693,7 +693,7 @@ Constants used in the table:
 | 103 | Empty plate R (front-right) (13) | u16 | 400 (seed 400) | 0..4095 | ADC counts | EE | As above. |
 | 104-107 | Gain F/B/L/R (13) | f32 | 1.0 | 0.1..10 | × | EE | Corner per-channel force gains (`LeanDriveMode.cpp:27`). |
 | 110 | Bench test (14) | Enum {OFF 0, RUN 1} | OFF | choices | - | **RAM** | RUN starts the wheels-off routine (`main.cpp:974`). The firmware resets it to OFF when the run ends (`:990-991`). See [Bench test](#bench-test-srcbench_testh). |
-| 111 | Regen limit per side (15) | f32 RaiseLimited | 8.5 (`REGEN_LIMIT_BASELINE_A`) | 3.0..10.0, at most +2.5 per Set | A | **RAM** | VESC `l_in_current_min`, sent live by `updateRegen()` (`main.cpp:1255-1317`). The firmware drops it to 3 A or to a soft value on a trip (`:1304-1310`). |
+| 111 | Regen limit per side (15) | f32 RaiseLimited | 7.5 (`REGEN_LIMIT_BASELINE_A`) | 3.0..10.0, at most +2.5 per Set | A | **RAM** | VESC `l_in_current_min`, sent live by `updateRegen()` (`main.cpp:1255-1317`). The firmware drops it to 3 A or to a soft value on a trip (`:1304-1310`). |
 | 112 | Wheel hold brake (1) | f32 | 24.0 (`STOP_GUARD_BRAKE_MAX_A`) | 0..24 | A | TS | Brake-current cap for a wheel held by the stop-band guard. 0 means the floor-RPM setpoint (`main.cpp:305-316`). |
 | 113 | Reverse steering flip (2) | bool | false | - | - | TS | Turn reversal while rolling backward (`main.cpp:1136`). |
 | 120 | Turn response time (2) | f32 | 0.04 | 0.01..0.5 | s | TS | Turn smoother tau (`main.cpp:235-236`). |
@@ -858,7 +858,7 @@ Details:
 | 13 | ProfileChunk | offset u16 (must equal bytes received so far), data | **yes** |
 | 14 | ProfileCommit | ∅. Validates every record (no duplicates, known IDs, types match, `update()` passes, **every persistent field present**, cross-field validator), drops RAM-only records, restores RAM, then writes the slot. `TooLarge` if the kept records are over 415 B (`Protocol.cpp:220-265`) | **yes** |
 | 15 | ProfileMove | slot a, slot b (must be adjacent) → swaps them (`:65-70`) | **yes** |
-| 0x40-0x4F | Extension (`ExtensionBase`, `Protocol.h:34`) | 0x40 VESC Patch, 0x41 VESC Status, 0x42 VESC Read (`vesc_patch.h:29-31`, `main.cpp:1341-1359`). The handler gates itself: reads allowed in any mode; writes need DISARM, both VESCs fresh (≤200 ms), both wheels < 3 RPM, no safety brake, no bench run, and regen not above 8.5 A (`vesc_patch.h:385-405`) | ext. |
+| 0x40-0x4F | Extension (`ExtensionBase`, `Protocol.h:34`) | 0x40 VESC Patch, 0x41 VESC Status, 0x42 VESC Read (`vesc_patch.h:29-31`, `main.cpp:1341-1359`). The handler gates itself: reads allowed in any mode; writes need DISARM, both VESCs fresh (≤200 ms), both wheels < 3 RPM, no safety brake, no bench run, and regen not above 7.5 A (`vesc_patch.h:385-405`) | ext. |
 
 **Status codes** (`Protocol.h:30`): 0 Ok, 1 Version, 2 Malformed, 3 Unknown, 4 Invalid, 5 NotDisarmed, 6 Storage, 7 TooLarge.
 
@@ -914,7 +914,7 @@ The stop-band guard is reset on every tick that sends no RPM command (`idleStopG
 
 ### Buttons: qualification (debounce) and timing
 
-Buttons are active-LOW with `INPUT_PULLUP`. Pins: LEAN 24, REMOTE 26, DISARM 25, CAL 4 (`common.h:16-19`). A `CHANGE` interrupt on each line only timestamps edges into `btnguard::Capture`, a 64-entry ring (`button_guard.h:80-168`, `main.cpp:354-358`). The main loop qualifies presses in `btnguard::Guard` (`button_guard.h:194-359`). Times come from `drive_constants.h:293-310`:
+Buttons are active-LOW with `INPUT_PULLUP`. Pins: LEAN 24, REMOTE 26, DISARM 25, CAL 4 (`common.h:16-19`). A `CHANGE` interrupt on each line only timestamps edges into `btnguard::Capture`, a 64-entry ring (`button_guard.h:80-168`, `main.cpp:354-358`). The main loop qualifies presses in `btnguard::Guard` (`button_guard.h:194-359`). Times come from `drive_constants.h:314-331`:
 
 | Parameter | Value | Meaning |
 |---|---|---|
@@ -1202,7 +1202,7 @@ An abort brakes both wheels at 15 A until they are still, for at most 4 s, then 
 2. **The "DISARM-only writes" rule no longer holds.** `main.cpp:1383` passes `writable = DISARM || LEAN`, so **Save, Revert, Defaults and ProfileMove all run in LEAN, moving or not**. The comment at `:1380-1382` says EEPROM saves still wait for DISARM, but only the *automatic* saves do. An explicit Save or a ProfileMove writes EEPROM mid-ride, and that stalls the loop (the code comment says up to 121 ms). A Revert or Defaults mid-ride resets every RAM-only live tuning field (112, 113, 120-132) to its code default at once, then overwrites the tuning store with those defaults 1 s later at standstill.
    - Stale as a result: `Protocol.h:69-71`, CONFIGURATION.md "Applying settings", and the `chair_config.py` docstring and help text ("DISARM only").
 3. **Revert or Defaults also wipe the stored live tuning**, even in DISARM. `persistence.load()` and `registry.defaults()` reset the RAM-only fields. Nothing calls `loadTuning()` afterwards (only `activateProfile` does, `main.cpp:500`), and `tuningChangedAt` is armed, so the defaults get saved over the store. In effect "Revert" means "revert persistent settings and factory-reset the live tuning".
-4. **The regen limit can jump 3 → 8.5 A without the 2.5 A step rule.** `selectProfile`, Revert and Defaults reset field 111 to 8.5 A through `Field::reset()`, which bypasses `RaiseLimitedField`. `regen::Controller` accepts any requested raise once DISARM and fresh (`regen_limit.h:299-334`). After a suspected battery trip the code says the limit "stays at 3 A until the next power-on or someone raises it" (`drive_constants.h:201-203`), but a profile-knob confirm or a Revert raises it in one step. `drive_constants.h:199` does mention the profile and Revert reset, so this may be intended, but it contradicts the trip-hold comment.
+4. **The regen limit can jump 3 → 7.5 A without the 2.5 A step rule.** `selectProfile`, Revert and Defaults reset field 111 to 7.5 A through `Field::reset()`, which bypasses `RaiseLimitedField`. `regen::Controller` accepts any requested raise once DISARM and fresh (`regen_limit.h:299-334`). After a suspected battery trip the code says the limit "stays at 3 A until the next power-on or someone raises it" (`drive_constants.h:212-214`), but a profile-knob confirm or a Revert raises it in one step. `drive_constants.h:196` does mention the profile and Revert reset, so this may be intended, but it contradicts the trip-hold comment.
 5. **Holding DISARM ≥ 0.5 s enters ASSIST from any mode, LEAN included.** In ASSIST the motors push in the direction the wheel is already rolling: 50 %-duty pulses of up to 25 A, scaled by (speed/knob speed)^0.6. There is no speed cap (the fraction saturates at 1 but the boost stays at the maximum) and no check that the rider is pushing. A rider who holds the stop button gets about 0.5 s of free-wheel, then powered assist. The only visible signal is the DISARM LED blinking at 1 Hz. This is long-standing design (from the original team) but worth a hard look. `PushAssist::minRpm` and `amps` are unused.
 6. **The seeded empty-plate values are a channel permutation of the code defaults.**
    - Seed: F/B/L/R = 391/406/427/400 (`main.cpp:635-638`).
@@ -1376,7 +1376,7 @@ Each consumer has its own staleness threshold. All are based on `millis()` stamp
 |---|---|---|---|
 | `vescFresh(v, ms)` helper | any status frame, `frames > 0 && now − lastMs ≤ ms` | caller's | `src/vesc_can.h:100-104` |
 | Stop-band guard arms only with fresh speed | STATUS_1 (`rpmFrames`, `lastRpmMs`) | 100 ms (`STOP_GUARD_FRESH_MS`) | `src/main.cpp:142-143,295-297` |
-| CAL "chair stopped" check | STATUS_1, both sides | 200 ms (`CAL_STATUS_FRESH_MS`) | `src/drive_constants.h:310`; `src/main.cpp:712-715` |
+| CAL "chair stopped" check | STATUS_1, both sides | 200 ms (`CAL_STATUS_FRESH_MS`) | `src/drive_constants.h:331`; `src/main.cpp:712-715` |
 | VESC write gate (`vescpatch::Gate.fresh`) | STATUS_1 | 200 ms (`vescpatch::FreshMs`) | `src/vesc_patch.h:43-44`; `src/main.cpp:1331-1332` |
 | Bench test | STATUS_1 | 200 ms (`bench::VescSilentMs`) | `src/bench_test.h:44`; `src/main.cpp:982` |
 | Braking lean comp / gyro-yaw "still" | STATUS_1 | 100 ms (`brakecomp::StaleMs`) | `src/brake_lean_comp.h:47`; `src/main.cpp:1535` |
@@ -1553,7 +1553,7 @@ Telemetry slots: `publishTelemetry()` runs at 20 Hz; `slot = tick % 20` gives ea
 
 Each VESC limits the current it pushes back into the battery during braking by mcconf `l_in_current_min` (negative). The battery is a Bioenno BLF-4830A, LiFePO4 16s (~53 V), whose protection board trips on charge overcurrent (`src/regen_limit.h:3-6`; `src/drive_constants.h:174-177`). The controller sets this limit **live, without storing it**, via CAN packet 23 `CONF_CURRENT_LIMITS_IN`. In VESC 6.06 `comm_can.c`, packet 23 decodes two `float32` (scale 1e3) values, assigns `l_in_current_min` and `l_in_current_max`, and calls `mc_interface_set_configuration()`; packet 24 would also write flash (`src/regen_limit.h:9-14`). Because the frame sets both limits, `l_in_current_max` is first read from the VESC (`GET_MCCONF`) and sent back unchanged. `mcpwm_foc_set_configuration` stops the motor only when `foc_f_zv` or `foc_hfi_samples` change, so applying it mid-ride does not drop the motor (`src/regen_limit.h:15-18`).
 
-Payload: `int32(round(min × 1000))`, `int32(round(max × 1000))`, big-endian (`src/regen_limit.h:64-76`). Example for 8.5 A with max 30 A: `FF FF DE CC 00 00 75 30`.
+Payload: `int32(round(min × 1000))`, `int32(round(max × 1000))`, big-endian (`src/regen_limit.h:64-76`). Example for 7.5 A with max 30 A: `FF FF E2 B4 00 00 75 30` (−7500 and 30000).
 
 `GET_MCCONF` parse: reply byte 0 = 14, bytes 1–4 = `MCCONF_SIGNATURE` 788332866 (`confgenerator_6_06.h`), `l_in_current_max` at byte 17, `l_in_current_min` at byte 21 (both `float32_auto`, decoded like `buffer_get_float32_auto`) (`src/regen_limit.h:48-53,78-104`).
 
@@ -1564,7 +1564,7 @@ Pure logic, no Arduino: `main.cpp` builds `regen::Inputs` every loop, sends what
 | Constant | Value | Meaning / reason | Where |
 |---|---|---|---|
 | `REGEN_LIMIT_DEFAULT_A` (`regen::DefaultA`) | 3.0 A | Fall-back value after a suspected trip, silent VESC, read-back mismatch; controller's initial `target_` | `src/drive_constants.h:191`; `src/regen_limit.h:55` |
-| `REGEN_LIMIT_BASELINE_A` | 8.5 A | Setting's power-on value; "the limit the team settled on, together with the −24 A motor limit" (court 2026-12-01, E15). With regen at 3 A the −24 A motor limit made motor current surge to −28..−33 A in a hard stop | `src/drive_constants.h:194-212` |
+| `REGEN_LIMIT_BASELINE_A` | 7.5 A per side (15 A into the pack) | Setting's power-on value, and where recovery after a soft fall-back stops. It was 8.5 A from 2026-12-01: "the limit the team settled on, together with the −24 A motor limit" (court, E15); with regen at 3 A the −24 A motor limit made motor current surge to −28..−33 A in a hard stop. On 2026-12-08 the team moved it to 7.5 A; every ride up to 2026-12-05 was at 8.5 A | `src/drive_constants.h:195-233` |
 | `REGEN_LIMIT_MAX_A` | 10.0 A per side (20 A into the pack) | Top of the planned test, not a battery rating | `src/drive_constants.h:180-181,192` |
 | `REGEN_LIMIT_MAX_RAISE_A` | 2.5 A per write | Raise step limit on the setting (3 → 5.5 → 8 ...); lowering unlimited | `src/drive_constants.h:182-183,193` |
 | `MatchA` | 0.01 A | VESC stores int32 mA / 1e3, exact to 1 mA | `src/regen_limit.h:56` |
@@ -1574,26 +1574,26 @@ Pure logic, no Arduino: `main.cpp` builds `regen::Inputs` every loop, sends what
 | `ReadBackoffMs` | 5000 ms | after 3 unanswered GETs; the periodic probe still reads every 30 s | `src/regen_limit.h:60` |
 | `RaiseWaitMs` | 3000 ms | a raise waiting for read-backs gives up | `src/regen_limit.h:61` |
 | `MaxVerifyFailures` | 3 | consecutive verify failures before it stops re-sending to that VESC | `src/regen_limit.h:62` |
-| `REGEN_TRIP_RISE_V` | 1.5 V | rise above reference that counts as a trip | `src/drive_constants.h:218-221,249` |
-| `REGEN_TRIP_WINDOW_MS` | 2000 ms | reference window | `src/drive_constants.h:222,250` |
-| `REGEN_TRIP_MAX_VIN` | 56.5 V | absolute bus limit; 0.5 V under the VESCs' 57 V fault | `src/drive_constants.h:234-235,251` |
-| `REGEN_TRIP_REGEN_A` | −2.0 A (summed) | "meaningful regen" | `src/drive_constants.h:236-244,252` |
-| `REGEN_TRIP_REST_MAX_A` | +1.0 A (summed) | at or below this a sample counts as rest/regen for the reference | `src/drive_constants.h:222-227,253` |
-| `REGEN_TRIP_RECENT_MS` | 300 ms | hold-off after a draw; regen "recent" window; STATUS_4 (50 Hz) and voltage samples don't line up | `src/drive_constants.h:224,245-246,254` |
-| `REGEN_TRIP_VIN_VALID` | 40 V | ignore 0/garbage voltages | `src/drive_constants.h:247,255` |
-| `REGEN_TRIP_REARM_MS` | 2000 ms | one trip per episode | `src/drive_constants.h:248,256` |
-| `REGEN_SOFT_FLOOR_A` | 5.5 A per side | soft fall-back never goes under this; 3 A chattered on 2026-12-01, 5 A did not | `src/drive_constants.h:262-264,271` |
-| `REGEN_RISE_TARGET_V` | 1.2 V | rise the lowered limit is sized for, 0.3 V under the trip | `src/drive_constants.h:265-266,272` |
-| `REGEN_EST_MIN_A` | 6.0 A summed | a regen stretch must reach this to count as a resistance measurement | `src/drive_constants.h:267-268,273` |
-| `REGEN_RECOVER_MS` | 10 000 ms | least time between a soft fall-back / recovery step and the next step up | `src/drive_constants.h:269-270,274` |
+| `REGEN_TRIP_RISE_V` | 1.5 V | rise above reference that counts as a trip | `src/drive_constants.h:239-242,270` |
+| `REGEN_TRIP_WINDOW_MS` | 2000 ms | reference window | `src/drive_constants.h:243,271` |
+| `REGEN_TRIP_MAX_VIN` | 56.5 V | absolute bus limit; 0.5 V under the VESCs' 57 V fault | `src/drive_constants.h:255-256,272` |
+| `REGEN_TRIP_REGEN_A` | −2.0 A (summed) | "meaningful regen" | `src/drive_constants.h:257-265,273` |
+| `REGEN_TRIP_REST_MAX_A` | +1.0 A (summed) | at or below this a sample counts as rest/regen for the reference | `src/drive_constants.h:243-248,274` |
+| `REGEN_TRIP_RECENT_MS` | 300 ms | hold-off after a draw; regen "recent" window; STATUS_4 (50 Hz) and voltage samples don't line up | `src/drive_constants.h:245,266-267,275` |
+| `REGEN_TRIP_VIN_VALID` | 40 V | ignore 0/garbage voltages | `src/drive_constants.h:268,276` |
+| `REGEN_TRIP_REARM_MS` | 2000 ms | one trip per episode | `src/drive_constants.h:269,277` |
+| `REGEN_SOFT_FLOOR_A` | 5.5 A per side | soft fall-back never goes under this; 3 A chattered on 2026-12-01, 5 A did not | `src/drive_constants.h:283-285,292` |
+| `REGEN_RISE_TARGET_V` | 1.2 V | rise the lowered limit is sized for, 0.3 V under the trip | `src/drive_constants.h:286-287,293` |
+| `REGEN_EST_MIN_A` | 6.0 A summed | a regen stretch must reach this to count as a resistance measurement | `src/drive_constants.h:288-289,294` |
+| `REGEN_RECOVER_MS` | 10 000 ms | least time between a soft fall-back / recovery step and the next step up | `src/drive_constants.h:290-291,295` |
 
-VESC-side context (newest snapshot, both sides): `l_max_vin` 57 V, `l_battery_regen_cut_start` 55 V, `l_battery_regen_cut_end` 57 V (the VESC tapers regen to zero between 55 and 57 V and faults `OVER_VOLTAGE` at 57 V), `l_in_current_max` 30 A, stored `l_in_current_min` **−8.5 A**.
+VESC-side context (newest snapshot, both sides): `l_max_vin` 57 V, `l_battery_regen_cut_start` 55 V, `l_battery_regen_cut_end` 57 V (the VESC tapers regen to zero between 55 and 57 V and faults `OVER_VOLTAGE` at 57 V), `l_in_current_max` 30 A, stored `l_in_current_min` **−8.5 A**. Since 2026-12-08 that is 1 A above the 7.5 A baseline: a VESC powers up at 8.5 A and the Teensy lowers it (boot sequence below).
 
 #### The setting
 
 `settings::regenLimit`, config id 111, a `RaiseLimitedField` in group 15 "Battery regen test" (`src/config/DriveSettings.cpp:222-234`):
 
-- **RAM only** (`persistent = false`): never saved, never in a profile; starts at **8.5 A at every power-on**, after Revert and after a profile change.
+- **RAM only** (`persistent = false`): never saved, never in a profile; starts at **7.5 A at every power-on**, after Revert and after a profile change.
 - Range 3.0–10.0 A. A dashboard/CLI write that raises it by more than 2.5 A (+1e-4) is refused (`src/config/Registry.h:281-291`). The firmware's own `set()` bypasses the raise limit (`src/config/Registry.h:295-299`).
 - Since 2026-12-05 settings writes are accepted in LEAN as well as DISARM (`src/main.cpp:1376-1384`). A regen raise written in LEAN is accepted by the registry but held back by `updateRegen()` until DISARM (below).
 - From the laptop: `python -X utf8 tools\chair_config.py set "regen" <A>` (`src/regen_limit.h:7`).
@@ -1620,7 +1620,7 @@ Outputs handled by `main.cpp` (`src/main.cpp:1293-1316`):
 
 #### Controller state
 
-The controller is not a single enum state machine; it is a set of flags. Controller-wide (`src/regen_limit.h:655-668`):
+The controller is not a single enum state machine; it is a set of flags. Controller-wide (`src/regen_limit.h:657-670`):
 
 - `target_` (A, magnitude): the limit in force, initial 3.0.
 - `raisePending_` / `raiseSinceMs_`: a raise waiting for read-backs.
@@ -1628,7 +1628,7 @@ The controller is not a single enum state machine; it is a set of flags. Control
 - `adaptive_` / `adaptMs_`: a soft fall-back is in effect and recovery may step back up.
 - Trip detector, trip count, per-second extremes for `DBG BATT`, resistance-estimate episode state (`epActive_`, `epPeakA_`, `epRiseV_`, `epLastMs_`, `rEst_`, `rKnown_`).
 
-Per side (`Side`, `src/regen_limit.h:540-556`):
+Per side (`Side`, `src/regen_limit.h:542-558`):
 
 | Field | Meaning |
 |---|---|
@@ -1640,7 +1640,7 @@ Per side (`Side`, `src/regen_limit.h:540-556`):
 | `failures` | consecutive verify failures |
 | `wasFresh` | edge detection for "VESC went silent" |
 
-`readyToRaise()` / `ready()`: both sides have `maxKnown && sentKnown && !verify` (`src/regen_limit.h:558-564`).
+`readyToRaise()` / `ready()`: both sides have `maxKnown && sentKnown && !verify` (`src/regen_limit.h:560-566`).
 
 #### `update()` order of operations
 
@@ -1649,7 +1649,7 @@ Per side (`Side`, `src/regen_limit.h:540-556`):
 1. **Silence check.** For a side that was fresh and is not now: if it was sent or the target is above 3.01 A, `fallback("vesc-silent")`; in all cases clear `sentKnown`, `verify`, `readAsked`, `failures`. Reason: a VESC that stops talking may be rebooting and comes back at its stored value; it is re-read and the read adopted as truth (`src/regen_limit.h:254-269`). With 500 ms freshness, "long enough not to fire on a busy bus, short next to a VESC reboot (> 1 s)" (`src/main.cpp:1251-1252`).
 2. **Trip detection** on `vin = max(vinL, vinR)`, `iin = iinL + iinR`, `ovFault = either fault == 1`; also update the `DBG BATT` per-side extremes and the resistance estimate. On a trip: count it, log `DBG EVT <ms> regen-trip vin= iin= limit= why=fault|over|rise vmin2s= faultL= faultR=`, then either `softFallback()` (a `rise` trip with target > 5.51 A and a measured episode) or `fallback()`, and set `force` so the new limit is sent to both VESCs this loop (`src/regen_limit.h:271-297`).
 3. **Setting change** (skipped while a reset is pending). If `|requestedA − target| > 0.01`: clear `adaptive_` (a hand-set value stays put). A **lowering** always goes through at once, in any mode. A **raise** is refused with a reason if `!applyDone` → `vesc-apply-pending`, `!disarmed` → `not-disarmed`, a side not fresh → `vesc-silent`, or (not ready for 3000 ms) → `no-readback`; a refusal logs `DBG REGEN refused set= why=` and calls `fallback()` (3 A). Otherwise, once `readyToRaise()`, `target_ = requestedA` (`src/regen_limit.h:299-335`). With `main.cpp`'s raise masking the refusal path is not normally reached.
-4. **Recovery** after a soft fall-back (`adaptive_`): only with no reset pending, in DISARM, `applyDone`, both fresh, `readyToRaise()`, and ≥ 10 s since the last step. `want = min(8.5, allowedA())`; if `want ≥ target + 0.5`, step to `min(want, target + 2.5)`, log `DBG EVT <ms> regen-recover from= to= r=<ohm>`, rewrite the setting; reaching ≥ 8.49 A ends adaptive mode (`src/regen_limit.h:336-356`).
+4. **Recovery** after a soft fall-back (`adaptive_`): only with no reset pending, in DISARM, `applyDone`, both fresh, `readyToRaise()`, and ≥ 10 s since the last step. `want = min(7.5, allowedA())`; if `want ≥ target + 0.5`, step to `min(want, target + 2.5)`, log `DBG EVT <ms> regen-recover from= to= r=<ohm>`, rewrite the setting; reaching ≥ 7.49 A ends adaptive mode. A limit hand-raised above the baseline that soft-falls back therefore recovers to 7.5 A, not to where it was (`src/regen_limit.h:336-356`).
 5. Emit `resetField` if pending (`src/regen_limit.h:357-362`).
 6. **Sends.** Per side: send if `maxKnown && (force || (fresh && sentKnown && |sentA − target| > 0.01 && failures < 3))`. A side whose holding is unknown is read first, never sent blind; on a trip the frame goes to both regardless (the VESC ignores a frame equal to what it holds). Each send logs `DBG REGEN send set=<A> id= max=`, sets `sentA = target`, and schedules a verify read at `now + 250 ms` (`src/regen_limit.h:364-382`).
 7. **Read-backs**, at most one asked per loop. A side wants a read if its verify is due, or its holding is unknown, or a raise is pending and its max is unknown; and only if fresh and not in back-off. If a GET is outstanding for more than 500 ms it is re-asked; after 3 unanswered tries the side backs off 5 s; if that was a verify, log `DBG REGEN set= id= readback=nan ok=0 why=no-reply`, mark the holding unknown, and `fallback("no-readback")` if the target is above 3.01 A (`src/regen_limit.h:384-415`).
@@ -1665,31 +1665,31 @@ Per side (`Side`, `src/regen_limit.h:540-556`):
 
 #### Fall-backs
 
-- **`fallback(why)`** (`src/regen_limit.h:566-577`): `target_ = 3.0`, cancel any pending raise, request the setting be rewritten to 3.0, end adaptive mode. If `why` is given, logs `DBG EVT <ms> regen-reset why=<why> id=<vesc or 0> limit=<old target>`. Called by: `vesc-silent`, `no-readback`, `verify-failed`, periodic read mismatch (no why), a trip of kind `fault` or `over`, a `rise` trip at or below the soft floor, and a refused raise. It **stays at 3 A** until a person raises it (2.5 A per write: 3 → 5.5 → 8 → 8.5) or the Teensy power-cycles.
-- **`softFallback()`** (`src/regen_limit.h:619-639`, Charles, court 2026-12-05, E17): on a `rise` trip above 5.5 A with a measured episode. Takes this stop's resistance `rEst = epRiseV / epPeakA` (the worst seen), then `to = floor10(max(5.5, min(allowedA(), target − 1)))` (rounded down to 0.1 A), logs `DBG EVT <ms> regen-soft from= to= r= rise= ipk=`, rewrites the setting to `to`, and enters adaptive mode. Reason: a cold pack showed 0.09–0.12 Ω (vs 0.065 Ω on 12/02), so 12.7 A and 17.0 A of regen lifted the bus 1.6 V and tripped the rise rule while the pack was still taking charge; at the old 3 A fall-back every later hard stop chattered (41 wheel-speed jumps in 15 min, none at 8.5 A) (`src/drive_constants.h:257-261`; `src/regen_limit.h:619-625`).
-- **`allowedA()`** (`src/regen_limit.h:609-617`): with a resistance estimate, `clamp(1.2 V / rEst / 2, 5.5, 10)` per side; without one, 8.5.
+- **`fallback(why)`** (`src/regen_limit.h:568-579`): `target_ = 3.0`, cancel any pending raise, request the setting be rewritten to 3.0, end adaptive mode. If `why` is given, logs `DBG EVT <ms> regen-reset why=<why> id=<vesc or 0> limit=<old target>`. Called by: `vesc-silent`, `no-readback`, `verify-failed`, periodic read mismatch (no why), a trip of kind `fault` or `over`, a `rise` trip at or below the soft floor, and a refused raise. It **stays at 3 A** until a person raises it (2.5 A per write: 3 → 5.5 → 7.5) or the Teensy power-cycles.
+- **`softFallback()`** (`src/regen_limit.h:621-641`, Charles, court 2026-12-05, E17): on a `rise` trip above 5.5 A with a measured episode. Takes this stop's resistance `rEst = epRiseV / epPeakA` (the worst seen), then `to = floor10(max(5.5, min(allowedA(), target − 1)))` (rounded down to 0.1 A), logs `DBG EVT <ms> regen-soft from= to= r= rise= ipk=`, rewrites the setting to `to`, and enters adaptive mode. Reason: a cold pack showed 0.09–0.12 Ω (vs 0.065 Ω on 12/02), so 12.7 A and 17.0 A of regen lifted the bus 1.6 V and tripped the rise rule while the pack was still taking charge; at the old 3 A fall-back every later hard stop chattered (41 wheel-speed jumps in 15 min, none at 8.5 A) (`src/drive_constants.h:278-282`; `src/regen_limit.h:621-627`).
+- **`allowedA()`** (`src/regen_limit.h:611-619`): with a resistance estimate, `clamp(1.2 V / rEst / 2, 5.5, 10)` per side; without one, 7.5.
 
 #### Resistance estimate
 
-`trackResistance()` (`src/regen_limit.h:579-607`): while summed `iin < −2 A`, the bus is valid (≥ 40 V) and a reference exists, an episode tracks the peak charge current (summed) and the peak rise `vin − reference`. Peaks rather than pairs, because voltage arrives at 5 Hz and current at 50 Hz (comment written before STATUS_5 went to 50 Hz). The episode ends 300 ms after the last regen sample; if it reached ≥ 6 A and a rise > 0.2 V, `r = rise / peak` is folded in as `rEst = 0.5 × (rEst + r)` (first one taken as is). Logged figures: 0.065 Ω warm pack (12/02), 0.09–0.12 Ω cold pack (2026-12-05).
+`trackResistance()` (`src/regen_limit.h:581-609`): while summed `iin < −2 A`, the bus is valid (≥ 40 V) and a reference exists, an episode tracks the peak charge current (summed) and the peak rise `vin − reference`. Peaks rather than pairs, because voltage arrives at 5 Hz and current at 50 Hz (comment written before STATUS_5 went to 50 Hz). The episode ends 300 ms after the last regen sample; if it reached ≥ 6 A and a rise > 0.2 V, `r = rise / peak` is folded in as `rEst = 0.5 × (rEst + r)` (first one taken as is). Logged figures: 0.065 Ω warm pack (12/02), 0.09–0.12 Ω cold pack (2026-12-05).
 
 #### Trip detector (`TripDetector`)
 
 `src/regen_limit.h:125-215`:
 
-- **Reference** (`floor()`, shown as `vmin2s` in `DBG BATT`): the lowest valid bus voltage over the last 2 s among samples taken at rest or in regen (summed current ≤ +1 A) and more than 300 ms after the last draw above +1 A. Stored in 20 buckets of 100 ms. With no such sample in the window (long discharge) the last reference is held; discharge can only make a rise look smaller. Reason: 2026-12-01 19:46:42 at 3 A, a hard manoeuvre sagged the bus to 49.1 V, it recovered to 51.8 V at −0.8 A, and an all-samples minimum called that a 2.7 V "rise" (`src/drive_constants.h:222-233`).
+- **Reference** (`floor()`, shown as `vmin2s` in `DBG BATT`): the lowest valid bus voltage over the last 2 s among samples taken at rest or in regen (summed current ≤ +1 A) and more than 300 ms after the last draw above +1 A. Stored in 20 buckets of 100 ms. With no such sample in the window (long discharge) the last reference is held; discharge can only make a rise look smaller. Reason: 2026-12-01 19:46:42 at 3 A, a hard manoeuvre sagged the bus to 49.1 V, it recovered to 51.8 V at −0.8 A, and an all-samples minimum called that a 2.7 V "rise" (`src/drive_constants.h:243-254`).
 - **Trip kinds**, in priority order: `fault` (either VESC reports `OVER_VOLTAGE`), `over` (valid bus > 56.5 V), `rise` (valid bus, regen ≤ −2 A summed within the last 300 ms, reference known, `vin − reference > 1.5 V`).
 - **Latching**: one trip reported per episode; re-armed only after 2000 ms with no condition true.
 
 #### Boot sequence, as the code runs today
 
-The VESCs' flash now holds `l_in_current_min` = −8.5 A (snapshots from `2026-12-02-193443.json` on). The controller starts with `target_ = 3.0` and every side unknown; the setting starts at 8.5 A.
+The VESCs' flash now holds `l_in_current_min` = −8.5 A (snapshots from `2026-12-02-193443.json` on). The baseline is 7.5 A since 2026-12-08, so each VESC powers up 1 A above it. The controller starts with `target_ = 3.0` and every side unknown; the setting starts at 7.5 A.
 
 1. As soon as each VESC is fresh, the controller asks `GET_MCCONF` (holding unknown) and adopts the reply: `DBG REGEN read id=2 readback=8.5 max=30.0`.
-2. Until **both** sides are known and no verify is outstanding, `main.cpp` masks the 8.5 A setting down to the target (3.0). The side already read now "holds something other than the target", so the controller sends it **3.0 A** (`DBG REGEN send set=3.0 id=2`), and likewise for the second side once read.
-3. After the 250 ms verifies (`readback=3.0 ok=1`), `ready()` becomes true; in DISARM, `DBG EVT regen-raise from=3.0 to=8.5`, both VESCs are sent 8.5 A and verified.
+2. Until **both** sides are known and no verify is outstanding, `main.cpp` masks the 7.5 A setting down to the target (3.0). The side already read now "holds something other than the target", so the controller sends it **3.0 A** in the same loop (`DBG REGEN send set=3.0 id=2`), and likewise for the second side once read.
+3. After the 250 ms verifies (`readback=3.0 ok=1`), `ready()` becomes true; in DISARM, `DBG EVT regen-raise from=3.0 to=7.5`, both VESCs are sent 7.5 A and verified.
 
-A host-side simulation of `regen::Controller` with `main.cpp`'s masking logic (scratch harness compiled against `src/regen_limit.h`, VESCs answering after 20 ms, both holding −8.5 A) produced exactly this: reads at t = 20/25 ms, `send set=3.0` to both, verifies ok at ≈ 290 ms, `regen-raise from=3.0 to=8.5`, `send set=8.5` to both, verified at ≈ 570 ms; 2 frames per VESC. So for roughly 0.3–0.6 s after the VESCs appear, they hold 3 A in RAM; if the chair leaves DISARM inside that window, the raise waits until the next DISARM. This matches the `WHERE-WE-ARE.md` note "While the Teensy programs the VESCs (the regen raise after boot): ignore the buttons and flash the LEDs. Riders set off early because nothing showed it was busy." The native test named "VESCs that already hold -8.5 A in flash: read, then the baseline goes through with nothing to send" (`tests/native/regen_limit_test.cpp:324-338`) checks only the end state, not that nothing was sent.
+The native test "VESCs holding -8.5 A in flash: read, lowered to 3 A in the same loop, then 7.5 A on both; never 8.5 A again" (`tests/native/regen_limit_test.cpp`) runs `regen::Controller` with `main.cpp`'s masking logic against two simulated VESCs that answer after 20 ms and hold −8.5 A. It produces exactly this: reads answered at t = 30/40 ms and `send set=3.0` to each in that same loop, verifies ok at 300/310 ms, the raise released and `send set=7.5` to both at 310 ms, verified at 580/590 ms; 2 frames per VESC, and from its first frame on no VESC holds more than 7.5 A. So for roughly 0.3 s after the VESCs appear they hold 3 A in RAM; if the chair leaves DISARM inside that window, the raise waits until the next DISARM (the test after it). Before its first read a VESC runs at the 8.5 A it stored, and a VESC that never answers `GET_MCCONF` is never sent a frame and stays there. This matches the `WHERE-WE-ARE.md` note "While the Teensy programs the VESCs (the regen raise after boot): ignore the buttons and flash the LEDs. Riders set off early because nothing showed it was busy."
 
 #### What is logged
 
@@ -1703,9 +1703,9 @@ A host-side simulation of `regen::Controller` with `main.cpp`'s masking logic (s
 | `DBG REGEN giving-up id= readback= failures=` | 3rd consecutive verify failure | `src/regen_limit.h:451` |
 | `DBG REGEN refused set= why=vesc-apply-pending\|not-disarmed\|vesc-silent\|no-readback` | refused raise | `src/regen_limit.h:326` |
 | `DBG EVT <ms> regen-trip vin= iin= limit= why=fault\|over\|rise vmin2s= faultL= faultR=` | trip | `src/regen_limit.h:290-291` |
-| `DBG EVT <ms> regen-reset why=<vesc-silent\|no-readback\|verify-failed> id= limit=` | fall-back with a reason | `src/regen_limit.h:570-571` |
+| `DBG EVT <ms> regen-reset why=<vesc-silent\|no-readback\|verify-failed> id= limit=` | fall-back with a reason | `src/regen_limit.h:572-573` |
 | `DBG EVT <ms> regen-reset why=readback id= readback= expected=` | periodic read disagrees | `src/regen_limit.h:468-469` |
-| `DBG EVT <ms> regen-soft from= to= r= rise= ipk=` | soft fall-back | `src/regen_limit.h:631-632` |
+| `DBG EVT <ms> regen-soft from= to= r= rise= ipk=` | soft fall-back | `src/regen_limit.h:633-634` |
 | `DBG EVT <ms> regen-recover from= to= r=` | recovery step | `src/regen_limit.h:347-348` |
 | `DBG EVT <ms> regen-raise from= to=` | a masked raise is released (logged by `main.cpp`) | `src/main.cpp:1290-1292` |
 
@@ -1713,7 +1713,7 @@ A host-side simulation of `regen::Controller` with `main.cpp`'s masking logic (s
 
 A Bluetooth VESC write reads the whole live mcconf and stores it to flash, including whatever regen limit is live in RAM. So:
 
-- `vescPatchGate()` sets `regenRaised = !regenControl.atOrBelow(8.5)`, and `vescpatch::gate()` refuses a write with `RegenRaised` (16) when any VESC may hold more than 8.5 A or a side's holding is unknown (`src/main.cpp:1328-1330`; `src/regen_limit.h:509-521`; `src/vesc_patch.h:398-399`). Storing 8.5 A is intended (`src/drive_constants.h:207-209`).
+- `vescPatchGate()` sets `regenRaised = !regenControl.atOrBelow(7.5)`, and `vescpatch::gate()` refuses a write with `RegenRaised` (16) when any VESC may hold more than 7.5 A or a side's holding is unknown (`src/main.cpp:1328-1330`; `src/regen_limit.h:509-523`; `src/vesc_patch.h:398-399`). Storing 7.5 A is intended (`src/drive_constants.h:226-230`). A write goes to one VESC and stores that VESC's live limit: −7.5 A at the baseline (replacing the −8.5 A in flash on that side only), or the lower value in force after a fall-back. A VESC read at its stored 8.5 A counts as raised until the frame that lowers it has been sent, which is the same loop; the gate does not wait for that frame's read-back, and a failed read-back closes it again.
 - `applyDone` is false while the `Patcher` runs, so no regen raise happens during a write (`src/main.cpp:1260-1261`).
 - `atDefault()` (`src/regen_limit.h:494-506`) is not used in `src/`; only the tests call it.
 
@@ -1780,7 +1780,7 @@ With today's `l_abs_current_max` (left 49.03 A, right 52.22 A) the left side cap
 2. Target VESC's STATUS_1 older than 200 ms → `StatusStale` (5). A **read** stops here: allowed in any mode at any speed.
 3. Other VESC's STATUS_1 older than 200 ms → `StatusStale`.
 4. Not DISARM → `NotDisarmed` (2).
-5. Regen controller may hold > 8.5 A or a side unknown → `RegenRaised` (16).
+5. Regen controller may hold > 7.5 A or a side unknown → `RegenRaised` (16).
 6. Safety brake latched → `SafetyBrake` (13).
 7. Either wheel ≥ 3.0 RPM (`StillRpm`) → `Moving` (3). The VESC stops the motor while it writes flash (`src/vesc_patch.h:40-42`).
 
@@ -1827,7 +1827,7 @@ The newest snapshot is `logs/vesc-snapshots/2026-12-02-201057.json`, written by 
 | `can_status_rate_1` / `_2` | 50 / 5 | 50 / 5 | |
 | `can_status_msgs_r1` / `_r2` | 15 / 0 (r2 16 after apply) | **31** / 16 | |
 
-History of changes recorded by the snapshot filenames (`why` = the write that followed): 2026-12-01 19:33 `can_status_msgs_r1=31`; 22:00 and 22:03 `l_current_min=-22`; 22:05 `l_current_min=-24`; 22:17 `l_current_min=-20 s_pid_kp=0.006`; 22:34 `l_current_min=-24`; 2026-12-02 19:34 `s_pid_min_erpm=150`; 19:56 `s_pid_kp=0.012 s_pid_ki=0.012`; 20:10 `s_pid_ki=0.006`. `l_in_current_min` reads −7 A in the 22:00 snapshot (a live, non-stored regen value at the time) and −8.5 A from the 2026-12-02 19:34 snapshot on: by then −8.5 A had been stored by a Bluetooth write while the regen controller held 8.5 A (the behaviour described in `src/drive_constants.h:207-209`).
+History of changes recorded by the snapshot filenames (`why` = the write that followed): 2026-12-01 19:33 `can_status_msgs_r1=31`; 22:00 and 22:03 `l_current_min=-22`; 22:05 `l_current_min=-24`; 22:17 `l_current_min=-20 s_pid_kp=0.006`; 22:34 `l_current_min=-24`; 2026-12-02 19:34 `s_pid_min_erpm=150`; 19:56 `s_pid_kp=0.012 s_pid_ki=0.012`; 20:10 `s_pid_ki=0.006`. `l_in_current_min` reads −7 A in the 22:00 snapshot (a live, non-stored regen value at the time) and −8.5 A from the 2026-12-02 19:34 snapshot on: by then −8.5 A had been stored by a Bluetooth write while the regen controller held 8.5 A (the behaviour described in `src/drive_constants.h:226-230`).
 
 #### Other mcconf/appconf values (from the newest dumps)
 
@@ -1856,7 +1856,7 @@ History of changes recorded by the snapshot filenames (`why` = the write that fo
 
 - `s_pid_min_erpm`: below it the VESC's speed mode forces duty 0 (motor short). The stop-band guard floor of 8 RPM = 465 ERPM is 3.1 × the stored 150 ERPM (the code comment computes 1.55 × against 300) (`src/drive_constants.h:13-31`).
 - `s_pid_kp`: the hold-brake comment estimates the speed loop's push at "about 0.57 A per RPM at s_pid_kp 0.006" (`src/drive_constants.h:32-36`); the stored value is now 0.012.
-- `l_current_min` −24 A: the wheel-hold-brake cap and the regen baseline were chosen against it (`src/drive_constants.h:49-53,194-197`).
+- `l_current_min` −24 A: the wheel-hold-brake cap and the regen baseline were chosen against it (`src/drive_constants.h:49-53,200-205`).
 - `timeout_msec` 250 / `timeout_brake_current` 5 A: the VESC brakes at 5 A if command frames stop for 250 ms.
 
 ---
@@ -1904,15 +1904,15 @@ Sets the Teensy's own settings, including the RAM-only regen limit: `python -X u
 
 ### Code/doc discrepancies and things worth a second look
 
-1. **The VESCs no longer store −3 A of regen.** Flash holds `l_in_current_min` −8.5 A (snapshots from 2026-12-02 19:34). Still written as −3 A: `src/regen_limit.h:5-6,15,24`, `254` ("comes back at its stored -3 A"), `467` ("back to -3 A"); `src/drive_constants.h:178-179` ("DEFAULT 3 A = what both VESCs hold in flash"); `building-with-charles.md:117` ("a Teensy or VESC power cycle is back at 3 A / −3 A"); the test rig's default VESC (`tests/native/regen_limit_test.cpp:207,214,280`).
-2. **Boot dip to 3 A.** Because the controller's initial target is 3 A and `main.cpp` masks the 8.5 A setting until both VESCs are read, each VESC is sent 3 A and then 8.5 A after every Teensy boot (traced above and reproduced in a host simulation). The test "VESCs that already hold -8.5 A in flash: ... nothing to send" (`tests/native/regen_limit_test.cpp:324-338`) does not assert `sends == 0`, and with this code it would fail if it did.
-3. **Every fall-back is sticky at 3 A.** With the baseline at 8.5 A, any VESC silence > 500 ms, unanswered read-back or read mismatch drops the limit to 3 A until someone raises it by hand in three steps (3 → 5.5 → 8 → 8.5). The regen comments describe 3 A as matching the VESCs' boot value, which is no longer true.
-4. **The write gate lets a fall-back value be stored.** `regenRaised` refuses only limits above 8.5 A. After a fall-back (3 A) or soft fall-back (5.5–8 A), a `vesc_set.py` write of any field stores that lower `l_in_current_min` to flash.
+1. **The VESCs no longer store −3 A of regen.** Flash holds `l_in_current_min` −8.5 A (snapshots from 2026-12-02 19:34). Still written as −3 A: `src/regen_limit.h:5-6,15,24`, `254` ("comes back at its stored -3 A"), `467` ("back to -3 A"); `src/drive_constants.h:178-179` ("DEFAULT 3 A = what both VESCs hold in flash"); `building-with-charles.md:117` ("a Teensy or VESC power cycle is back at 3 A / −3 A"); the test rig's default VESC (`tests/native/regen_limit_test.cpp:207,214,288`).
+2. **Boot dip to 3 A.** Because the controller's initial target is 3 A and `main.cpp` masks the 7.5 A setting until both VESCs are read, each VESC is sent 3 A and then 7.5 A after every Teensy boot (traced above; the native test "VESCs holding -8.5 A in flash: ..." asserts the two frames per VESC). Until 2026-12-08 the dip was 8.5 → 3 → 8.5 A; with the baseline under the stored value it is 8.5 → 3 → 7.5 A.
+3. **Every fall-back is sticky at 3 A.** With the baseline at 7.5 A, any VESC silence > 500 ms, unanswered read-back or read mismatch drops the limit to 3 A until someone raises it by hand in two steps (3 → 5.5 → 7.5). The regen comments describe 3 A as matching the VESCs' boot value, which is no longer true.
+4. **The write gate lets a fall-back value be stored.** `regenRaised` refuses only limits above 7.5 A. After a fall-back (3 A) or soft fall-back (5.5–6.5 A from the baseline), a `vesc_set.py` write of any field stores that lower `l_in_current_min` to flash.
 5. **`s_pid_min_erpm` is 150, not 300.** `src/drive_constants.h:21-24` (FLOOR 8 RPM "1.55x s_pid_min_erpm = 300 (5.2 RPM)", "Both VESCs read back 300"); `tools/vesc_set.py` `ALLOW` comment `[300 ≈ 5.2 wheel RPM; was 900]`; `docs/flash-2026-11-25-brake-guard.md:4,13,20` (historical, correct for its date).
 6. **`l_current_min` is −24 A, not −20 A.** `src/main.cpp:44` ("VESC braking current limit is 20 A"); `src/vesc_apply_data.h:23-24` and `docs/flash-2026-11-25-brake-guard.md:13` are historical records.
-7. **`s_pid_kp` is 0.012, not 0.006.** `src/drive_constants.h:195` ("s_pid_kp 0.006 that are stored on the VESCs") and `src/drive_constants.h:35` ("0.57 A per RPM at s_pid_kp 0.006").
+7. **`s_pid_kp` is 0.012, not 0.006.** `src/drive_constants.h:201-202` ("s_pid_kp 0.006 that were stored on the VESCs") and `src/drive_constants.h:35` ("0.57 A per RPM at s_pid_kp 0.006").
 8. **No snapshot reflects the current flash.** `vesc_set.py` snapshots only before a write; the last write (`s_pid_ki` 0.012 → 0.006, 2026-12-02 20:10) is known only from `WHERE-WE-ARE.md:20`.
-9. **STATUS_5 is 50 Hz, not 5 Hz.** `can_status_msgs_r1` is 31. Still described as 5 Hz: `src/main.cpp:1248` ("STATUS_5 (5 Hz)"), `src/vesc_monitor.h:49`, `src/regen_limit.h:581-582` ("the voltage arrives at 5 Hz"), `src/drive_constants.h:230` ("5 Hz, see RECENT"), `building-with-charles.md:62` ("msgs_r1 = 15"). `src/vesc_decode.h:36-37` is correct.
+9. **STATUS_5 is 50 Hz, not 5 Hz.** `can_status_msgs_r1` is 31. Still described as 5 Hz: `src/main.cpp:1248` ("STATUS_5 (5 Hz)"), `src/vesc_monitor.h:49`, `src/regen_limit.h:583-584` ("the voltage arrives at 5 Hz"), `src/drive_constants.h:251` ("5 Hz, see RECENT"), `building-with-charles.md:62` ("msgs_r1 = 15"). `src/vesc_decode.h:36-37` is correct.
 10. **IMU poll is 20 Hz per VESC in LEAN, not 50 Hz.** `IMU_FAST_MS` = 50 (`src/vesc_monitor.h:62`). Still "50 Hz": `src/main.cpp:1784`, `building-with-charles.md:47` ("asked 50 times a second in LEAN").
 11. **Regen raises no longer wait for `DBG VAPPLY done`.** `building-with-charles.md:117` says raises are refused until the one-shot write finishes (≈ 30–40 s after boot); the applier is retired and `applyDone` is true from boot (`src/main.cpp:1261`). The same doc line omits the soft fall-back and recovery.
 12. **Bench RPM step still rounds to whole RPM.** `src/main.cpp:1205-1206` passes `static_cast<int32_t>(lroundf(value))` into `vescSetWheelRPM`, which became float on 2026-12-02 to stop exactly this quantisation.
@@ -2055,7 +2055,7 @@ The PCB, `ROTARY_WIRING.md` and `connector-pinout.csv` J3 call this the accelera
 
 **Capture.** CHANGE interrupts on all four lines only timestamp edges (`onButtonChange`, `main.cpp:352-358`, `683-686`). Qualification happens in `loop()` through `btnguard` (`src/button_guard.h`; `main.cpp:764-879`). The line order everywhere is lean, remote, disarm, cal (`main.cpp:106-107`).
 
-**Qualification times** (`src/drive_constants.h:280-317`):
+**Qualification times** (`src/drive_constants.h:301-338`):
 
 | Item | Constant | Value |
 |---|---|---|

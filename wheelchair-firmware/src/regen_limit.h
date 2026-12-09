@@ -508,8 +508,10 @@ public:
 
   // True when nothing is above `a`: the target is at or below it and every VESC
   // is known to hold at or below it. The Bluetooth VESC write gate asks this with
-  // the 8.5 A baseline: a write stores the live limit, and the baseline is a
-  // value the team wants stored, anything above it is not.
+  // the 7.5 A baseline: a write stores the live limit, and the baseline is a
+  // value the team wants stored, anything above it is not. A VESC just read at
+  // the -8.5 A it still has in flash is above it, until the frame that lowers it
+  // has been sent (the same loop; a failed read-back puts it back above).
   bool atOrBelow(float a) const
   {
     if (target_ > a + MatchA)

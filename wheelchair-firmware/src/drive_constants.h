@@ -192,23 +192,43 @@ constexpr bool SENSOR_FAULTS_LOG_ONLY = true;
 constexpr float REGEN_LIMIT_DEFAULT_A = 3.0f;
 constexpr float REGEN_LIMIT_MAX_A = 10.0f;
 constexpr float REGEN_LIMIT_MAX_RAISE_A = 2.5f;
-// BASELINE 8.5 A per side (Charles/Mason, court 2026-12-01, experiments E15): the
-// limit the team settled on, together with the -24 A motor limit and s_pid_kp
-// 0.006 that are stored on the VESCs. With regen left at 3 A the -24 A motor
-// limit makes the motor current surge to -28..-33 A in a hard stop, and one set
-// of stops was ridden that way by accident after a restart. So the setting now
-// STARTS at 8.5 A at every power-on (and after Revert / a profile change), and
-// main.cpp (updateRegen) sends it to the VESCs as soon as a raise is allowed.
+// BASELINE 7.5 A per side (15 A total into the pack): the value the setting
+// STARTS at, at every power-on and after Revert / Defaults / a profile change.
+// main.cpp (updateRegen) sends it to the VESCs as soon as a raise is allowed,
+// and it is as far as the limit climbs back after a soft fall-back
+// (regen_limit.h).
+//  - 2026-12-01 (Charles/Mason, court, experiments E15): 8.5 A per side, the
+//    limit the team settled on that night, together with the -24 A motor limit
+//    and s_pid_kp 0.006 that were stored on the VESCs. With regen left at 3 A
+//    the -24 A motor limit makes the motor current surge to -28..-33 A in a hard
+//    stop, and one set of stops was ridden that way by accident after a restart.
+//    That is why the setting starts above the 3 A fall-back at all.
+//  - 2026-12-08: the team moved the baseline to 7.5 A per side (15 A total into
+//    the pack). Every ride up to and including 2026-12-05 was at 8.5 A.
+//    For scale, on the cold pack of 2026-12-05 (below): the stop that pushed
+//    17.0 A lifted the bus 1.6 V (0.094 ohm) and tripped the 1.5 V RISE rule;
+//    15 A through 0.094 ohm is 1.4 V, just under it. The other trip that day
+//    was 1.6 V at 12.7 A (0.126 ohm); 15 A through that is 1.9 V and still trips.
 //  - DEFAULT 3 A is still what the chair falls back to on a suspected battery
 //    trip, a silent VESC or a read-back mismatch, and it then stays at 3 A until
 //    the next power-on or someone raises it.
-//  - Only tested on a mid-charge pack: 17.0 A total into the pack, 54.5 V peak
-//    from 53.3 V at rest. A freshly charged pack has less room under the VESCs'
-//    57 V limit, and the protection board's trip current is still unknown.
-//  - A Bluetooth VESC settings write stores the whole live motor config, so the
-//    first one after this will also store -8.5 A on that VESC. That is intended:
-//    the write gate (main.cpp vescPatchGate) only refuses limits ABOVE this.
-constexpr float REGEN_LIMIT_BASELINE_A = 8.5f;
+//  - Only tested on a mid-charge pack, and at 8.5 A: 17.0 A total into the pack,
+//    54.5 V peak from 53.3 V at rest. A freshly charged pack has less room under
+//    the VESCs' 57 V limit, and the protection board's trip current is still
+//    unknown.
+//  - Both VESCs hold -8.5 A in their own flash (stored by a Bluetooth settings
+//    write made while the chair held 8.5 A; in every snapshot from 2026-12-02
+//    19:34 on), so each VESC powers up at 8.5 A, above the baseline. The Teensy
+//    reads that, sends 3 A in the same loop and then 7.5 A
+//    once both have confirmed (regen_limit.h; the "-8.5 A in flash" tests in
+//    tests/native/regen_limit_test.cpp). A VESC the Teensy cannot read stays at
+//    what it stored.
+//  - A Bluetooth VESC settings write stores the whole live motor config of the
+//    one VESC it is sent to, so from this build on it stores -7.5 A there (or
+//    the lower limit in force after a fall-back). That is intended: the write
+//    gate (main.cpp vescPatchGate) only refuses limits ABOVE the baseline, so a
+//    VESC still at its stored 8.5 A blocks writes until the Teensy has lowered it.
+constexpr float REGEN_LIMIT_BASELINE_A = 7.5f;
 static_assert(REGEN_LIMIT_DEFAULT_A <= REGEN_LIMIT_BASELINE_A && REGEN_LIMIT_BASELINE_A <= REGEN_LIMIT_MAX_A,
               "the baseline must be a value the setting accepts");
 

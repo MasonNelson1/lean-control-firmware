@@ -29,7 +29,7 @@ until the branch is flashed: `set 124 0.5` and `set 113 false`.
 
 | Setting (id) | Value | Kept where | Note |
 |---|---|---|---|
-| Regen limit per side | 8.5 A | set by the Teensy at every boot | 3 A is the fallback after a trip |
+| Regen limit per side | 7.5 A | set by the Teensy at every boot | 3 A is the fallback after a trip. 8.5 A until 2026-12-08: a chair on an older build still boots to 8.5 A, and both VESCs still store −8.5 A |
 | Forward curve (30) | 0.5, 0.25 | saved; also the default | a square law |
 | Turn curve (31) | 0.35, 0.2 | saved; also the default | a square law here felt "awful" |
 | Forward smoothing near standstill (70) | 0.07 s | saved; also the default | 0.15 on the ride Mason liked |
@@ -132,4 +132,4 @@ Speed knob position 2 reads as an open circuit and is treated as 1. The right
 VESC logs a `DRV` fault as the pack switches off (six of eight power-downs; the
 left never). Sensor electrical noise (E14). Issue #21 still wants the track
 width, motor and gearbox labels, masses, and hard stops on a full pack before
-8.5 A of regen is trusted.
+the regen limit is trusted (7.5 A per side since 2026-12-08, 8.5 A before).

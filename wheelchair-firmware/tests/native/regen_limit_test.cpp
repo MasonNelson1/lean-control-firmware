@@ -219,6 +219,11 @@ struct Rig
     std::vector<std::string> lines;
     int sends[2] = {0, 0}, reads[2] = {0, 0}, resets = 0;
     Output last;
+    // true: `field` reaches the controller the way main.cpp (updateRegen) passes
+    // the setting on. A raise the controller could not take yet (not DISARM, a
+    // VESC write running, a VESC silent or unread, a read-back outstanding) is
+    // held at the limit in force, so the boot value is never refused.
+    bool likeMain = false;
 
     Rig()
     {
@@ -246,6 +251,9 @@ struct Rig
         }
         in.nowMs = now;
         in.requestedA = field;
+        if (likeMain && field > c.target() + MatchA &&
+            !(in.disarmed && in.applyDone && in.fresh[0] && in.fresh[1] && c.ready()))
+            in.requestedA = c.target();
         last = c.update(in);
         for (int i = 0; i < 2; ++i)
             if (last.send[i].due)
@@ -291,50 +299,111 @@ static void controller()
         CHECK(has(r.lines, "DBG REGEN read id=26 readback=3.0 max=30.0"));
         CHECK(r.resets == 0);
     });
-    // main.cpp (updateRegen) mirrors this: the setting starts at the 8.5 A
+    // main.cpp (updateRegen) mirrors this: the setting starts at the 7.5 A
     // baseline, and a raise is passed on only once ready() says it will be taken.
-    test("boot at the 8.5 A baseline: held until both VESCs are read, then raised with no refusal", [] {
+    test("boot at the 7.5 A baseline: held until both VESCs are read, then raised with no refusal", [] {
+        CHECK(common::REGEN_LIMIT_BASELINE_A == 7.5f); // 2026-12-08; 8.5 A before
         Rig r;
         r.field = 3.0f;
-        CHECK(!r.c.ready() && !r.c.atOrBelow(8.5f)); // nothing known yet
+        CHECK(!r.c.ready() && !r.c.atOrBelow(7.5f)); // nothing known yet
         while (!r.c.ready() && r.now < 3000) r.tick(); // the setting is held at what is in force
         CHECK(r.c.ready() && r.sends[0] == 0 && r.sends[1] == 0 && r.c.atOrBelow(3.0f));
-        r.field = 8.5f;
+        r.field = 7.5f;
         r.tick();
         CHECK(!r.c.ready()); // read-backs outstanding
         r.run(1000);
-        CHECK(r.vMin[0] == -8.5f && r.vMin[1] == -8.5f && r.c.target() == 8.5f && r.field == 8.5f && r.resets == 0);
-        CHECK(!has(r.lines, "refused") && has(r.lines, "DBG REGEN set=8.5 id=26 readback=8.5 ok=1"));
-        CHECK(r.c.ready() && r.c.atOrBelow(8.5f) && !r.c.atOrBelow(3.0f) && !r.c.atDefault());
+        CHECK(r.vMin[0] == -7.5f && r.vMin[1] == -7.5f && r.c.target() == 7.5f && r.field == 7.5f && r.resets == 0);
+        CHECK(!has(r.lines, "refused") && has(r.lines, "DBG REGEN set=7.5 id=26 readback=7.5 ok=1"));
+        CHECK(r.c.ready() && r.c.atOrBelow(7.5f) && !r.c.atOrBelow(3.0f) && !r.c.atDefault());
     });
-    test("a VESC write is allowed at the baseline and below, refused above it or with a VESC unread", [] {
+    test("a VESC write is allowed at the 7.5 A baseline and below, refused above it or with a VESC unread", [] {
         Rig r;
         r.boot();
-        CHECK(r.c.atOrBelow(8.5f) && r.c.atDefault());
+        CHECK(r.c.atOrBelow(7.5f) && r.c.atDefault());
         r.field = 10.0f;
         r.run(1000);
-        CHECK(!r.c.atOrBelow(8.5f));
-        r.field = 8.5f;
+        CHECK(!r.c.atOrBelow(7.5f));
+        r.field = 8.5f; // the baseline until 2026-12-08: a raised limit now, not one to store
         r.run(1000);
-        CHECK(r.c.atOrBelow(8.5f));
+        CHECK(r.vMin[0] == -8.5f && r.vMin[1] == -8.5f && !r.c.atOrBelow(7.5f));
+        r.field = 7.5f;
+        r.run(1000);
+        CHECK(r.c.atOrBelow(7.5f));
         r.silent[1] = true; // it may come back holding anything
         r.run(1000);
-        CHECK(!r.c.atOrBelow(8.5f));
+        CHECK(!r.c.atOrBelow(7.5f));
     });
-    test("VESCs that already hold -8.5 A in flash: read, then the baseline goes through with nothing to send", [] {
+    // 2026-12-08: the baseline is 7.5 A and both VESCs still hold -8.5 A in their
+    // own flash, so a VESC powers up above the baseline. The Teensy reads 8.5 A,
+    // lowers that VESC to 3 A in the same loop, and raises both to 7.5 A once both
+    // have confirmed 3 A (the order seen in the 2026-12-05 logs, then ending at
+    // 8.5 A). Checked on every loop: from its first frame on, no VESC holds more
+    // than 7.5 A.
+    test("VESCs holding -8.5 A in flash: read, lowered to 3 A in the same loop, then 7.5 A on both; never 8.5 A again", [] {
+        Rig r;
+        r.likeMain = true;
+        r.vMin[0] = r.vMin[1] = -8.5f;
+        r.field = common::REGEN_LIMIT_BASELINE_A; // the setting's power-on value
+        uint32_t bothAt75 = 0;
+        while (r.now < 4000)
+        {
+            r.tick();
+            for (int i = 0; i < 2; ++i)
+            {
+                const std::string read = "DBG REGEN read id=" + std::to_string(r.in.ids[i]) + " readback=8.5";
+                if (has(r.lines, read))
+                    CHECK(r.sends[i] >= 1); // known to hold 8.5 A => a frame has gone out, this loop at the latest
+                if (r.sends[i] >= 1)
+                    CHECK(r.vMin[i] >= -7.5f); // spoken to: 3 A or 7.5 A, never 8.5 A
+            }
+            if (!bothAt75 && r.vMin[0] == -7.5f && r.vMin[1] == -7.5f)
+                bothAt75 = r.now;
+        }
+        CHECK(r.vMin[0] == -7.5f && r.vMin[1] == -7.5f && r.vMax[0] == 30.0f && r.vMax[1] == 30.0f);
+        CHECK(r.c.target() == 7.5f && r.field == 7.5f && r.resets == 0 && !has(r.lines, "refused"));
+        CHECK(r.sends[0] == 2 && r.sends[1] == 2); // 3 A, then 7.5 A: two frames per VESC
+        CHECK(has(r.lines, "DBG REGEN send set=3.0 id=2") && has(r.lines, "DBG REGEN send set=3.0 id=26"));
+        CHECK(has(r.lines, "DBG REGEN set=3.0 id=2 readback=3.0 ok=1") && has(r.lines, "DBG REGEN set=3.0 id=26 readback=3.0 ok=1"));
+        CHECK(has(r.lines, "DBG REGEN set=7.5 id=2 readback=7.5 ok=1") && has(r.lines, "DBG REGEN set=7.5 id=26 readback=7.5 ok=1"));
+        // Rig VESCs answer a read in 20 ms: both at 7.5 A well inside a second of first being heard.
+        CHECK(bothAt75 != 0 && bothAt75 - 1000 < 1000);
+        CHECK(r.c.atOrBelow(7.5f) && r.c.ready());
+    });
+    test("VESCs holding -8.5 A in flash, chair not in DISARM: lowered to 3 A and held there, raised to 7.5 A on DISARM", [] {
+        Rig r;
+        r.likeMain = true;
+        r.in.disarmed = false;
+        r.vMin[0] = r.vMin[1] = -8.5f;
+        r.field = common::REGEN_LIMIT_BASELINE_A;
+        r.run(3000);
+        CHECK(r.vMin[0] == -3.0f && r.vMin[1] == -3.0f && r.c.target() == 3.0f);
+        CHECK(r.field == 7.5f && r.resets == 0 && !has(r.lines, "refused")); // the setting still asks for 7.5 A
+        r.in.disarmed = true;
+        r.run(1000);
+        CHECK(r.vMin[0] == -7.5f && r.vMin[1] == -7.5f && r.c.target() == 7.5f && r.resets == 0);
+    });
+    // The Bluetooth VESC write gate (main.cpp vescPatchGate: regenRaised =
+    // !atOrBelow(baseline)). A write stores the VESC's live limit, so a VESC at its
+    // stored 8.5 A must refuse writes until it has been lowered, and not after.
+    test("write gate, VESCs holding -8.5 A in flash: raised while unread and while known at 8.5 A, clear once lowered", [] {
         Rig r;
         r.vMin[0] = r.vMin[1] = -8.5f;
-        r.field = 8.5f; // what main.cpp asks for from the first loop where both are read
-        while (!r.c.ready() && r.now < 3000)
-        {
-            const float asked = r.field;
-            r.field = r.c.target(); // held
-            r.tick();
-            r.field = asked;
-        }
+        CHECK(!r.c.atOrBelow(7.5f)); // unread: they may hold anything
+        const auto held = mcconf(-8.5f, 30.0f); // the read replies land before the controller's next loop
+        r.c.onMcconf(0, held.data(), held.size(), r.now);
+        r.c.onMcconf(1, held.data(), held.size(), r.now);
+        CHECK(!r.c.atOrBelow(7.5f) && r.c.atOrBelow(8.5f)); // known to hold 8.5 A: above the baseline
+        r.run(1000); // the setting at 3 A here: both are sent 3 A and confirm it
+        CHECK(r.vMin[0] == -3.0f && r.vMin[1] == -3.0f && r.c.atOrBelow(7.5f)); // a write now stores -3 A
+        r.field = 7.5f;
         r.run(1000);
-        CHECK(r.vMin[0] == -8.5f && r.vMin[1] == -8.5f && r.c.target() == 8.5f && r.resets == 0);
-        CHECK(!has(r.lines, "refused"));
+        CHECK(r.vMin[0] == -7.5f && r.vMin[1] == -7.5f && r.c.atOrBelow(7.5f)); // a write now stores -7.5 A
+        Rig d; // the right VESC ignores the frames and keeps its 8.5 A
+        d.vMin[1] = -8.5f;
+        d.deaf[1] = true;
+        d.run(10000);
+        CHECK(d.vMin[1] == -8.5f && has(d.lines, "giving-up id=26 readback=8.5"));
+        CHECK(!d.c.atOrBelow(7.5f)); // still raised: no write may store it again
     });
     test("raise to 5 A: both VESCs get -5/+30, read back ok", [] {
         Rig r;
@@ -451,6 +520,8 @@ static void controller()
     });
     // 2026-12-05 11:13:36 on a cold pack: 17.0 A of regen, bus 53.3 -> 54.9 V, the
     // pack still taking the charge. Raised to 8.5 A in the steps the setting allows.
+    // 8.5 A was the baseline that day; since 2026-12-08 it is 7.5 A, so these
+    // replay the logged stop from a hand-raised 8.5 A and recover to 7.5 A.
     const auto raisedTo85 = [](Rig &r) {
         r.boot();
         for (float a : {5.5f, 8.0f, 8.5f})
@@ -490,10 +561,57 @@ static void controller()
         for (int i = 0; i < 4; ++i)
             coldStop(r, 6.3f, 54.1f); // 0.8 V at 12.6 A = 0.063 ohm, as on 12/02
         CHECK(fabsf(r.c.target() - 6.3f) < 0.01f); // not while riding
+        // Each stop averages into the estimate: 0.094 -> 0.079 -> 0.071 -> 0.067
+        // -> 0.065 ohm. 1.2 V / 0.065 ohm / 2 sides = 9.2 A would be allowed; the
+        // climb stops at the 7.5 A baseline, not at the 8.5 A it was hand-raised to.
+        // One step: 6.3 + 2.5 = 8.8 A reaches past 7.5 A.
         r.in.disarmed = true;
         r.run(15000);
-        CHECK(r.c.target() == 8.5f && r.field == 8.5f && has(r.lines, "regen-recover from=6.3"));
-        CHECK(r.vMin[0] == -8.5f && r.vMin[1] == -8.5f);
+        CHECK(r.c.target() == 7.5f && r.field == 7.5f && has(r.lines, "regen-recover from=6.3 to=7.5"));
+        CHECK(r.vMin[0] == -7.5f && r.vMin[1] == -7.5f);
+        r.run(30000); // and it stays there: recovery is over at the baseline
+        CHECK(r.c.target() == 7.5f && r.vMin[0] == -7.5f && r.vMin[1] == -7.5f);
+    });
+    // The same cold pack met at the 7.5 A baseline: 15 A total into the pack.
+    const auto atBaseline = [](Rig &r) {
+        r.boot();
+        for (float a : {5.5f, 7.5f})
+        {
+            r.field = a;
+            r.run(1000);
+        }
+        r.in.vin[0] = r.in.vin[1] = 53.3f;
+        r.run(2500);
+    };
+    test("cold pack at the 7.5 A baseline: 0.094 ohm stays under the trip; 0.127 ohm trips, drops to 5.5 A, recovers to 7.5 A",
+         [atBaseline, coldStop] {
+        Rig r;
+        atBaseline(r);
+        CHECK(r.c.target() == 7.5f);
+        // The 17.0 A stop above measured 1.6 V / 17 A = 0.094 ohm. 15 A through
+        // 0.094 ohm is 1.4 V: under the 1.5 V RISE rule, so no trip at 7.5 A.
+        coldStop(r, 7.5f, 54.7f);
+        CHECK(r.c.trips() == 0 && r.c.target() == 7.5f && r.resets == 0);
+        // The other trip of 12/05 was 1.6 V at 12.7 A = 0.126 ohm. 15 A through
+        // that is 1.9 V: it trips. 1.9 V / 15 A = 0.127 ohm -> 1.2 V / 0.127 ohm
+        // / 2 sides = 4.7 A, which is under the 5.5 A soft floor -> 5.5 A.
+        Rig c;
+        atBaseline(c);
+        coldStop(c, 7.5f, 55.2f);
+        CHECK(c.c.trips() == 1 && has(c.lines, "why=rise"));
+        CHECK(has(c.lines, "regen-soft from=7.5 to=5.5 r=0.127"));
+        CHECK(c.c.target() == 5.5f && c.field == 5.5f && c.vMin[0] == -5.5f && c.vMin[1] == -5.5f);
+        // Warm again: four stops at 0.7 V and 11 A = 0.064 ohm. The estimate goes
+        // 0.127 -> 0.095 -> 0.079 -> 0.072 -> 0.068 ohm; 1.2 V / 0.068 ohm / 2
+        // sides = 8.9 A allowed, capped at the 7.5 A baseline. One step:
+        // 5.5 + 2.5 = 8.0 A reaches past 7.5 A.
+        for (int i = 0; i < 4; ++i)
+            coldStop(c, 5.5f, 54.0f);
+        CHECK(c.c.target() == 5.5f); // not while riding
+        c.in.disarmed = true;
+        c.run(15000);
+        CHECK(c.c.target() == 7.5f && c.field == 7.5f && has(c.lines, "regen-recover from=5.5 to=7.5"));
+        CHECK(c.vMin[0] == -7.5f && c.vMin[1] == -7.5f);
     });
     test("a pack that really refuses charge: soft step first, then 3 A on the next trip; a hand-set limit is left alone",
          [raisedTo85, coldStop] {

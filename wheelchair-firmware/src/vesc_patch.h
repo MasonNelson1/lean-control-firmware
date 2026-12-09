@@ -377,7 +377,7 @@ struct Gate
   bool safetyBrake = false;
   bool benchActive = false;
   bool writerBusy = false; // a VESC write or read job (vesc_apply.h) is running
-  bool regenRaised = false; // regen_limit.h: a VESC may hold a limit above the 8.5 A baseline in RAM
+  bool regenRaised = false; // regen_limit.h: a VESC may hold a limit above the 7.5 A baseline in RAM
   bool fresh[2] = {false, false}; // each VESC's STATUS_1 is younger than FreshMs (0 = left)
   float rpmLeft = 0, rpmRight = 0;
 };

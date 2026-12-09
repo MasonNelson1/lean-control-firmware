@@ -2,12 +2,17 @@
 
 #include <cstdint>
 
+#include "options.h"
+
 namespace common {
 // Option A ladder (docs/tuning-options/OPTION-A-refine.md, 2026-12-09): which rung
 // of the tuning ladder this build rides. Each rung adds one or two changes to the
 // one before; flash the next rung by changing this one number. Settings the chair
 // stores follow it too: the tuning store's generation and the saved-settings seed
 // in main.cpp are keyed on it, so every rung reaches the chair on its first boot.
+// The rung is chosen in src/options.h (options::A_RUNG), with the other options.
+// -1 = Option A off: every value below is then charles/mason-fixes-6's (fixes 4-6
+// on, lead 30, drift 25, breakaway 0.10, tuning generation 5, no rung seed).
 // The save fix (known issue 1, main.cpp saveSettingsToActiveProfile) is in every
 // rung, rung 0 included: without it no flash-seeded value survives a power-off.
 //  0  as ridden on 2026-12-08 (build d655fff7, measured from the SD logs)
@@ -15,8 +20,9 @@ namespace common {
 //  2  pivot lead limit 30 (fixes 6) + pivot drift gain 10
 //  3  forward smoothing near standstill 0.08 s, saved so it lasts (recommended)
 //  4  standstill breakaway 0.06 (a branch: costs creep on a shot)
-constexpr int OPTION_A_RUNG = 3;
-static_assert(OPTION_A_RUNG >= 0 && OPTION_A_RUNG <= 4, "rungs 0-4 exist");
+constexpr int OPTION_A_RUNG = options::A_RUNG;
+static_assert(OPTION_A_RUNG >= -1 && OPTION_A_RUNG <= 4, "-1 (off) or rungs 0-4");
+constexpr bool OPTION_A_OFF = OPTION_A_RUNG < 0; // mason-fixes-6's values below
 constexpr float WHEEL_CIRCUMFERENCE_M = 74.75f * 0.0254f;
 // Shared derived value, refreshed when the dashboard changes wheel circumference.
 inline float LINEAR_TO_RPM = 60.0f / WHEEL_CIRCUMFERENCE_M;
@@ -130,7 +136,7 @@ constexpr float LEAN_TURN_MAX_RATE_RPM_S = 120.0f; // 400 at first; 120 is where
 // the dead zone) makes a back ask over 5 RPM 9.4 times a minute rolling, against
 // 4.5 (4.1 against 2.6 in turns). Kept; the fallback is in the plan. 2.0 = off
 // (rung 0): the code below only uses this exponent when it is under the curve's.
-constexpr float LEAN_REVERSE_EXPONENT = OPTION_A_RUNG >= 1 ? 1.2f : 2.0f;
+constexpr float LEAN_REVERSE_EXPONENT = OPTION_A_OFF || OPTION_A_RUNG >= 1 ? 1.2f : 2.0f;
 // Forward command in a far side lean (ride of 21:01-21:05 on 2026-12-08, SD log,
 // build a69129e3). In slow hard turns the wheels still jolted (86 a minute), and
 // 70% of those jolts had no guard on the wheel at all: the FORWARD command was
@@ -154,7 +160,7 @@ constexpr float LEAN_REVERSE_EXPONENT = OPTION_A_RUNG >= 1 ? 1.2f : 2.0f;
 // 22. Kept. 0 = off (rung 0): the filter then passes the command through.
 constexpr float LEAN_SIDE_FORWARD_START = 0.6f;
 constexpr float LEAN_SIDE_FORWARD_FULL = 0.9f;
-constexpr float LEAN_SIDE_FORWARD_TAU_S = OPTION_A_RUNG >= 1 ? 0.15f : 0.0f;
+constexpr float LEAN_SIDE_FORWARD_TAU_S = OPTION_A_OFF || OPTION_A_RUNG >= 1 ? 0.15f : 0.0f;
 // Rider intent estimator (src/lean_intent.h, docs/tuning-options/OPTION-D-intent.md,
 // 2026-12-08 overnight study). OFF by default, and off the chair runs exactly the
 // code it ran before. ON, it replaces, for the corner layout only: the braking,
@@ -162,7 +168,8 @@ constexpr float LEAN_SIDE_FORWARD_TAU_S = OPTION_A_RUNG >= 1 ? 0.15f : 0.0f;
 // DBG BLC line still logs), the reverse curve above, the far-side-lean forward
 // smoothing above, and the standstill hold in main.cpp (setting 134 is ignored;
 // the estimator's own gate uses the same 10%). One flash, one change. Not ridden.
-constexpr bool LEAN_INTENT_ESTIMATOR = false;
+// Chosen in src/options.h (options::D_INTENT).
+constexpr bool LEAN_INTENT_ESTIMATOR = options::D_INTENT;
 constexpr float LEAN_FILTER_TAU_S = 0.0f; // off: 0.06 made the rocking bigger (0.34 -> 0.80 in, ride of 20:57)
 constexpr float LAUNCH_COMP_DEFAULT = 0.2f; // in per m/s^2: 0.2 ridden from 21:32 on 12/02 with no surge (the ride Mason liked) and all of 2026-12-05; 0.3 from 21:52 on 12/02 never had a clean ride
 // Defaults of two saved settings, as the chair stood at the end of 2026-12-02
@@ -185,6 +192,7 @@ constexpr float LEAN_FORWARD_LOW_TAU_DEFAULT_S = 0.15f; // 0.15: the ride Mason 
 // RPM) at 0.07 s and reaches 16 RPM (0.5 m/s) at 0.23 s, against 0.08 and 0.385 s
 // at 0.15 (whatifs.py). 0.07 was ridden on 2026-12-02; 0.3 "took forever". Cost:
 // forward launches are snappier too.
+// (Unused with Option A off: no rung seed runs then.)
 constexpr float LEAN_FORWARD_LOW_TAU_RUNG_S = OPTION_A_RUNG >= 3 ? 0.08f : 0.15f;
 // The smoother's other two saved values, put back by the same seed so the chair's
 // state is known: kd 0.5 and jerk 2500 RPM/s^2, as saved on the old Teensy and
@@ -251,9 +259,10 @@ constexpr float LEAN_PIVOT_DRIFT_GAIN_DEFAULT = 40.0f;
 //    team's hand-spun 180s had (0.12-0.26 m in 0.9-1.0 s, LEAN0025).
 //  - LEAD 30 RPM (fixes 6, kept): with the smaller drift the forward wheel may
 //    start at about +18 RPM at once instead of waiting.
-// Rungs 0-1: 25 and 10, as ridden.
+// Rungs 0-1: 25 and 10, as ridden. Option A off: 25 and 30, as on mason-fixes-6
+// (fixes 6 raised the lead to 30 and left the drift at 25).
 constexpr float PIVOT_DRIFT_GAIN_DEFAULT_RPM_IN = OPTION_A_RUNG >= 2 ? 10.0f : 25.0f;
-constexpr float PIVOT_LEAD_LIMIT_DEFAULT_RPM = OPTION_A_RUNG >= 2 ? 30.0f : 10.0f;
+constexpr float PIVOT_LEAD_LIMIT_DEFAULT_RPM = OPTION_A_OFF || OPTION_A_RUNG >= 2 ? 30.0f : 10.0f;
 constexpr float LEAN_PIVOT_RATE_DEFAULT_RPM_S = 300.0f;
 constexpr float LEAN_PIVOT_FADE_RPM = 25.0f;
 // Pivot lead limit without edges (lean_wheel_targets.h balancePivot, 2026-12-08).

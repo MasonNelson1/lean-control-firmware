@@ -143,6 +143,7 @@ static void format()
         CHECK(keep("DBG BATT 1000 lim=8.5\n") && keep("DBG BOOT stamp=0badf00d new=0 up=5\n") && keep("DBG SD 1 st=ok\n"));
         CHECK(keep("Mode: LEAN\n") && keep("Empty plate re-zeroed\n"));
         CHECK(keep("DBG INT 1 1 0.00 0.30 0.10 -0.20 0.00\n")); // intent estimator (only printed when it is on)
+        CHECK(keep("DBG TUNE 1 why=boot rung=-1 gen=5\n") && keep("DBG TQBENCH 1 pos ok=1\n")); // settings, Option B bench
         // In the binary sample instead, or too big for what they add.
         CHECK(!keep("DBG R 1 372 372 372 372\n") && !keep("DBG M 1 0.0\n") && !keep("DBG COP 1 0 0 0 0 0\n"));
         CHECK(!keep("DBG SLIP 1 0\n") && !keep("DBG BLC 1 0\n") && !keep("DBG VESC id=2\n") && !keep("DBG VVAL id=2\n"));

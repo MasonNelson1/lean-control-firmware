@@ -277,7 +277,13 @@ inline bool keepLine(const char *line, size_t length)
                starts("DBG VWRITE ") || starts("DBG VAPPLY ") ||
                // Rider intent estimator, 20 Hz, about 1 kB/s; printed only with
                // common::LEAN_INTENT_ESTIMATOR on (lean_intent.h), so off it costs nothing.
-               starts("DBG INT ");
+               starts("DBG INT ") ||
+               // Settings in force (Option A's DBG TUNE, at boot and on a profile
+               // change, about 230 bytes) and Option B's bench sign check (a few
+               // lines per bench run). Both are rare; added 2026-12-09 on
+               // charles/options-integrated, because the option docs read them
+               // from the SD log and they were not kept.
+               starts("DBG TUNE ") || starts("DBG TQBENCH ");
     // Plain messages ("Mode: LEAN", "Knobs: ...", "Empty plate re-zeroed"): rare,
     // and written for people. Not the 1 Hz gains dump.
     return !starts("DYNAMIC_GAINS");

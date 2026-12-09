@@ -178,7 +178,7 @@ static float sdLogPivotWeight = 0.0f;
 // go through the loop with bench gains.
 // false = today's firmware exactly: every line it guards is dead code.
 // Bring the chair up with the doc's "Bring-up" sequence; never ride it first.
-constexpr bool TORQUE_LOOP_ENABLED = false;
+constexpr bool TORQUE_LOOP_ENABLED = options::B_TORQUE; // chosen in src/options.h
 static torque::Loop torqueLoop;                             // LEAN / REMOTE
 static torque::Loop torqueBenchLoop(torque::benchTuning()); // the bench's RPM steps, wheels off
 static torque::SignCheck torqueSignCheck;
@@ -280,7 +280,7 @@ static gyroyaw::Estimator gyroYaw[2]; // 0 = left VESC's IMU, 1 = right
 // (shape -> turn smoother -> pivot lead limit); true = in LEAN only, the turn
 // smoother and pivot lead limit are replaced by the yaw layer. REMOTE always
 // keeps the old path. NEVER RIDDEN as of 2026-12-08.
-constexpr bool YAW_TURN_LAYER = false;
+constexpr bool YAW_TURN_LAYER = options::C_YAW; // chosen in src/options.h
 static_assert(yawturn::TrackM == brakecomp::TrackWidthEstimateM, "one track width for yaw from wheels");
 static yawturn::Params yawParams{}; // tauS and fastRateRpmS follow the live turn settings (setMotorPower)
 
@@ -635,8 +635,10 @@ static uint32_t tuningChangedAt = 0;
 // 5: pivot lead limit 30 (2026-12-08 21:30). From 2026-12-09 (Option A) it is 10 +
 // the ladder rung (drive_constants.h OPTION_A_RUNG), so flashing another rung puts
 // every stored tuning value back to that rung's defaults; 11-14 never collide with
-// the 1-5 used before.
-constexpr uint8_t TUNING_GENERATION = 10 + common::OPTION_A_RUNG;
+// the 1-5 used before. With Option A off (src/options.h A_RUNG -1) it stays 5, as on
+// charles/mason-fixes-6: a store written by a rung build (11-14) is then ignored
+// once, and the chair starts from mason-fixes-6's defaults.
+constexpr uint8_t TUNING_GENERATION = common::OPTION_A_OFF ? 5 : 10 + common::OPTION_A_RUNG;
 
 static bool tuningField(const config::Field &f)
 {
@@ -883,8 +885,47 @@ void setup()
         // refreshDirty() itself (known issue 1); the calls here say so where it matters.
         // reachBack 1.35 is dropped: with the reverse curve at 1.2 the leans Mason
         // made already ask 0.9-1.5 m/s at 1.59 (docs/tuning-options/OPTION-A-refine.md).
-        constexpr uint8_t SEED_RUNG = 0xB0 + common::OPTION_A_RUNG;
-        const uint8_t seedMark = EEPROM.read(SEED_ADDR);
+        // Option A off (src/options.h A_RUNG -1): the two seeds exactly as on
+        // charles/mason-fixes-6, with one exception. A Teensy that has run an Option
+        // A rung (marker 0xB0-0xB9) counts as seeded: mason-fixes-6's code would
+        // take that marker for an empty EEPROM and re-run the 12/05 seed over the
+        // rider's reach and empty-plate calibration (2026-12-09, options-integrated).
+        // With the save fix the 0xA6 seed now persists; on the chair as it stood on
+        // 2026-12-08 (d655fff7 had already written 0xA6) neither seed runs.
+        const uint8_t markNow = EEPROM.read(SEED_ADDR);
+        if (common::OPTION_A_OFF && markNow == SEED_DONE)
+        {
+            const auto setFloat = [](config::Field &f, float v) { f.update(reinterpret_cast<const uint8_t *>(&v), sizeof(v)); };
+            // Mason, 21:00 on 2026-12-08: backing up is still delayed, and he wants
+            // to "zip back a little faster".
+            setFloat(settings::normalPid.lowTau, 0.08f); // forward smoothing near standstill: 0.15 s since 12/05; 0.07 was ridden on 12/02
+            setFloat(settings::reachBack, 1.35f);        // 1.59 in: the same lean back now asks about a fifth more
+            EEPROM.update(SEED_ADDR, SEED_DONE_2);
+            settingsChangedAt = millis();
+            telemetry::Telemetry::logf("DBG EVT %lu settings-seeded gen=2 lowTau=0.08 reachBack=1.35\n", static_cast<unsigned long>(millis()));
+        }
+        else if (common::OPTION_A_OFF && markNow != SEED_DONE_2 && !(markNow >= 0xB0 && markNow <= 0xB9))
+        {
+            const auto setFloat = [](config::Field &f, float v) { f.update(reinterpret_cast<const uint8_t *>(&v), sizeof(v)); };
+            const auto setCount = [](config::Field &f, uint16_t v) { f.update(reinterpret_cast<const uint8_t *>(&v), sizeof(v)); };
+            setFloat(settings::reachForward, 1.88f); // the ride Mason liked on 12/02, pinned all of 12/05
+            setFloat(settings::reachBack, 1.59f);
+            setFloat(settings::reachLeft, 1.90f);
+            setFloat(settings::reachRight, 1.90f);
+            setCount(settings::emptyPlateF, 391);
+            setCount(settings::emptyPlateB, 406);
+            setCount(settings::emptyPlateL, 427);
+            setCount(settings::emptyPlateR, 400);
+            setFloat(settings::normalPid.kd, 0.5f);         // NORMAL wheel smoother, as saved on the old Teensy
+            setFloat(settings::normalPid.maxJerk, 2500.0f); // (the code defaults are 2 and 500)
+            EEPROM.update(SEED_ADDR, SEED_DONE);
+            settingsChangedAt = millis(); // saved to EEPROM two seconds into DISARM, like any change
+            telemetry::Telemetry::logf("DBG EVT %lu settings-seeded\n", static_cast<unsigned long>(millis()));
+        }
+        // Option A on: Option A's own seeds below. With A off, seedMark is pinned so
+        // that neither block below runs.
+        constexpr uint8_t SEED_RUNG = 0xB0 + (common::OPTION_A_OFF ? 0 : common::OPTION_A_RUNG);
+        const uint8_t seedMark = common::OPTION_A_OFF ? SEED_DONE : EEPROM.read(SEED_ADDR);
         const bool seededBefore = seedMark == SEED_DONE || seedMark == SEED_DONE_2 || (seedMark >= 0xB0 && seedMark <= 0xB9);
         if (!seededBefore)
         {
@@ -905,7 +946,7 @@ void setup()
             settings::persistence.refreshDirty(); // without this the save writes nothing (see the rung seed below)
             telemetry::Telemetry::logf("DBG EVT %lu settings-seeded\n", static_cast<unsigned long>(millis()));
         }
-        if (EEPROM.read(SEED_ADDR) != SEED_RUNG)
+        if (!common::OPTION_A_OFF && EEPROM.read(SEED_ADDR) != SEED_RUNG)
         {
             const auto setFloat = [](config::Field &f, float v) { f.update(reinterpret_cast<const uint8_t *>(&v), sizeof(v)); };
             setFloat(settings::normalPid.lowTau, common::LEAN_FORWARD_LOW_TAU_RUNG_S);
@@ -2180,6 +2221,12 @@ void loop()
             lastBootLine = millis();
             telemetry::Telemetry::logf("DBG BOOT stamp=%08lx new=%d up=%lu\n", static_cast<unsigned long>(BUILD_STAMP),
                                        firmwareIsNew, static_cast<unsigned long>(millis() / 1000));
+            // Which control options this build has (src/options.h), with every boot
+            // line, so each SD ride file says what was ridden. LOG ONLY. About 50 bytes
+            // every 5 s. A = Option A's rung (-1 off); B, C, D = 1 when built in.
+            telemetry::Telemetry::logf("DBG EVT %lu options A=%d B=%d C=%d D=%d name=%s\n",
+                                       static_cast<unsigned long>(millis()), options::A_RUNG, options::B_TORQUE ? 1 : 0,
+                                       options::C_YAW ? 1 : 0, options::D_INTENT ? 1 : 0, options::name());
         }
     }
     static uint32_t loopStartUs = micros();

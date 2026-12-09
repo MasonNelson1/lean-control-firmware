@@ -4,6 +4,12 @@ Start here if you are picking up the tuning. The full records are **E17**
 (2026-12-05) and **E18** (2026-12-08) in `../experiments/README.md`; this page
 is the short version. When you finish a session, rewrite this page.
 
+**Options branch (2026-12-09):** `charles/options-integrated` holds the four overnight
+control options (A tune, B torque loop, C yaw layer, D rider intent) behind switches in
+`src/options.h`, all off = mason-fixes-6 + the settings-save fix. Pick a combination with
+`python -X utf8 tools\options_select.py <name>`; stamps, the pair rules and twin scores are
+in `docs/tuning-options/COMBINATIONS.md`.
+
 ## The goal
 A basketball chair: very fast across the court, fine control at low speed under
 the hoop, without giving up either. "The chair should feel like an extension of

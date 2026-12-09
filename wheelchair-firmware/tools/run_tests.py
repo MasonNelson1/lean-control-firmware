@@ -6,6 +6,8 @@ hardware needed. Works natively on Windows and on Linux/WSL.
     python -X utf8 tools\run_tests.py native       # just the C++ tests
     python -X utf8 tools\run_tests.py tools        # just the laptop tools (tools/tests)
     python -X utf8 tools\run_tests.py viewer       # just the dashboard tests
+    python -X utf8 tools\run_tests.py options      # pio-build every named option combination (src/options.h;
+                                                   # tools/options_select.py --check, a few minutes; not in "all")
     python -X utf8 tools\run_tests.py --changed    # only what uncommitted changes (git diff HEAD) touch
     python -X utf8 tools\run_tests.py --changed --since origin/main   # ... or everything since origin/main
     python -X utf8 tools\run_tests.py -j 4         # at most 4 jobs at once (default: CPU count)
@@ -379,13 +381,16 @@ def changed_files(since):
 # ---------------------------------------------------------------- main
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    ap.add_argument("suite", nargs="?", default="all", choices=["native", "tools", "viewer", "all"])
+    ap.add_argument("suite", nargs="?", default="all", choices=["native", "tools", "viewer", "options", "all"])
     ap.add_argument("--changed", action="store_true", help="only tests affected by uncommitted changes (vs HEAD)")
     ap.add_argument("--since", metavar="REF", help="with --changed: compare against REF instead of HEAD, "
                     "so commits after REF count too (e.g. --since origin/main)")
     ap.add_argument("-j", "--jobs", type=int, default=os.cpu_count() or 4)
     ap.add_argument("--cxx", default=os.environ.get("LEAN_CXX"), help='compiler command, e.g. "clang++"')
     args = ap.parse_args(argv)
+    if args.suite == "options":
+        # Compile only, with PlatformIO, one build per combination; src/options.h is put back after.
+        return subprocess.call([sys.executable, "-X", "utf8", os.path.join(ROOT, "tools", "options_select.py"), "--check"])
     os.makedirs(OUT, exist_ok=True)
     t0 = time.monotonic()
 

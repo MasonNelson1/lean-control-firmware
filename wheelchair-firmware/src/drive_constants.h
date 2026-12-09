@@ -191,6 +191,10 @@ constexpr float STOP_GUARD_RELEASE_RPM = 11.0f;
 // hold brake's own ceiling and the VESCs' braking limit, nothing new. 0 = as
 // before. Not ridden when written.
 constexpr float REVERSE_BRAKE_DEFAULT_A = 24.0f;
+// The reverse ask (fraction of full speed, backward) at which a rolling chair
+// gets the whole reverse brake; less ask, less brake (main.cpp setMotorPower).
+// 0.15 is a clear lean back, 23 RPM of ask. Not ridden when written.
+constexpr float REVERSE_BRAKE_FULL_ASK = 0.15f;
 // Standstill hold (Mason, same game: lining up a shot, "my chair's going like
 // this"). Stopped, the chair needs a deliberate ask to move off: the larger wheel
 // target must reach this fraction of full speed. Under it the targets are zero.

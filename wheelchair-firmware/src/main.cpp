@@ -272,7 +272,23 @@ static void setMotorPower(MotorTargets targets, float dt, float leanForwardInche
     // Both wheels asked the same way: backing up or stopping, not a pivot. Only
     // then the reverse brake (inside a pivot the lead limit decides who is held).
     const bool sameWay = leftWanted * rightWanted > 0.0f;
-    const auto sendWheel = [holdMaxA, sameWay](int side, uint8_t id, float guarded, float wanted, float measured) {
+    // Reverse brake on the ASK (Mason, 21:00 on 2026-12-08, after the first build
+    // with the reverse brake: "going forward to backwards is delayed still"). The
+    // brake above only starts once the smoothed command has come down to the
+    // wheel, and near standstill the smoother takes its time: in the game the
+    // command took 0.55 s to go negative from a slow roll. So when the rider's own
+    // targets ask BOTH rolling wheels to go the other way, they are braked by
+    // current at once, in proportion to how hard he asks: all of the reverse brake
+    // from REVERSE_BRAKE_FULL_ASK of full speed, so a lean a hair past neutral
+    // does not slam it. The smoother runs on underneath and is waiting at
+    // "measured - 50 RPM" when the wheels are slow enough to be driven back.
+    const float askMean = 0.5f * (wheels.left + wheels.right);
+    const bool askReverse = wheels.left * wheels.right > 0.0f && wheels.left * leftMeasuredRPM < 0.0f &&
+                            wheels.right * rightMeasuredRPM < 0.0f && stopGuard[0].rolling() && stopGuard[1].rolling();
+    const float askAmps = askReverse ? fminf(settings::reverseBrake.get(), holdMaxA) *
+                                           fminf(fabsf(askMean) / (common::REVERSE_BRAKE_FULL_ASK * fullRPM), 1.0f)
+                                     : 0.0f;
+    const auto sendWheel = [holdMaxA, sameWay, askAmps](int side, uint8_t id, float guarded, float wanted, float measured) {
         float amps = stopGuard[side].engaged()
                          ? stopguard::holdBrakeAmps(wanted, measured, settings::wheelHoldBrakeGain.get(), holdMaxA)
                          : 0.0f;
@@ -280,6 +296,8 @@ static void setMotorPower(MotorTargets targets, float dt, float leanForwardInche
         // way, the wheel gets the whole current, not a share that fades as it slows.
         if (stopGuard[side].engaged() && holdMaxA > 0.0f && sameWay)
             amps = stopguard::reverseBrakeAmps(amps, wanted, measured, settings::reverseBrake.get(), holdMaxA);
+        if (askAmps > amps)
+            amps = askAmps;
         if (amps > 0.0f)
             vescSetBrakeCurrent(can1, id, amps);
         else
@@ -633,7 +651,22 @@ void setup()
     {
         constexpr int SEED_ADDR = static_cast<int>(config::Persistence::StorageSize) + 1;
         constexpr uint8_t SEED_DONE = 0xA5;
-        if (EEPROM.read(SEED_ADDR) != SEED_DONE)
+        // Saved settings changed by a flash (Charles 2026-12-05: changes go in by
+        // USB). A second marker value: applied once, on the first boot of the
+        // first build that carries it, then they are ordinary saved settings.
+        constexpr uint8_t SEED_DONE_2 = 0xA6;
+        if (EEPROM.read(SEED_ADDR) == SEED_DONE)
+        {
+            const auto setFloat = [](config::Field &f, float v) { f.update(reinterpret_cast<const uint8_t *>(&v), sizeof(v)); };
+            // Mason, 21:00 on 2026-12-08: backing up is still delayed, and he wants
+            // to "zip back a little faster".
+            setFloat(settings::normalPid.lowTau, 0.08f); // forward smoothing near standstill: 0.15 s since 12/05; 0.07 was ridden on 12/02
+            setFloat(settings::reachBack, 1.35f);        // 1.59 in: the same lean back now asks about a fifth more
+            EEPROM.update(SEED_ADDR, SEED_DONE_2);
+            settingsChangedAt = millis();
+            telemetry::Telemetry::logf("DBG EVT %lu settings-seeded gen=2 lowTau=0.08 reachBack=1.35\n", static_cast<unsigned long>(millis()));
+        }
+        else if (EEPROM.read(SEED_ADDR) != SEED_DONE_2)
         {
             const auto setFloat = [](config::Field &f, float v) { f.update(reinterpret_cast<const uint8_t *>(&v), sizeof(v)); };
             const auto setCount = [](config::Field &f, uint16_t v) { f.update(reinterpret_cast<const uint8_t *>(&v), sizeof(v)); };

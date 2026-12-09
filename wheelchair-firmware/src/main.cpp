@@ -10,6 +10,7 @@
 #include "torque_bench.h"
 #include "lean_wheel_targets.h"
 #include "turn_brake_hold.h"
+#include "yaw_turn.h"
 #include "brake_lean_comp.h"
 #include "gyro_yaw.h"
 #include "sd_store.h"
@@ -156,6 +157,7 @@ static void logStopGuard(int side, float measured, float command, uint32_t now)
 }
 
 static leantargets::TurnSmoother turnSmoother;
+static yawturn::Layer yawLayer_; // the yaw turn layer's state (YAW_TURN_LAYER, below)
 
 // Ride log on the microSD card in the Teensy's own slot (sd_log.h, 2026-12-05:
 // Bluetooth lost whole rides). LOG ONLY. false = the card is never touched,
@@ -249,6 +251,7 @@ static void logTorque(const torque::Loop &loop, uint32_t now)
 static void idleRpmDrive(uint32_t now)
 {
     turnSmoother = {};
+    yawLayer_.reset();
     sdLogPivotWeight = 0.0f;
     if (TORQUE_LOOP_ENABLED)
     {
@@ -272,8 +275,38 @@ static brakecomp::Compensator brakeComp;
 constexpr bool VESC_IMU_SLIP_LOG = true;
 static gyroyaw::Estimator gyroYaw[2]; // 0 = left VESC's IMU, 1 = right
 
+// Yaw turn layer (yaw_turn.h; design docs/tuning-options/OPTION-C-yaw.md). THE
+// switch for Option C: false = the turn exactly as on charles/mason-fixes-6
+// (shape -> turn smoother -> pivot lead limit); true = in LEAN only, the turn
+// smoother and pivot lead limit are replaced by the yaw layer. REMOTE always
+// keeps the old path. NEVER RIDDEN as of 2026-12-08.
+constexpr bool YAW_TURN_LAYER = false;
+static_assert(yawturn::TrackM == brakecomp::TrackWidthEstimateM, "one track width for yaw from wheels");
+static yawturn::Params yawParams{}; // tauS and fastRateRpmS follow the live turn settings (setMotorPower)
+
+// DBG EVT <ms> yaw-src gyro|wheels|gyro-distrusted: where the yaw layer's measured
+// yaw comes from, on each change, at most one line per 500 ms (a gyro that
+// flickers fresh/stale would otherwise fill the link). gyro-distrusted = the
+// sign check in yaw_turn.h tripped: the wheels until power-off. Log only.
+static void logYawSource(yawturn::YawSource source, uint32_t now)
+{
+    static yawturn::YawSource logged = yawturn::YawSource::Wheels;
+    static bool any = false;
+    static uint32_t lastMs = 0;
+    if ((any && source == logged) || (any && now - lastMs < 500))
+        return;
+    any = true;
+    logged = source;
+    lastMs = now;
+    static const char *const names[] = {"wheels", "gyro", "gyro-distrusted"};
+    telemetry::Telemetry::logf("DBG EVT %lu yaw-src %s\n", static_cast<unsigned long>(now),
+                               names[static_cast<int>(source)]);
+}
+
 // Both modes request fractions of MAX_SPEED. The knob caps the shaped targets.
-static void setMotorPower(MotorTargets targets, float dt, float leanForwardInches, float pivotDriftGain)
+// yawLayer: run the yaw turn layer (YAW_TURN_LAYER in LEAN), else the old turn.
+static void setMotorPower(MotorTargets targets, float dt, float leanForwardInches, float pivotDriftGain,
+                          bool yawLayer = false)
 {
     // Turning the speed knob up takes effect at once (the PID still limits
     // acceleration). Turning it down lowers the cap at the design braking rate.
@@ -291,31 +324,66 @@ static void setMotorPower(MotorTargets targets, float dt, float leanForwardInche
                                                          settings::pivotSpinSpeed.get(), leanForwardInches, pivotDriftGain,
                                                          settings::pivotDriftSetPoint.get());
 
-    // Shape the mean with the acceleration- and jerk-limited RPM smoother and
-    // give the half difference its own response time and turn rate limit.
-    const float forwardTarget = 0.5f * (wheels.left + wheels.right);
-    const float forward = 0.5f * (leftRPMSetpointPID.smoothRPM(forwardTarget, dt, MAX_SPEED, MAX_ACCEL) +
-                                  rightRPMSetpointPID.smoothRPM(forwardTarget, dt, MAX_SPEED, MAX_ACCEL));
-    const float turnRate = settings::turnMaxRate.get() +
-                           wheels.pivot * fmaxf(settings::pivotTurnRate.get() - settings::turnMaxRate.get(), 0.0f);
-    const float turn = turnSmoother.update(0.5f * (wheels.left - wheels.right), dt, millis(),
-                                           settings::turnResponseTime.get(), turnRate);
-    const float leftSmoothed = forward + turn;
-    const float rightSmoothed = forward - turn;
-    // Steering while braking (court 2026-11-22): clamping each wheel to its own
-    // measured RPM +- MAX_RPM_COMMAND_DIFF pinned both wheels at "measured - 50"
-    // while slowing down and erased the turn. Clamp only the forward (mean) part
-    // to the measured mean +- the limit, then put the commanded turn (half the
-    // difference) back on top, so leaning to turn works while braking.
-    const float mean = constrain(0.5f * (leftSmoothed + rightSmoothed),
-                                 measuredMean - common::MAX_RPM_COMMAND_DIFF, measuredMean + common::MAX_RPM_COMMAND_DIFF);
-    const float halfDiff = 0.5f * (leftSmoothed - rightSmoothed);
-    // In a pivot the wheel that is ahead waits for the other wheel.
-    const leantargets::Wheels balanced = leantargets::balancePivot(
-        constrain(mean + halfDiff, -maxRPM, maxRPM), constrain(mean - halfDiff, -maxRPM, maxRPM),
-        leftMeasuredRPM, rightMeasuredRPM, settings::pivotLeadLimit.get(), wheels.left, wheels.right);
-    float leftRpms = balanced.left;
-    float rightRpms = balanced.right;
+    float leftRpms, rightRpms, halfDiff;
+    if (!yawLayer)
+    {
+        // Shape the mean with the acceleration- and jerk-limited RPM smoother and
+        // give the half difference its own response time and turn rate limit.
+        const float forwardTarget = 0.5f * (wheels.left + wheels.right);
+        const float forward = 0.5f * (leftRPMSetpointPID.smoothRPM(forwardTarget, dt, MAX_SPEED, MAX_ACCEL) +
+                                      rightRPMSetpointPID.smoothRPM(forwardTarget, dt, MAX_SPEED, MAX_ACCEL));
+        const float turnRate = settings::turnMaxRate.get() +
+                               wheels.pivot * fmaxf(settings::pivotTurnRate.get() - settings::turnMaxRate.get(), 0.0f);
+        const float turn = turnSmoother.update(0.5f * (wheels.left - wheels.right), dt, millis(),
+                                               settings::turnResponseTime.get(), turnRate);
+        const float leftSmoothed = forward + turn;
+        const float rightSmoothed = forward - turn;
+        // Steering while braking (court 2026-11-22): clamping each wheel to its own
+        // measured RPM +- MAX_RPM_COMMAND_DIFF pinned both wheels at "measured - 50"
+        // while slowing down and erased the turn. Clamp only the forward (mean) part
+        // to the measured mean +- the limit, then put the commanded turn (half the
+        // difference) back on top, so leaning to turn works while braking.
+        const float mean = constrain(0.5f * (leftSmoothed + rightSmoothed),
+                                     measuredMean - common::MAX_RPM_COMMAND_DIFF, measuredMean + common::MAX_RPM_COMMAND_DIFF);
+        halfDiff = 0.5f * (leftSmoothed - rightSmoothed);
+        // In a pivot the wheel that is ahead waits for the other wheel.
+        const leantargets::Wheels balanced = leantargets::balancePivot(
+            constrain(mean + halfDiff, -maxRPM, maxRPM), constrain(mean - halfDiff, -maxRPM, maxRPM),
+            leftMeasuredRPM, rightMeasuredRPM, settings::pivotLeadLimit.get(), wheels.left, wheels.right);
+        leftRpms = balanced.left;
+        rightRpms = balanced.right;
+    }
+    else
+    {
+        // Yaw turn layer (yaw_turn.h, YAW_TURN_LAYER). The same ask from shape();
+        // the turn smoother and the pivot lead limit are replaced by a yaw-rate
+        // reference, lead, gyro feedback and middle feedback. Everything from
+        // here down (the outside-wheel hold, the stop guard, the hold and reverse
+        // brakes) is unchanged. tools/yaw_sim mirrors these lines.
+        const uint32_t nowMs = millis();
+        const float metresPerRpm = 1.0f / LINEAR_TO_RPM;
+        // At speed the reference is today's turn smoother: the same live settings.
+        yawParams.tauS = settings::turnResponseTime.get();
+        yawParams.fastRateRpmS = settings::turnMaxRate.get();
+        const float ref = yawLayer_.reference(0.5f * (wheels.left - wheels.right), shapingMean, dt, nowMs, yawParams,
+                                              metresPerRpm);
+        const float forwardTarget = yawturn::flickForward(0.5f * (wheels.left + wheels.right),
+                                                          0.5f * (targets.left + targets.right) * fullRPM, shapingMean,
+                                                          ref, wheels.pivot, metresPerRpm, yawParams);
+        const float forward = 0.5f * (leftRPMSetpointPID.smoothRPM(forwardTarget, dt, MAX_SPEED, MAX_ACCEL) +
+                                      rightRPMSetpointPID.smoothRPM(forwardTarget, dt, MAX_SPEED, MAX_ACCEL));
+        const float gyroLeft = VESC_IMU_SLIP_LOG ? gyroYaw[0].yaw(nowMs) : NAN;
+        const float gyroRight = VESC_IMU_SLIP_LOG ? gyroYaw[1].yaw(nowMs) : NAN;
+        const yawturn::Output out = yawLayer_.wheels(forward, leftMeasuredRPM, rightMeasuredRPM, gyroLeft, gyroRight,
+                                                     dt, nowMs, yawParams, metresPerRpm);
+        // The same clamp of the forward part as above (steering while braking).
+        const float mean = constrain(0.5f * (out.left + out.right), measuredMean - common::MAX_RPM_COMMAND_DIFF,
+                                     measuredMean + common::MAX_RPM_COMMAND_DIFF);
+        halfDiff = out.half;
+        leftRpms = constrain(mean + halfDiff, -maxRPM, maxRPM);
+        rightRpms = constrain(mean - halfDiff, -maxRPM, maxRPM);
+        logYawSource(out.source, nowMs);
+    }
     // Court 2026-11-22 18:03: (1) slowing from speed, both wheels sit on the
     // battery's regen limit, so commanding the inside wheel even lower can't make
     // it slow more: the chair just went straight. While turning and slowing, the
@@ -1486,7 +1554,7 @@ static void updateDrive()
         if (leanDriving)
             targets = standstillHold(targets, now);
         setMotorPower(targets, dt, leanForwardInches,
-                      leanDriving ? settings::pivotDriftGain.get() : 0.0f);
+                      leanDriving ? settings::pivotDriftGain.get() : 0.0f, YAW_TURN_LAYER && leanDriving);
         rpmDrive = true;
     }
     else if (modeState.current() == DISARM && safetyBrake)

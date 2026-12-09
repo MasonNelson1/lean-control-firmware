@@ -182,7 +182,7 @@ template <class Out> WinResult simulate(const Data &d, const Window &w, const pl
         chair.vesc[s].iTerm = std::fmax(-1.0, std::fmin(1.0, cur[s] * dir / chair.vesc[s].conf.currentMax));
         chair.vesc[s].reported = cur[s];
     }
-    const double dt = 50e-6;
+    const double dt = 1e-4; // 10 kHz: the PLL (kp 2000 x dt = 0.2) is stable and the hall sectors resolved
     size_t ti = w.tick0, fi = w.frame0;
     double t = w.start;
     bool skipFirst[2] = {true, true};

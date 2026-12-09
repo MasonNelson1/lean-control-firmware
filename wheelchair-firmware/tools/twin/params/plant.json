@@ -1,0 +1,25 @@
+{
+ "params": {
+  "accelPerAmp.0": 0.029999999999999995,
+  "accelPerAmp.1": 0.022,
+  "yawPerAmp.0": 0.15,
+  "yawPerAmp.1": 0.12000000000000001,
+  "side": 0.0,
+  "dragL": 2.0,
+  "dragR": 2.0,
+  "viscL": 0.02,
+  "viscR": 0.02,
+  "stictionAccel": 0.2,
+  "stictionYaw": 0.5,
+  "scrubYaw": 0.5,
+  "currentTau": 0.004000000000000002
+ },
+ "fixed": {
+  "dutyPerRpm": 0.00384
+ },
+ "riders": {
+  "0": "Mason",
+  "1": "Brian"
+ },
+ "source": "tools/twin/fit_plant.py on the SD logs of 2026-12-08 (see its docstring)"
+}

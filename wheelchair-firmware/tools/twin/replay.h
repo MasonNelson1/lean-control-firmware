@@ -70,6 +70,9 @@ inline int run(const char *inPath, const char *outPath, const std::vector<std::s
         if (f[0] == "P")
         {
             const std::string err = twinfw::set(f[1], rest(f, 2));
+            // A ride's setting this build does not have yet (breakaway on the game build) is skipped.
+            if (err.rfind("no setting", 0) == 0)
+                continue;
             if (!err.empty())
             {
                 std::fprintf(stderr, "twin replay: %s\n", err.c_str());

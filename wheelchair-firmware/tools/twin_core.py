@@ -26,13 +26,15 @@ PARAMS_DIR = os.path.join(TWIN_DIR, "params")
 # The builds of 2026-12-08 by name: SD stamp -> commit (stamps checked against
 # tools/build_stamp.py's hash of src/ at each commit).
 BUILDS = {
+    "game": "ccbcb85",    # 8512b7dc, the game build (LEAN0002-0009; Brian in 0004-0008 by seat load)
+    "prefix": "e0a1ccd",  # d6b316b9, before the evening's fixes (LEAN0015)
     "fixes2": "34ff218",  # a69129e3, RIDDEN (LEAN0018, 0019)
     "fixes3": "3c19b6b",  # d655fff7, RIDDEN (LEAN0022, 0024, 0025): on the chair when it broke
     "fixes4": "08b5a87",  # 8e59064c, never ridden: forward command low-passed in a far side lean
     "fixes5": "393569b",  # dd6f847c, never ridden: reverse curve exponent 1.2
     "fixes6": "d7a8829",  # 9801e1cb, never ridden: pivot lead limit 30, tuning generation 5
 }
-STAMPS = {"a69129e3": "fixes2", "d655fff7": "fixes3", "8e59064c": "fixes4", "dd6f847c": "fixes5", "9801e1cb": "fixes6"}
+STAMPS = {"8512b7dc": "game", "d6b316b9": "prefix", "a69129e3": "fixes2", "d655fff7": "fixes3", "8e59064c": "fixes4", "dd6f847c": "fixes5", "9801e1cb": "fixes6"}
 
 SOURCES_TWIN = ["tools/twin/twin_main.cpp", "tools/twin/twin_fw.cpp", "tools/twin/stubs/sd_store_stub.cpp"]
 

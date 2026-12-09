@@ -59,7 +59,7 @@ const Alias aliases[] = {
     {"deadzone", &settings::cornerDeadzone}, {"passiveMargin", &settings::passiveMargin},
     {"brakeComp", &settings::brakeLeanComp}, {"brakeTurnFade", &settings::brakeTurnFade},
     {"launchComp", &settings::launchLeanComp}, {"turnComp", &settings::turnLeanComp},
-    {"leanFilter", &settings::leanFilterTime}, {"breakaway", &settings::standstillBreakaway},
+    {"leanFilter", &settings::leanFilterTime},
     {"lowTau", &settings::normalPid.lowTau}, {"highTau", &settings::normalPid.highTau},
     {"kd", &settings::normalPid.kd}, {"maxJerk", &settings::normalPid.maxJerk},
     {"turnResponseTime", &settings::turnResponseTime}, {"turnMaxRate", &settings::turnMaxRate},
@@ -67,13 +67,24 @@ const Alias aliases[] = {
     {"pivotSpinSpeed", &settings::pivotSpinSpeed}, {"pivotTurnRate", &settings::pivotTurnRate},
     {"pivotLeadLimit", &settings::pivotLeadLimit}, {"pivotDriftGain", &settings::pivotDriftGain},
     {"pivotDriftSetPoint", &settings::pivotDriftSetPoint}, {"wheelHoldBrake", &settings::wheelHoldBrake},
-    {"wheelHoldBrakeGain", &settings::wheelHoldBrakeGain}, {"reverseBrake", &settings::reverseBrake},
+    {"wheelHoldBrakeGain", &settings::wheelHoldBrakeGain},
     {"fwdKnee", &settings::leanForewardBackResponse}, {"turnKnee", &settings::leanSideToSideResponse},
     {"controlPeriod", &settings::controlPeriod},
 };
 
+// By registry id: settings that older builds (the game build, 8512b7dc) do not have.
+struct IdAlias
+{
+    const char *name;
+    uint16_t id;
+};
+const IdAlias idAliases[] = {{"breakaway", 134}, {"reverseBrake", 133}};
+
 config::Field *findField(const std::string &name)
 {
+    for (const IdAlias &a : idAliases)
+        if (name == a.name)
+            return settings::registry().find(a.id);
     for (const Alias &a : aliases)
         if (name == a.name)
             return settings::registry().find(a.field->id);

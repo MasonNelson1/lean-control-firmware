@@ -1,7 +1,7 @@
 #pragma once
 // The chair as the VESCs and the floor see it: two VESC 6 speed loops (their
 // own code), two hall-sensored motors, belt and gearbox, chair and rider mass,
-// casters and floor. Integrated at 20 kHz (the VESC's PLL and the hall sectors
+// casters and floor. Integrated at 10 kHz (the VESC's PLL and the hall sectors
 // need it); the VESC speed PID runs at 1 kHz as configured (sp_pid_loop_rate 5).
 //
 // From the VESC configuration (logs/vesc-snapshots/2026-12-02-201057.json,
@@ -134,7 +134,7 @@ struct Vesc
         iqSet = out * conf.currentMax;
     }
 
-    // 20 kHz: the current the FOC loop sets, the hall angle and the PLL.
+    // Every step (10 kHz): the current the FOC loop sets, the hall angle and the PLL.
     void fast(double dt, double wheelRpm, const Params &p, double &torqueCurrent)
     {
         // Hall sectors and PLL (foc_pll on the hall angle; exact angle once interpolating).
@@ -222,7 +222,7 @@ struct Chair
         }
     }
 
-    // One 50 us step.
+    // One step (100 us).
     void step(double dt)
     {
         pidAccum += dt;

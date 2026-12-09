@@ -346,7 +346,9 @@ namespace settings
                                       // stop first. On the spot it took 0.9-1.0 s and drifted 0.15 m. The chair
                                       // at 10 took 1.4-1.8 s and, from a roll, carved for metres at 100-140
                                       // deg/s where the hands did 205-255. Not ridden at 30.
-                                      30.0f, 0.0f, 80.0f);
+                                      // Option A (2026-12-09): 30 from rung 2, together with the pivot drift
+                                      // gain at 10 (drive_constants.h PIVOT_LEAD_LIMIT_DEFAULT_RPM says why).
+                                      common::PIVOT_LEAD_LIMIT_DEFAULT_RPM, 0.0f, 80.0f);
     ConfigField<float> pivotDriftGain(registry(), 131,
                                       {lean, "Pivot drift gain",
                                        "In a slow far-over turn, how fast the chair backs off (or creeps forward) per "
@@ -356,7 +358,10 @@ namespace settings
                                       // pivot worse (the last cut the spin from 158 to 36-56 deg/s).
                                       // 25 from 16:15, with the one-sided lead limit (lean_wheel_targets.h):
                                       // a flick straight to the side backs off at about 12 RPM (0.4 m/s).
-                                      25.0f, 0.0f, 120.0f);
+                                      // Option A (2026-12-09): 10 from rung 2. At 25 a spin on the spot with
+                                      // Mason sitting as he does asked -14 RPM of backing and held the forward
+                                      // wheel back for 0.16 s (drive_constants.h PIVOT_DRIFT_GAIN_DEFAULT_RPM_IN).
+                                      common::PIVOT_DRIFT_GAIN_DEFAULT_RPM_IN, 0.0f, 120.0f);
     ConfigField<float> pivotDriftSetPoint(registry(), 132,
                                           {lean, "Pivot drift set point",
                                            "Forward lean, inches from neutral, at which a slow far-over turn stays on "

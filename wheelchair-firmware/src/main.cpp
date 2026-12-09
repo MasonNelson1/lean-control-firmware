@@ -445,7 +445,11 @@ static uint32_t tuningChangedAt = 0;
 // to win over what the chair has stored, raise this number in the same commit:
 // a store written under another number is ignored (and overwritten at the next
 // change), so the chair starts from the code's defaults.
-constexpr uint8_t TUNING_GENERATION = 5; // 5: pivot lead limit 30 (2026-12-08 21:30); every stored tuning value goes back to the code's default
+// 5: pivot lead limit 30 (2026-12-08 21:30). From 2026-12-09 (Option A) it is 10 +
+// the ladder rung (drive_constants.h OPTION_A_RUNG), so flashing another rung puts
+// every stored tuning value back to that rung's defaults; 11-14 never collide with
+// the 1-5 used before.
+constexpr uint8_t TUNING_GENERATION = 10 + common::OPTION_A_RUNG;
 
 static bool tuningField(const config::Field &f)
 {
@@ -516,6 +520,31 @@ static int loadTuning()
     return taken;
 }
 
+// LOG ONLY (Option A, 2026-12-09). The values the ride actually runs on, at boot
+// and after every profile selection, so each SD log says whether a flash's
+// settings arrived. On 2026-12-08 the forward smoothing and back reach a flash
+// was meant to set never did, and that could only be worked out afterwards by
+// replaying the logs. One line, about 230 bytes.
+//   DBG TUNE <ms> why=<boot|profile> rung=<OPTION_A_RUNG> gen=<TUNING_GENERATION>
+//     lowTau kd jerk dz reachF reachB reachL reachR brakeComp launchComp turnComp
+//     holdA holdGain revBrake breakaway lead drift driftSet carry crawl spin pivRate turnTau turnRate
+static void logTuning(const char *why)
+{
+    telemetry::Telemetry::logf("DBG TUNE %lu why=%s rung=%d gen=%u lowTau=%.3f kd=%.2f jerk=%.0f dz=%.2f reach=%.2f/%.2f/%.2f/%.2f "
+                               "comp=%.3f/%.3f/%.3f hold=%.1f/%.2f rev=%.1f brk=%.2f lead=%.0f drift=%.0f/%.2f carry=%.2f "
+                               "crawl=%.0f spin=%.0f pivRate=%.0f turn=%.3f/%.0f\n",
+                               static_cast<unsigned long>(millis()), why, common::OPTION_A_RUNG,
+                               static_cast<unsigned>(TUNING_GENERATION), settings::normalPid.lowTau.get(),
+                               settings::normalPid.kd.get(), settings::normalPid.maxJerk.get(), settings::cornerDeadzone.get(),
+                               settings::reachForward.get(), settings::reachBack.get(), settings::reachLeft.get(),
+                               settings::reachRight.get(), settings::brakeLeanComp.get(), settings::launchLeanComp.get(),
+                               settings::turnLeanComp.get(), settings::wheelHoldBrake.get(), settings::wheelHoldBrakeGain.get(),
+                               settings::reverseBrake.get(), settings::standstillBreakaway.get(), settings::pivotLeadLimit.get(),
+                               settings::pivotDriftGain.get(), settings::pivotDriftSetPoint.get(), settings::turnCarrySpeed.get(),
+                               settings::crawlPivotSpeed.get(), settings::pivotSpinSpeed.get(), settings::pivotTurnRate.get(),
+                               settings::turnResponseTime.get(), settings::turnMaxRate.get());
+}
+
 static bool activateProfile(int slot)
 {
     if (!settings::protocol.selectProfile(slot))
@@ -532,6 +561,7 @@ static bool activateProfile(int slot)
     for (auto &motor : measuredMotors)
         motor = {};
     telemetry::Telemetry::logf("DBG EVT %lu profile slot=%d\n", static_cast<unsigned long>(millis()), slot + 1);
+    logTuning("profile");
     return true;
 }
 
@@ -655,18 +685,20 @@ void setup()
         // USB). A second marker value: applied once, on the first boot of the
         // first build that carries it, then they are ordinary saved settings.
         constexpr uint8_t SEED_DONE_2 = 0xA6;
-        if (EEPROM.read(SEED_ADDR) == SEED_DONE)
-        {
-            const auto setFloat = [](config::Field &f, float v) { f.update(reinterpret_cast<const uint8_t *>(&v), sizeof(v)); };
-            // Mason, 21:00 on 2026-12-08: backing up is still delayed, and he wants
-            // to "zip back a little faster".
-            setFloat(settings::normalPid.lowTau, 0.08f); // forward smoothing near standstill: 0.15 s since 12/05; 0.07 was ridden on 12/02
-            setFloat(settings::reachBack, 1.35f);        // 1.59 in: the same lean back now asks about a fifth more
-            EEPROM.update(SEED_ADDR, SEED_DONE_2);
-            settingsChangedAt = millis();
-            telemetry::Telemetry::logf("DBG EVT %lu settings-seeded gen=2 lowTau=0.08 reachBack=1.35\n", static_cast<unsigned long>(millis()));
-        }
-        else if (EEPROM.read(SEED_ADDR) != SEED_DONE_2)
+        // Option A (2026-12-09): one marker per ladder rung, 0xB0 + OPTION_A_RUNG.
+        // The second seed above (0xA6, 2026-12-08 21:00: lowTau 0.08, reachBack
+        // 1.35) never reached a ride. It changed the values in RAM and asked for a
+        // save, but Persistence::save() writes only when the store is marked dirty,
+        // and only a Bluetooth change marks it (Protocol::changed). So the save
+        // logged mainOk=1 and wrote nothing, and from the next power-on the chair
+        // was back on 0.15 s and 1.59 in: the SD replay of every later ride fits
+        // lowTau 0.15 and reach 1.88/1.59. The rung seed calls refreshDirty().
+        // reachBack 1.35 is dropped: with the reverse curve at 1.2 the leans Mason
+        // made already ask 0.9-1.5 m/s at 1.59 (docs/tuning-options/OPTION-A-refine.md).
+        constexpr uint8_t SEED_RUNG = 0xB0 + common::OPTION_A_RUNG;
+        const uint8_t seedMark = EEPROM.read(SEED_ADDR);
+        const bool seededBefore = seedMark == SEED_DONE || seedMark == SEED_DONE_2 || (seedMark >= 0xB0 && seedMark <= 0xB9);
+        if (!seededBefore)
         {
             const auto setFloat = [](config::Field &f, float v) { f.update(reinterpret_cast<const uint8_t *>(&v), sizeof(v)); };
             const auto setCount = [](config::Field &f, uint16_t v) { f.update(reinterpret_cast<const uint8_t *>(&v), sizeof(v)); };
@@ -682,7 +714,22 @@ void setup()
             setFloat(settings::normalPid.maxJerk, 2500.0f); // (the code defaults are 2 and 500)
             EEPROM.update(SEED_ADDR, SEED_DONE);
             settingsChangedAt = millis(); // saved to EEPROM two seconds into DISARM, like any change
+            settings::persistence.refreshDirty(); // without this the save writes nothing (see the rung seed below)
             telemetry::Telemetry::logf("DBG EVT %lu settings-seeded\n", static_cast<unsigned long>(millis()));
+        }
+        if (EEPROM.read(SEED_ADDR) != SEED_RUNG)
+        {
+            const auto setFloat = [](config::Field &f, float v) { f.update(reinterpret_cast<const uint8_t *>(&v), sizeof(v)); };
+            setFloat(settings::normalPid.lowTau, common::LEAN_FORWARD_LOW_TAU_RUNG_S);
+            setFloat(settings::normalPid.kd, common::LEAN_FORWARD_KD_SAVED);
+            setFloat(settings::normalPid.maxJerk, common::LEAN_FORWARD_JERK_SAVED);
+            EEPROM.update(SEED_ADDR, SEED_RUNG);
+            settingsChangedAt = millis();         // saved two seconds into DISARM
+            settings::persistence.refreshDirty(); // marks the store changed, so that save writes
+            telemetry::Telemetry::logf("DBG EVT %lu settings-seeded rung=%d lowTau=%.3f kd=%.2f jerk=%.0f\n",
+                                       static_cast<unsigned long>(millis()), common::OPTION_A_RUNG,
+                                       common::LEAN_FORWARD_LOW_TAU_RUNG_S, common::LEAN_FORWARD_KD_SAVED,
+                                       common::LEAN_FORWARD_JERK_SAVED);
         }
     }
     const int tuningTaken = loadTuning();
@@ -705,6 +752,7 @@ void setup()
     lastProfilePosition = knobs::classify(profileRaw);
     if (lastProfilePosition != knobs::Invalid)
         activateProfile(lastProfilePosition);
+    logTuning("boot");
     applyKnobs();
     // Buttons pull their line to GND. A line already LOW at power-on counts as
     // held, not as a press.

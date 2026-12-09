@@ -1179,6 +1179,7 @@ static void updateDrive()
         // Lean filter: cleared outside LEAN, so it starts from zero on the next entry.
         const float filterTau = settings::leanFilterTime.get();
         leanMode.setLeanFilterAlpha(filterTau > 0.0f ? dt / (filterTau + dt) : 1.0f);
+        leanMode.setTickSeconds(dt);
         if (modeState.current() != LEAN)
             leanMode.clearLeanFilter();
     }

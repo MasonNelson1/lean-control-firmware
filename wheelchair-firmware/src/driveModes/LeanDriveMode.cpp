@@ -253,6 +253,22 @@ MotorTargets LeanDriveMode::getTargetsFromSample()
         command = lean::shapeCommand(lean::plusCommand(f - b, r - l, userWeightEstimate),
                                      settings::deadband.get(), speedResponseExponent, turnResponseExponent);
     }
+    // Forward command in a far side lean (drive_constants.h LEAN_SIDE_FORWARD_*):
+    // smoothed, more the further over the rider is. Under START it passes through
+    // bit for bit.
+    if (settings::sensorLayout.get() == lean::SensorLayout::Corner)
+    {
+        const float over = (fabsf(command.turn) - common::LEAN_SIDE_FORWARD_START) /
+                           (common::LEAN_SIDE_FORWARD_FULL - common::LEAN_SIDE_FORWARD_START);
+        const float weight = over > 0.0f ? (over < 1.0f ? over : 1.0f) : 0.0f;
+        if (weight > 0.0f && tickSeconds > 0.0f)
+        {
+            sideForward += tickSeconds / (weight * common::LEAN_SIDE_FORWARD_TAU_S + tickSeconds) * (command.speed - sideForward);
+            command.speed = sideForward;
+        }
+        else
+            sideForward = command.speed;
+    }
     // Lean filter (drive_constants.h LEAN_FILTER_*). With alpha at 1 (the filter
     // off, or never set) the commands pass through bit for bit.
     if (leanFilterAlpha < 1.0f && leanFilterAlpha > 0.0f)

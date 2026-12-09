@@ -52,7 +52,9 @@ public:
     // sample taken per tick, dt / (tau + dt); 1 = no filter, and then the
     // commands are untouched. clearLeanFilter() when LEAN is not driving.
     void setLeanFilterAlpha(float alpha) { leanFilterAlpha = alpha; }
-    void clearLeanFilter() { filteredSpeed = filteredTurn = 0.0f; }
+    void clearLeanFilter() { filteredSpeed = filteredTurn = sideForward = 0.0f; }
+    // The control tick's length, for the side-lean forward smoothing.
+    void setTickSeconds(float seconds) { tickSeconds = seconds; }
     // The chair's rolling speed as a fraction of MAX_SPEED, for the turn
     // authority fade (lean_layout.h turnAuthorityFade). main.cpp sets it every
     // LEAN tick. Never set (negative): the fade goes by the lean command as it
@@ -198,5 +200,6 @@ public:
     float forwardLeanIn = 0.0f;    // see getForwardLeanInches()
     float leanFilterAlpha = 1.0f; // 1 = no lean filter (setLeanFilterAlpha)
     float filteredSpeed = 0.0f, filteredTurn = 0.0f;
+    float sideForward = 0.0f, tickSeconds = 0.0f; // LEAN_SIDE_FORWARD_*
     float rollingFraction = -1.0f; // |rolling speed| / MAX_SPEED; negative = never set
 };

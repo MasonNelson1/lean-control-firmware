@@ -94,6 +94,26 @@ constexpr float LEAN_TURN_MAX_RATE_RPM_S = 120.0f; // 400 at first; 120 is where
 //    inches per m/s^2 of measured acceleration, to cancel the body being left
 //    behind. Too much feeds itself (speeding up reads as "go faster"), so raise
 //    it from 0.1 in small steps. LAUNCH_COMP_MAX_ACCEL caps what it acts on.
+// Forward command in a far side lean (ride of 21:01-21:05 on 2026-12-08, SD log,
+// build a69129e3). In slow hard turns the wheels still jolted (86 a minute), and
+// 70% of those jolts had no guard on the wheel at all: the FORWARD command was
+// jumping while the rider held a full side lean. Logged at 50 Hz with turn at 1.0:
+// forward command 0.04, 0.92, 1.0, 0.0, 0.64, 0.03 in 0.8 s, and the wheel targets
+// with it (68, 117, 50, 117, 69 RPM). No rider moves like that. Far over to one
+// side the forward reading is at its weakest, and every wheel jolt comes back
+// through the seat and the lean compensation as a forward or back lean, which
+// asks for the next jolt.
+// So the forward command is smoothed in proportion to how far over he is:
+//  - START 0.6 of a full side lean: nothing below it, so straight riding and
+//    ordinary turns are untouched, bit for bit.
+//  - FULL 0.9: the whole smoothing from here.
+//  - TAU 0.15 s at full: a jump lasting 60 ms moves the command by a third of
+//    its size. The cost is that creeping forward or back in the middle of a
+//    hard pivot answers 0.15 s later.
+// First values, not ridden.
+constexpr float LEAN_SIDE_FORWARD_START = 0.6f;
+constexpr float LEAN_SIDE_FORWARD_FULL = 0.9f;
+constexpr float LEAN_SIDE_FORWARD_TAU_S = 0.15f;
 constexpr float LEAN_FILTER_TAU_S = 0.0f; // off: 0.06 made the rocking bigger (0.34 -> 0.80 in, ride of 20:57)
 constexpr float LAUNCH_COMP_DEFAULT = 0.2f; // in per m/s^2: 0.2 ridden from 21:32 on 12/02 with no surge (the ride Mason liked) and all of 2026-12-05; 0.3 from 21:52 on 12/02 never had a clean ride
 // Defaults of two saved settings, as the chair stood at the end of 2026-12-02

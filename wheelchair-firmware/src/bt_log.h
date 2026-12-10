@@ -121,6 +121,17 @@ public:
     uint32_t held() const { return next_ - oldest_; }
     uint32_t overwritten() const { return oldest_ - 1; }
 
+    // Adds a second block, keeping what is held. Only before the first
+    // overwrite (the slots move otherwise) and only once.
+    bool grow(uint8_t *b, size_t bytes)
+    {
+        if (!capacity_ || b_ || oldest_ != 1 || bytes < SectorSize)
+            return false;
+        b_ = b;
+        capacity_ += static_cast<uint32_t>(bytes / SectorSize);
+        return true;
+    }
+
     // A sealed sector whose index is next(). False: no store.
     bool push(const uint8_t sector[SectorSize])
     {
@@ -152,6 +163,81 @@ private:
 
     uint8_t *a_ = nullptr, *b_ = nullptr;
     uint32_t countA_ = 0, capacity_ = 0, oldest_ = 1, next_ = 1;
+};
+
+// ---------------------------------------------------------------- turning it on
+// The store is turned on the first time it is wanted (sinkWanted), not at
+// power-on. 2026-12-09, first build on the chair: begin() decided at power-on
+// and the store never came on (DBG SD bt=off:0/0 with st=no-card): by then the
+// record ring could not give up its tail, or the card had not failed yet.
+//   PSRAM: all of it at once.
+//   Otherwise: the RAM1 block at once; the sink then drains the record ring into
+//   it, and once the ring holds no more than ShrinkMax bytes it keeps only its
+//   first `keep` bytes and the rest joins the store. If the RAM1 block wraps
+//   first (the ring held more than it), the store stays at the RAM1 block.
+// The card thread calls step() before each sink step, with interrupts off (the
+// ring and the store are shared with loop()); it costs a few compares except
+// the once it moves at most ShrinkMax bytes.
+class Activation
+{
+public:
+    static constexpr size_t ShrinkMax = 2048;
+
+    void configure(uint8_t *psram, size_t psramBytes, uint8_t *ram1, size_t ram1Bytes, uint8_t *ring,
+                   size_t ringBytes, size_t keep)
+    {
+        psram_ = psram;
+        psramBytes_ = psramBytes;
+        ram1_ = ram1;
+        ram1Bytes_ = ram1Bytes;
+        ring_ = ring;
+        ringBytes_ = ringBytes;
+        keep_ = keep;
+    }
+    StoreKind kind() const { return kind_; }
+    bool settled() const { return done_; }
+
+    void step(bool wanted, sdlog::Ring &ring, SectorStore &store)
+    {
+        if (done_)
+            return;
+        if (kind_ == StoreKind::Off)
+        {
+            if (!wanted)
+                return;
+            if (psram_ && psramBytes_ >= SectorSize)
+            {
+                store.attach(psram_, psramBytes_);
+                kind_ = StoreKind::Psram;
+                done_ = true;
+            }
+            else if (ram1_ && ram1Bytes_ >= SectorSize)
+            {
+                store.attach(ram1_, ram1Bytes_);
+                kind_ = StoreKind::Ram;
+                done_ = !ring_ || ringBytes_ <= keep_;
+            }
+            else
+                done_ = true;
+            return;
+        }
+        if (store.overwritten() > 0)
+        {
+            done_ = true; // the RAM1 block wrapped before the ring drained: it stays that size
+            return;
+        }
+        if (ring.used() > ShrinkMax || !ring.shrink(keep_, scratch_, sizeof(scratch_)))
+            return;
+        store.grow(ring_ + keep_, ringBytes_ - keep_);
+        done_ = true;
+    }
+
+private:
+    uint8_t *psram_ = nullptr, *ram1_ = nullptr, *ring_ = nullptr;
+    size_t psramBytes_ = 0, ram1Bytes_ = 0, ringBytes_ = 0, keep_ = 0;
+    StoreKind kind_ = StoreKind::Off;
+    bool done_ = false;
+    uint8_t scratch_[ShrinkMax] = {};
 };
 
 // ---------------------------------------------------------------- the sink

@@ -104,31 +104,124 @@ static void sinkTests()
 
 static void shrink()
 {
-    test("Ring::shrink keeps the records held before the first wrap", [] {
-        std::vector<uint8_t> mem(4096);
+    test("Ring::shrink moves the records held, wrapped or not, to the start", [] {
+        std::vector<uint8_t> mem(2048), scratch(1024);
         sdlog::Ring ring(mem.data(), mem.size());
-        const auto rec = textRecord(200, 'b');
-        for (int i = 0; i < 3; ++i)
-            ring.push(rec.data(), rec.size());
-        CHECK(ring.shrink(1024) && ring.capacity() == 1024 && ring.used() == 600);
-        uint8_t payload[sdlog::PayloadMax];
-        CHECK(ring.fill(payload, sizeof(payload)) == 400);
+        const auto a = textRecord(250, 'a'), b = textRecord(250, 'b');
+        for (int i = 0; i < 8; ++i)
+            ring.push(a.data(), a.size()); // 2000 of 2048
+        uint8_t payload[1024];
+        while (ring.used() > 500)
+            ring.fill(payload, 250);
+        ring.push(b.data(), b.size()); // wraps around the end
+        CHECK(ring.used() == 750);
+        CHECK(ring.shrink(1024, scratch.data(), scratch.size()) && ring.capacity() == 1024);
+        CHECK(ring.fill(payload, sizeof(payload)) == 750 && payload[6] == 'a' && payload[256] == 'a' &&
+              payload[506] == 'b');
         for (int i = 0; i < 10; ++i)
-            ring.push(rec.data(), rec.size()); // wraps inside the new size, drops the oldest
+            ring.push(b.data(), b.size());
         CHECK(ring.used() <= 1024 && ring.droppedRecords() > 0);
-        for (size_t i = 1024; i < mem.size(); ++i)
-            CHECK(mem[i] == 0); // nothing written past the new end
     });
-    test("Ring::shrink refuses when records reach past the new end or wrap", [] {
-        std::vector<uint8_t> mem(2048);
+    test("Ring::shrink refuses what will not fit the scratch or the new size", [] {
+        std::vector<uint8_t> mem(4096), scratch(512);
         sdlog::Ring ring(mem.data(), mem.size());
         const auto rec = textRecord(250, 'c');
-        for (int i = 0; i < 6; ++i)
-            ring.push(rec.data(), rec.size()); // 1500 bytes
-        CHECK(!ring.shrink(1024) && ring.capacity() == 2048);
-        CHECK(!ring.shrink(100)); // smaller than one record
+        for (int i = 0; i < 3; ++i)
+            ring.push(rec.data(), rec.size());
+        CHECK(!ring.shrink(1024, scratch.data(), scratch.size()) && ring.capacity() == 4096);
+        CHECK(!ring.shrink(100, scratch.data(), 4096)); // smaller than one record
         sdlog::Ring empty(mem.data(), mem.size());
-        CHECK(empty.shrink(1024) && empty.capacity() == 1024);
+        CHECK(empty.shrink(1024, scratch.data(), scratch.size()) && empty.capacity() == 1024);
+    });
+}
+
+// The boot the chair had on 2026-12-09: no card, the record ring already well
+// past the size it keeps, the card thread trying the card a few times. The
+// store must come on at the first no-card failure, drain the ring, then grow
+// into it, with every record kept in order.
+static void bootSequence()
+{
+    test("no card at boot: the store comes on, drains the ring, grows, keeps every record", [] {
+        const size_t ringBytes = 64 * 1024, keep = 8 * 1024;
+        std::vector<uint8_t> ringMem(ringBytes), ram1(24 * SectorSize);
+        sdlog::Ring ring(ringMem.data(), ringBytes);
+        SectorStore store;
+        Activation act;
+        act.configure(nullptr, 0, ram1.data(), ram1.size(), ringMem.data(), ringBytes, keep);
+        RamSink sink;
+        uint8_t sector[SectorSize];
+        uint32_t ms = 0, pushed = 0;
+        const auto record = [&] {
+            const auto r = textRecord(100, static_cast<char>('A' + pushed % 26));
+            ring.push(r.data(), r.size());
+            ++pushed;
+        };
+        // Power-on: about 10 kB of records while the card is tried (Starting).
+        while (pushed < 100)
+        {
+            record();
+            act.step(sinkWanted(sdlog::State::Starting, 0), ring, store);
+            ms += 5;
+        }
+        CHECK(act.kind() == StoreKind::Off && store.capacity() == 0 && ring.used() > keep);
+        // The first failure: no card. Records keep coming, one per 20 ms.
+        for (int pass = 0; pass < 4000; ++pass, ms += 1)
+        {
+            if (pass % 20 == 0)
+                record();
+            act.step(sinkWanted(sdlog::State::NoCard, 0), ring, store);
+            if (store.capacity() && sink.build(ms, ring, store.next(), sector))
+                store.push(sector);
+        }
+        CHECK(act.kind() == StoreKind::Ram && act.settled());
+        CHECK(store.capacity() == 24 + (ringBytes - keep) / SectorSize && store.overwritten() == 0);
+        CHECK(ring.capacity() == keep && ring.droppedRecords() == 0);
+        // Every record, in order, across the drain and the growth.
+        uint32_t seen = 0;
+        for (uint32_t seq = store.oldest(); seq < store.next(); ++seq)
+        {
+            CHECK(store.copy(seq, sector) && sdlog::dataSectorValid(sector, RamFileNumber, seq));
+            const uint16_t used = sdlog::get16(sector + 2);
+            for (size_t at = 0; at + 2 <= used; at += 2u + sector[sdlog::SectorHeaderSize + at + 1])
+                CHECK(sector[sdlog::SectorHeaderSize + at + 6] == static_cast<char>('A' + seen++ % 26));
+        }
+        CHECK(seen + ring.used() / 100 == pushed);
+    });
+    test("a card that opens is never replaced, and PSRAM is taken whole", [] {
+        std::vector<uint8_t> ringMem(16 * 1024), ram1(4 * SectorSize), psram(64 * SectorSize);
+        sdlog::Ring ring(ringMem.data(), ringMem.size());
+        SectorStore store;
+        Activation act;
+        act.configure(nullptr, 0, ram1.data(), ram1.size(), ringMem.data(), ringMem.size(), 4096);
+        act.step(sinkWanted(sdlog::State::Ready, 0), ring, store);
+        act.step(sinkWanted(sdlog::State::NoCard, 1), ring, store); // failed after a file was open
+        CHECK(act.kind() == StoreKind::Off && store.capacity() == 0 && ring.capacity() == 16 * 1024);
+        Activation withChip;
+        withChip.configure(psram.data(), psram.size(), ram1.data(), ram1.size(), ringMem.data(), ringMem.size(), 4096);
+        withChip.step(true, ring, store);
+        CHECK(withChip.kind() == StoreKind::Psram && withChip.settled() && store.capacity() == 64);
+        CHECK(ring.capacity() == 16 * 1024);
+    });
+    test("if the RAM1 block wraps before the ring drains, the store stays that size", [] {
+        std::vector<uint8_t> ringMem(32 * 1024), ram1(4 * SectorSize);
+        sdlog::Ring ring(ringMem.data(), ringMem.size());
+        for (int i = 0; i < 200; ++i)
+        {
+            const auto r = textRecord(100, 'x');
+            ring.push(r.data(), r.size());
+        }
+        SectorStore store;
+        Activation act;
+        act.configure(nullptr, 0, ram1.data(), ram1.size(), ringMem.data(), ringMem.size(), 4096);
+        RamSink sink;
+        uint8_t sector[SectorSize];
+        for (uint32_t ms = 0; ms < 100; ++ms)
+        {
+            act.step(true, ring, store);
+            if (sink.build(ms, ring, store.next(), sector))
+                store.push(sector);
+        }
+        CHECK(act.settled() && store.capacity() == 4 && store.overwritten() > 0 && ring.capacity() == 32 * 1024);
     });
 }
 
@@ -336,6 +429,7 @@ int main()
     store();
     sinkTests();
     shrink();
+    bootSequence();
     lines();
     dumps();
     replies();

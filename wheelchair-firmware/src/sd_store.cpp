@@ -103,16 +103,19 @@ constexpr size_t RingBytes = 448 * 1024;
 DMAMEM uint8_t ringStorage[RingBytes];
 sdlog::Ring ring(ringStorage, RingBytes);
 
-// The Bluetooth ride log's sector store (bt_log.h). With no PSRAM and no card at
-// power-on the record ring keeps its first RecordsWithoutCard bytes (eight
-// seconds of logging: the card thread drains it every millisecond; a mount
-// attempt holds that thread for far less) and the rest of it, with
-// ram1Sectors, holds sectors: 416 + 96 kB = 1024 sectors, about two minutes.
-// RAM1 had 208 kB free for the stack before this; about 105 kB stay free.
+// The Bluetooth ride log's sector store (bt_log.h), turned on by the card
+// thread the first time no card has been opened and none answers
+// (btlog::Activation). With no PSRAM: ram1Sectors at once, then the record
+// ring keeps its first RecordsWithoutCard bytes (eight seconds of logging: the
+// card thread drains it every millisecond; a mount attempt holds that thread
+// for far less) and the rest of it joins: 96 + 416 kB = 1024 sectors, about
+// two minutes. RAM1 had 208 kB free for the stack before this; about 105 kB stay free.
 constexpr size_t RecordsWithoutCard = 32 * 1024;
 alignas(4) uint8_t ram1Sectors[96 * 1024];
 btlog::SectorStore store;  // card thread pushes, loop() copies: each under IrqLock
-btlog::StoreKind storeKind = btlog::StoreKind::Off;
+btlog::Activation activation; // card thread, under IrqLock
+volatile btlog::StoreKind storeKind = btlog::StoreKind::Off; // copy for loop()
+uint8_t psramMb = 0;
 btlog::RamSink sink;       // card thread only
 alignas(4) uint8_t sinkSector[sdlog::SectorSize];
 std::atomic<bool> sinkRan{false}; // thread -> loop: the store has taken a sector (for the one DBG EVT)
@@ -520,10 +523,15 @@ bool jobStep()
 // (bt_log.h). No card call. Returns whether a sector was stored.
 bool ramStep(uint32_t nowMs)
 {
-    if (!store.capacity())
-        return false;
     const sdlog::Logger::Stats s = logger.stats();
-    if (!btlog::sinkWanted(s.state, s.opens) || !sink.build(nowMs, source, store.next(), sinkSector))
+    const bool wanted = btlog::sinkWanted(s.state, s.opens);
+    if (!activation.settled())
+    {
+        IrqLock lock;
+        activation.step(wanted, ring, store);
+        storeKind = activation.kind();
+    }
+    if (!store.capacity() || !wanted || !sink.build(nowMs, source, store.next(), sinkSector))
         return false;
     {
         IrqLock lock;
@@ -691,11 +699,18 @@ bool quietNow = false; // the last service() pass's sdlog::mayTransfer
 char dumpLine[btlog::LineMax];
 alignas(4) uint8_t dumpSector[sdlog::SectorSize];
 
-void storeWindow(uint32_t &oldest, uint32_t &next)
+// The store as the card thread last left it (it may turn on or grow any time).
+void storeWindow(uint32_t &oldest, uint32_t &next, uint32_t &capacity)
 {
     IrqLock lock;
     oldest = store.oldest();
     next = store.next();
+    capacity = store.capacity();
+}
+void storeWindow(uint32_t &oldest, uint32_t &next)
+{
+    uint32_t capacity;
+    storeWindow(oldest, next, capacity);
 }
 
 // At most two lines a pass, each only when Serial1 has room for all of it: the
@@ -829,33 +844,22 @@ void begin(uint32_t buildStamp, bool on)
     started = true;
     mountedAtBoot = sd.begin(SdioConfig(FIFO_SDIO));
     // The Bluetooth ride log's store (bt_log.h): the PSRAM chip if fitted (all
-    // of it but a margin), else, with no card, part of the record ring and RAM1.
+    // of it but a margin), else RAM1 and most of the record ring. Only memory is
+    // set aside here; the card thread turns the store on if no card is opened.
+    uint8_t *psram = nullptr;
+    size_t psramBytes = 0;
+    psramMb = external_psram_size;
     if (external_psram_size > 0)
     {
-        size_t bytes = static_cast<size_t>(external_psram_size) * 1024 * 1024 - 64 * 1024;
-        void *p = nullptr;
-        while (bytes >= 64 * 1024 && !(p = extmem_malloc(bytes)))
-            bytes /= 2;
-        if (p)
-        {
-            store.attach(static_cast<uint8_t *>(p), bytes);
-            storeKind = btlog::StoreKind::Psram;
-        }
+        psramBytes = static_cast<size_t>(external_psram_size) * 1024 * 1024 - 64 * 1024;
+        while (psramBytes >= 64 * 1024 && !(psram = static_cast<uint8_t *>(extmem_malloc(psramBytes))))
+            psramBytes /= 2;
     }
-    if (storeKind == btlog::StoreKind::Off && !mountedAtBoot)
-    {
-        IrqLock lock; // the control loop is not running yet, but add() may come from anywhere later
-        if (ring.shrink(RecordsWithoutCard))
-        {
-            store.attach(ringStorage + RecordsWithoutCard, RingBytes - RecordsWithoutCard, ram1Sectors,
-                         sizeof(ram1Sectors));
-            storeKind = btlog::StoreKind::Ram;
-        }
-    }
-    // DBG EVT <ms> btlog store=<off|ram|psram> cap=<sectors> psramMb=<chip size, 0 none> card=<answered at power-on>
-    telemetry::Telemetry::logf("DBG EVT %lu btlog store=%s cap=%lu psramMb=%u card=%d\n",
-                               static_cast<unsigned long>(millis()), btlog::storeName(storeKind),
-                               static_cast<unsigned long>(store.capacity()), external_psram_size, mountedAtBoot ? 1 : 0);
+    activation.configure(psram, psram ? psramBytes : 0, ram1Sectors, sizeof(ram1Sectors), ringStorage, RingBytes,
+                         RecordsWithoutCard);
+    // DBG EVT <ms> btlog psramMb=<chip size, 0 none> card=<answered at power-on>
+    telemetry::Telemetry::logf("DBG EVT %lu btlog psramMb=%u card=%d\n", static_cast<unsigned long>(millis()),
+                               external_psram_size, mountedAtBoot ? 1 : 0);
     logger.begin(buildStamp);
     // The scheduler (sd_store.cpp, top): a 100 µs tick; the control loop 10
     // ticks, every other thread (only this one) one tick at a time.
@@ -916,13 +920,14 @@ size_t statusLine(char *out, size_t size, uint32_t nowMs)
         droppedBytes = ring.droppedBytes();
     }
     uint32_t oldest, next;
-    storeWindow(oldest, next);
+    uint32_t capacity;
+    storeWindow(oldest, next, capacity);
     const long age = s.everWritten ? static_cast<long>(nowMs - s.lastWriteMs) : -1;
     const long sinceCommit = s.everCommitted ? static_cast<long>(nowMs - s.lastCommitMs) : -1;
     const int n = snprintf(out, size,
                            "DBG SD %lu st=%s file=%lu kb=%lu buf=%lu peak=%lu drop=%lu/%lu wr=%lu maxUs=%lu slow=%lu "
                            "cmtUs=%lu err=%u openMs=%lu age=%ld cmt=%ld totKb=%lu stall=%lu errs=%lu last=%s "
-                           "mounts=%lu del=%lu rew=%lu hung=%lu bt=%s:%lu/%lu\n",
+                           "mounts=%lu del=%lu rew=%lu hung=%lu bt=%s:%lu/%lu pmb=%u\n",
                            static_cast<unsigned long>(nowMs), sdlog::stateName(s.state),
                            static_cast<unsigned long>(s.file), static_cast<unsigned long>(s.bytesInFile / 1024),
                            static_cast<unsigned long>(used), static_cast<unsigned long>(peak),
@@ -935,7 +940,7 @@ size_t statusLine(char *out, size_t size, uint32_t nowMs)
                            static_cast<unsigned long>(s.mounts), static_cast<unsigned long>(s.deleted),
                            static_cast<unsigned long>(s.rewritten), static_cast<unsigned long>(restarts),
                            btlog::storeName(storeKind), static_cast<unsigned long>(next - 1),
-                           static_cast<unsigned long>(store.capacity()));
+                           static_cast<unsigned long>(capacity), psramMb);
     return n > 0 && static_cast<size_t>(n) < size ? static_cast<size_t>(n) : 0;
 }
 
@@ -943,8 +948,8 @@ int btCommand(uint8_t command, const uint8_t *body, size_t size, uint8_t *out, s
 {
     if (capacity < btlog::ReplyMax)
         return -1;
-    uint32_t oldest, next;
-    storeWindow(oldest, next);
+    uint32_t oldest, next, storeCap;
+    storeWindow(oldest, next, storeCap);
     if (command == btlog::CmdInfo)
     {
         if (size)
@@ -952,14 +957,14 @@ int btCommand(uint8_t command, const uint8_t *body, size_t size, uint8_t *out, s
         const sdlog::Logger::Stats s = snapshot();
         btlog::Info i;
         i.store = storeKind;
-        i.recording = store.capacity() && btlog::sinkWanted(s.state, s.opens);
+        i.recording = storeCap && btlog::sinkWanted(s.state, s.opens);
         i.dumping = dump.active();
         i.quiet = quietNow;
         i.stamp = stamp;
         i.nowMs = millis();
         i.oldest = oldest;
         i.next = next;
-        i.capacity = store.capacity();
+        i.capacity = storeCap;
         {
             IrqLock lock;
             i.droppedRecords = ring.droppedRecords();
@@ -972,7 +977,7 @@ int btCommand(uint8_t command, const uint8_t *body, size_t size, uint8_t *out, s
         if (!btlog::parseDump(body, size, from, count))
             return -1;
         btlog::DumpResult r = btlog::DumpResult::Started;
-        if (!store.capacity())
+        if (!storeCap)
             r = btlog::DumpResult::Off;
         else if (!quietNow)
             r = btlog::DumpResult::NotQuiet;

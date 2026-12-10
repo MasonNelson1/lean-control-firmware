@@ -336,22 +336,20 @@ public:
     }
 
     // From now on use only the first `capacity` bytes (bt_log.h: with no card,
-    // the rest holds sectors). Possible only while the records held sit in one
-    // piece inside them, i.e. before the buffer first wraps: false, unchanged,
-    // otherwise.
-    bool shrink(size_t capacity)
+    // the rest then holds sectors). The records held are kept, moved to the
+    // start through `scratch`; so they must fit it: false, unchanged, otherwise.
+    bool shrink(size_t capacity, uint8_t *scratch, size_t scratchSize)
     {
-        if (capacity > cap_ || capacity < RecordMax)
+        if (capacity > cap_ || capacity < RecordMax || used_ > scratchSize || used_ >= capacity)
             return false;
-        if (used_ == 0)
-            head_ = tail_ = 0;
-        else if (tail_ >= head_ || head_ > capacity)
-            return false; // wrapped, or reaching past the new end
+        const size_t first = used_ < cap_ - tail_ ? used_ : cap_ - tail_;
+        memcpy(scratch, buf_ + tail_, first);
+        memcpy(scratch + first, buf_, used_ - first);
+        memcpy(buf_, scratch, used_);
         cap_ = capacity;
-        if (head_ == cap_)
-            head_ = 0;
-        if (peak_ > cap_)
-            peak_ = used_;
+        tail_ = 0;
+        head_ = used_;
+        peak_ = used_;
         return true;
     }
 

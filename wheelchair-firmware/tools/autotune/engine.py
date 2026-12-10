@@ -74,7 +74,9 @@ class Engine:
             while self.lines and t - self.lines[0][0] > BUFFER_S:
                 self.lines.popleft()
             first = rest.split(",", 1)[0]
-            if first.isdigit() and rest.count(",") > 10:
+            # Only full rows: Bluetooth clips rows, and a clipped row whose first field
+            # lost digits read as a clock restart (false re-apply banner, 12/09).
+            if first.isdigit() and rest.count(",") == self.header.count(",") - 1:
                 ms = int(first)
                 if self.last_chair_ms is not None and ms < self.last_chair_ms - 5000 and ms < 120000:
                     self._rebooted("the chair's clock restarted")

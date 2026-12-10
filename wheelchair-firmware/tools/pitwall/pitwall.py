@@ -319,7 +319,8 @@ def tail_live():
 
 def chair_text(text, stamp_seen):
     """Pick the chair's text lines worth a place in the history."""
-    m = re.match(r"DBG BOOT stamp=([0-9a-f]+)", text)
+    # Exactly 8 hex digits: Bluetooth clips lines, and a clipped "ce3" read as a new build.
+    m = re.match(r"DBG BOOT stamp=([0-9a-f]{8})(?![0-9a-f])", text)
     if m:
         s = m.group(1)
         if s != W.stamp:

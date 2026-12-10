@@ -51,7 +51,8 @@ int main() {
     assert(accelLimitMS2(i) > 0.0f && accelLimitMS2(i) <= common::MAX_ACCEL);
     if (i > 0) {
       assert(speedLimitMS(i) > speedLimitMS(i - 1));
-      assert(accelLimitMS2(i) > accelLimitMS2(i - 1));
+      // Non-decreasing: positions 3 and 4 share full acceleration since 2026-12-09.
+      assert(accelLimitMS2(i) >= accelLimitMS2(i - 1));
     }
   }
   assert(speedLimitMS(Positions - 1) == common::MAX_SPEED);

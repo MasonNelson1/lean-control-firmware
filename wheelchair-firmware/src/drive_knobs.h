@@ -29,7 +29,10 @@ namespace knobs
     // Position 1 (index 0) is the gentlest. Fractions of the design limits, so
     // every selection stays at or below MAX_SPEED / MAX_ACCEL.
     constexpr float SpeedFraction[Positions] = {0.25f, 0.50f, 0.75f, 1.00f};
-    constexpr float AccelFraction[Positions] = {0.25f, 0.50f, 0.75f, 1.00f};
+    // Position 3 (index 2) gets full acceleration since 2026-12-09: Mason's 180s into a
+    // sprint took 1.0-1.4 s to reach 60 RPM at 0.75 (2.8 m/s^2), with the ask already
+    // full within 50 ms. Its top speed stays 0.75. Positions 1-2 unchanged.
+    constexpr float AccelFraction[Positions] = {0.25f, 0.50f, 1.00f, 1.00f};
 
     inline float speedLimitMS(int position) { return SpeedFraction[position] * common::MAX_SPEED; }
     inline float accelLimitMS2(int position) { return AccelFraction[position] * common::MAX_ACCEL; }

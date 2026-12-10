@@ -202,6 +202,13 @@ constexpr float LEAN_FORWARD_KD_SAVED = 0.5f;
 constexpr float LEAN_FORWARD_JERK_SAVED = 2500.0f;
 constexpr float LAUNCH_COMP_MAX_ACCEL = 4.0f;    // m/s^2, like brakecomp::MaxBelievedDecel
 constexpr float LAUNCH_COMP_MAX_SHIFT_IN = 1.0f; // never more than half the forward reach
+// Reverse braking lean compensation (brake_lean_comp.h reverseShiftFor; Mason
+// 2026-12-09: backing up then stopping lurched him and the motors jumped and
+// jittered, his body thrown back read as "keep reversing"). Its gain is the
+// "Braking lean compensation" setting (97) times this; no new setting, the
+// tuning store is full. 1.0 = the same rider-specific value as forward braking,
+// 0 = off (the forward shift is untouched either way). Knob builds scale it.
+constexpr float REVERSE_BRAKE_COMP_SCALE = 1.0f;
 constexpr float LEAN_PIVOT_RPM = 52.0f;
 // How much of the measured rolling speed a turn may keep when the rider is not
 // leaning forward (lean_wheel_targets.h). 0.8: the forward command sits a fifth

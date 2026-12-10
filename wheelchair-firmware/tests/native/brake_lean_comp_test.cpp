@@ -47,6 +47,7 @@ namespace
         uint32_t now = 1000;
         int ticks = 0;
         float speed; // true speed, m/s, forward positive
+        float reverseGain = 0.0f; // Compensator::update's reverse gain (0 = off, as before 2026-12-09)
         WheelStatus left{}, right{};
 
         explicit Chair(float startSpeed) : speed(startSpeed) {}
@@ -63,7 +64,7 @@ namespace
             if (feed && ticks % TicksPerStatus == 2)
                 right = {rpm, right.frames + 1, now};
             ++ticks;
-            return comp.update(left, right, Circumference, now, lean, gain);
+            return comp.update(left, right, Circumference, now, lean, gain, reverseGain);
         }
 
         float run(int count, float accel, float gain)
@@ -296,6 +297,66 @@ namespace
         assert(near(garbled.comp.accel(), 0.5f * alpha * -brakecomp::MaxSampleAccel, 0.02f));
     }
 
+    // Reverse braking (2026-12-09): rolling backward and slowing, the shift is the
+    // forward one mirrored, negative (the CoP moves forward).
+    void reverseShiftMath()
+    {
+        using brakecomp::reverseShiftFor;
+        // Slowing backward = accel > 0 at speed < 0.
+        assert(near(reverseShiftFor(0.5f, 2.0f, -2.0f), -1.0f, 1e-6f));
+        for (const float speed : {-3.0f, -0.45f, -0.3f, -0.21f, -0.2f, 0.0f, 0.3f, 2.0f})
+            for (const float accel : {-50.0f, -2.0f, 0.0f, 0.7f, 2.0f, 50.0f})
+                assert(reverseShiftFor(0.5f, accel, speed) == -shiftFor(0.5f, -accel, -speed));
+        assert(reverseShiftFor(0.5f, -2.0f, -2.0f) == 0.0f); // speeding up backward
+        assert(reverseShiftFor(0.5f, 2.0f, 2.0f) == 0.0f);   // speeding up forward
+        assert(reverseShiftFor(0.5f, -2.0f, 2.0f) == 0.0f);  // braking forward is the other one's
+        assert(reverseShiftFor(0.5f, 2.0f, -brakecomp::FadeStartMS) == 0.0f);
+        assert(reverseShiftFor(3.0f, 2.0f, -2.0f) == -brakecomp::MaxShiftIn);
+        assert(near(reverseShiftFor(0.5f, 50.0f, -2.0f), -0.5f * brakecomp::MaxBelievedDecel, 1e-6f));
+        assert(reverseShiftFor(0.0f, 2.0f, -2.0f) == 0.0f && reverseShiftFor(std::nanf(""), 2.0f, -2.0f) == 0.0f);
+    }
+
+    void shiftWhileBrakingInReverse()
+    {
+        // Rolling back at 3 m/s and slowing at 2 m/s², reverse gain 0.5: -1 inch.
+        Chair chair(-3.0f);
+        chair.reverseGain = 0.5f;
+        assert(near(chair.run(120, 2.0f, 0.5f), -1.0f, 0.02f));
+        const float returned = chair.tick(2.0f, 0.5f);
+        assert(chair.comp.shift() == returned);
+        // Reverse gain 0 (the default argument): exactly zero, as before.
+        Chair off(-3.0f);
+        for (int i = 0; i < 120; ++i)
+            assert(off.tick(2.0f, 0.5f) == 0.0f);
+        // Speeding up backward: nothing.
+        Chair launching(-0.5f);
+        launching.reverseGain = 1.0f;
+        for (int i = 0; i < 120; ++i)
+            assert(launching.tick(-1.0f, 1.0f) == 0.0f);
+        // The reverse gain does not touch the forward stop.
+        Chair forward(3.0f), forwardBoth(3.0f);
+        forwardBoth.reverseGain = 3.0f;
+        for (int i = 0; i < 120; ++i)
+            assert(forward.tick(-2.0f, 0.5f) == forwardBoth.tick(-2.0f, 0.5f));
+        // A whole reverse stop from 1 m/s: never positive (never asks for more
+        // reverse), no step, exactly 0 from 0.2 m/s and after it.
+        Chair stop(-1.0f);
+        stop.reverseGain = 1.0f;
+        float previous = 0, peak = 0, biggestStep = 0;
+        for (int i = 0; i < 300; ++i)
+        {
+            const float shift = stop.tick(stop.speed < 0.0f ? 1.0f : 0.0f, 1.0f);
+            assert(shift <= 0.0f);
+            if (stop.comp.speed() >= -brakecomp::FadeStartMS)
+                assert(shift == 0.0f);
+            if (i > 0)
+                biggestStep = std::fmax(biggestStep, std::fabs(shift - previous));
+            peak = std::fmin(peak, shift);
+            previous = shift;
+        }
+        assert(previous == 0.0f && near(peak, -1.0f, 0.03f) && biggestStep < 0.2f);
+    }
+
     void theSetting()
     {
         const auto &field = settings::brakeLeanComp;
@@ -456,6 +517,39 @@ namespace
         messages.clear();
         mode.publishBrakeLeanComp(8000, -1.0f, 0.25f);
         assert(messages == "DBG BLC 8000 -1.00 0.00 nan nan 0.25 nan 0.00\n");
+    }
+
+    // Reverse braking through the real LeanDriveMode (2026-12-09): backing up with
+    // a back lean, the stop throws the body further back, which reads as "reverse
+    // harder"; a negative shift of exactly that throw restores the held command.
+    void reverseThroughLeanDriveMode()
+    {
+        auto mode = calibratedMode();
+        const lean::Counts held = blend(ActiveNeutral, BackTouch, 0.4f);
+        drive(mode, ActiveNeutral, held);
+        const float wantedSpeed = mode.getTelemetry().speed;
+        const float heldY = mode.getCentreOfPressure().at.y;
+        assert(wantedSpeed < 0.0f);
+        const lean::Counts thrown = blend(ActiveNeutral, BackTouch, 0.8f);
+        drive(mode, held, thrown);
+        const float thrownSpeed = mode.getTelemetry().speed;
+        const float throw_ = mode.getCentreOfPressure().at.y - heldY;
+        assert(throw_ < -0.3f);                          // back = y down
+        assert(thrownSpeed < wantedSpeed - 0.05f);       // reads as more reverse
+        mode.setBrakeLeanShift(throw_);                  // negative: y goes back up
+        mode.getTargets();
+        assert(near(mode.getTelemetry().speed, wantedSpeed, 0.01f));
+        assert(mode.getCentreOfPressure().at.y == heldY + throw_ && !mode.centreOfPressureJumped());
+        // DBG BLC shows the negative shift, and y as the command saw it is ahead.
+        messages.clear();
+        mode.publishBrakeLeanComp(9000, 2.0f, 0.0f);
+        char expected[100];
+        snprintf(expected, sizeof(expected), "DBG BLC 9000 2.00 %.2f %.2f %.2f 0.00 %.2f 0.00\n", throw_,
+                 heldY + throw_, heldY, mode.getCentreOfPressure().at.x);
+        assert(messages == expected);
+        mode.setBrakeLeanShift(0.0f);
+        mode.getTargets();
+        assert(mode.getTelemetry().speed == thrownSpeed);
     }
 
     // ---- Braking turn fade -------------------------------------------------
@@ -922,6 +1016,9 @@ int main()
     oddStatusTiming();
     theSetting();
     throughLeanDriveMode();
+    reverseShiftMath();
+    shiftWhileBrakingInReverse();
+    reverseThroughLeanDriveMode();
     plusLayoutIgnoresIt();
     perWheelAcceleration();
     puts("Braking lean compensation: estimate, shift, fade, stale, setting and LeanDriveMode tests passed");

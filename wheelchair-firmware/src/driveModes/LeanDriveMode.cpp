@@ -237,8 +237,10 @@ MotorTargets LeanDriveMode::getTargetsFromSample()
         // forward (y up), so the expected shift comes OFF y. Only this command
         // uses the moved point; cop itself (jump check above, DBG COP,
         // calibration) stays as measured. 0 leaves the point untouched.
+        // Negative while braking out of a reverse roll (2026-12-09,
+        // brakecomp::reverseShiftFor): the body is thrown back, so y goes UP.
         lean::Point steerFrom = cop.at;
-        if (brakeLeanShift > 0.0f)
+        if (brakeLeanShift != 0.0f)
             steerFrom.y -= brakeLeanShift;
         if (launchLeanShift > 0.0f)
             steerFrom.y += launchLeanShift;
@@ -723,7 +725,8 @@ void LeanDriveMode::publishBrakeLeanComp(uint32_t now, float accel, float latera
     // the braking turn fade: the chair's lateral acceleration (m/s², positive =
     // toward the rider's left, which throws the body right, toward +x), the CoP
     // x as measured (inches, positive right; nan when not located) and the brake
-    // level (0..1). New fields go on the end: chair_sql.py reads the first four
+    // level (0..1). Since 2026-12-09 the shift (field 3) is NEGATIVE while
+    // braking out of a reverse roll: the CoP moved forward. New fields go on the end: chair_sql.py reads the first four
     // by position. Bare numbers like DBG COP: 20 Hz on a link that already clips lines.
     const bool located = cop.valid;
     telemetry::Telemetry::logf("DBG BLC %lu %.2f %.2f %.2f %.2f %.2f %.2f %.2f\n", static_cast<unsigned long>(now),

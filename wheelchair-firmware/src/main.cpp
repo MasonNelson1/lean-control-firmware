@@ -721,11 +721,21 @@ static int loadTuning()
 // settings arrived. On 2026-12-08 the forward smoothing and back reach a flash
 // was meant to set never did, and that could only be worked out afterwards by
 // replaying the logs. One line, about 230 bytes.
-//   DBG TUNE <ms> why=<boot|profile> rung=<OPTION_A_RUNG> gen=<TUNING_GENERATION>
+//   DBG TUNE <ms> why=<boot|profile|periodic> rung=<OPTION_A_RUNG> gen=<TUNING_GENERATION>
 //     lowTau kd jerk dz reachF reachB reachL reachR brakeComp launchComp turnComp
 //     holdA holdGain revBrake breakaway lead drift driftSet carry crawl spin pivRate turnTau turnRate
+// Also why=periodic, 10 s after the last one (logSettingsInForce, 2026-12-09).
+// When the last long log line (DBG BOOT/options, SET, TUNE) went out. The
+// periodic SET and TUNE wait until this is LongLineGapMs old, so they never
+// go out in the same loop as each other or the 5 s boot line. Shorter than
+// the 200 ms a SET change line needs, so a burst of changes can't starve them.
+static uint32_t lastLongLineMs = 0;
+constexpr uint32_t LongLineGapMs = 100;
+constexpr uint32_t PeriodicTuneMs = 10000;
+static uint32_t lastTuneLineMs = 0;
 static void logTuning(const char *why)
 {
+    lastTuneLineMs = lastLongLineMs = millis();
     telemetry::Telemetry::logf("DBG TUNE %lu why=%s rung=%d gen=%u lowTau=%.3f kd=%.2f jerk=%.0f dz=%.2f reach=%.2f/%.2f/%.2f/%.2f "
                                "comp=%.3f/%.3f/%.3f hold=%.1f/%.2f rev=%.1f brk=%.2f lead=%.0f drift=%.0f/%.2f carry=%.2f "
                                "crawl=%.0f spin=%.0f pivRate=%.0f turn=%.3f/%.0f\n",
@@ -743,7 +753,10 @@ static void logTuning(const char *why)
 
 // LOG ONLY (2026-12-09): DBG SET, the compensation values in force (settings_line.h
 // has the format). Called every loop: a line at the first call (boot), on every
-// entry to LEAN, and once a change to any of them has settled for 200 ms.
+// entry to LEAN, once a change to any of them has settled for 200 ms, and 10 s
+// after the last line (why=periodic, 2026-12-09: Bluetooth connects ~15 s after
+// power-on and drops ~20% of lines, so boot and LEAN-entry lines went missing).
+// Then the DBG TUNE line on the same footing.
 static void logSettingsInForce()
 {
     static setline::Tracker tracker;
@@ -758,13 +771,20 @@ static void logSettingsInForce()
         settings::intentSideGain.get(),   settings::intentYawGain.get(),  settings::intentBodyHz.get(),
         settings::intentBodyDamping.get()};
     const uint32_t now = millis();
-    const char *why = tracker.update(v, now, enteredLean);
-    if (!why)
+    const char *why = tracker.update(v, now, enteredLean, now - lastLongLineMs >= LongLineGapMs);
+    if (why)
+    {
+        char line[200];
+        const int length = setline::format(line, sizeof(line), now, why, v, options::D_INTENT);
+        if (length > 0 && static_cast<size_t>(length) < sizeof(line))
+        {
+            telemetry::Telemetry::logf("%s", line);
+            lastLongLineMs = now;
+        }
         return;
-    char line[200];
-    const int length = setline::format(line, sizeof(line), now, why, v, options::D_INTENT);
-    if (length > 0 && static_cast<size_t>(length) < sizeof(line))
-        telemetry::Telemetry::logf("%s", line);
+    }
+    if (now - lastTuneLineMs >= PeriodicTuneMs && now - lastLongLineMs >= LongLineGapMs)
+        logTuning("periodic");
 }
 
 static bool activateProfile(int slot)
@@ -1473,13 +1493,22 @@ static void updateDrive()
         const auto wheel = [](const VescStatus &m) {
             return brakecomp::WheelStatus{m.erpm / VESC_ERPM_PER_WHEEL_RPM, m.rpmFrames, m.lastRpmMs};
         };
-        leanMode.setBrakeLeanShift(brakeComp.update(wheel(measuredMotors[0]), wheel(measuredMotors[1]),
-                                                    settings::wheelCircumference.get(), now,
-                                                    modeState.current() == LEAN, settings::brakeLeanComp.get()));
+        // The reverse mirror (2026-12-09, backing up then stopping lurched Mason)
+        // takes the same setting 97, scaled by REVERSE_BRAKE_COMP_SCALE.
+        leanMode.setBrakeLeanShift(brakeComp.update(
+            wheel(measuredMotors[0]), wheel(measuredMotors[1]), settings::wheelCircumference.get(), now,
+            modeState.current() == LEAN, settings::brakeLeanComp.get(),
+            settings::brakeLeanComp.get() * common::REVERSE_BRAKE_COMP_SCALE));
         // Braking turn fade: how hard the chair is braking, 0..1 (0 outside LEAN).
         leanMode.setBrakeLevel(brakeComp.level());
         // Launch compensation (drive_constants.h LAUNCH_COMP_*): the same
         // acceleration estimate, when the chair is speeding up forward.
+        // No reverse mirror (checked 2026-12-09): this acts from rest (> -0.1 m/s),
+        // and the mirror would have to as well (< 0.1 m/s, accel < 0). The filtered
+        // deceleration lags 90 ms, so at the tail of EVERY forward stop it would
+        // move the CoP back by up to 0.4 in and could start a reverse; and it feeds
+        // itself on the small back reach of a rider against a backrest, where
+        // backing up is already fast enough.
         const float launchAccel = brakeComp.valid() && brakeComp.speed() > -0.1f ? brakeComp.accel() : 0.0f;
         leanMode.setLaunchLeanShift(
             launchAccel > 0.0f ? fminf(settings::launchLeanComp.get() * fminf(launchAccel, common::LAUNCH_COMP_MAX_ACCEL),
@@ -2251,7 +2280,7 @@ void loop()
         static uint32_t lastBootLine = 0;
         if (millis() - lastBootLine >= 5000)
         {
-            lastBootLine = millis();
+            lastBootLine = lastLongLineMs = millis();
             telemetry::Telemetry::logf("DBG BOOT stamp=%08lx new=%d up=%lu\n", static_cast<unsigned long>(BUILD_STAMP),
                                        firmwareIsNew, static_cast<unsigned long>(millis() / 1000));
             // Which control options this build has (src/options.h), with every boot

@@ -29,7 +29,8 @@ public:
     void setTurnKnobScale(float scale) { turnKnobScale = scale; }
     // main.cpp sets this each LEAN tick, before getTargetsFromSample(): inches to
     // take off the CoP's forward (y) coordinate for the corner lean command only
-    // (brake_lean_comp.h). 0 = none. The jump check, DBG COP and calibration keep
+    // (brake_lean_comp.h). 0 = none; negative (2026-12-09) = braking out of a
+    // reverse roll, the point moves forward. The jump check, DBG COP and calibration keep
     // the measured CoP.
     void setBrakeLeanShift(float inches) { brakeLeanShift = inches; }
     float getBrakeLeanShift() const { return brakeLeanShift; }

@@ -2,7 +2,7 @@
 
 // LOG ONLY (2026-12-09). The compensation values in force, as one short line:
 //
-//   DBG SET <ms> why=<boot|lean|change> b= bf= l= t= rf= rb= rl= rr= ifg= isg= iyg= ihz= iz= d=<0|1>
+//   DBG SET <ms> why=<boot|lean|change|periodic> b= bf= l= t= rf= rb= rl= rr= ifg= isg= iyg= ihz= iz= d=<0|1>
 //
 //   b   97  Braking lean compensation, in per m/s^2
 //   bf  98  Braking turn fade
@@ -16,7 +16,11 @@
 // Printed at boot, on every entry to LEAN, and after any of those values changes
 // (a Bluetooth write, a reach calibration, a profile selection), once the values
 // have been still for QuietMs, so a burst of writes gives one line; a value that
-// keeps changing still gets a line every MaxWaitMs. Ride logs never said which
+// keeps changing still gets a line every MaxWaitMs. And again PeriodicMs after
+// the last line whatever happened (why=periodic, 2026-12-09): Bluetooth loses
+// about a fifth of the lines and connects about 15 s after power-on, so the
+// boot line never reached the laptop and the LEAN-entry one was lost at random;
+// on 12/09 two of three builds' settings could not be confirmed. Ride logs never said which
 // compensation was in force: past analyses dug it out of chat transcripts. About
 // 150 bytes; kept on the SD card (sd_log.h keepLine) and sent over Bluetooth like
 // every DBG line. Nothing here changes a wheel command.
@@ -32,12 +36,15 @@ namespace setline
 constexpr int Count = 13; // the values, in the order of the line (d is separate)
 constexpr uint32_t QuietMs = 200;
 constexpr uint32_t MaxWaitMs = 1000;
+constexpr uint32_t PeriodicMs = 10000;
 
 struct Tracker
 {
-    // Returns why a line is due now ("boot", "lean", "change"), or nullptr.
-    // enteredLean: the mode became LEAN since the last call.
-    const char *update(const float (&now)[Count], uint32_t ms, bool enteredLean)
+    // Returns why a line is due now ("boot", "lean", "change", "periodic"), or
+    // nullptr. enteredLean: the mode became LEAN since the last call. mayRepeat
+    // false holds a due periodic line back (main.cpp: another long line just
+    // went out); the others are never held.
+    const char *update(const float (&now)[Count], uint32_t ms, bool enteredLean, bool mayRepeat = true)
     {
         if (!started_)
         {
@@ -62,6 +69,11 @@ struct Tracker
             take(now, ms);
             return "change";
         }
+        if (mayRepeat && ms - lastLineAt_ >= PeriodicMs)
+        {
+            take(now, ms);
+            return "periodic";
+        }
         return nullptr;
     }
 
@@ -82,11 +94,11 @@ private:
     {
         copy(seen_, now);
         copy(logged_, now);
-        changedAt_ = pendingSince_ = ms;
+        changedAt_ = pendingSince_ = lastLineAt_ = ms;
     }
     float seen_[Count] = {};
     float logged_[Count] = {};
-    uint32_t changedAt_ = 0, pendingSince_ = 0;
+    uint32_t changedAt_ = 0, pendingSince_ = 0, lastLineAt_ = 0;
     bool started_ = false;
 };
 

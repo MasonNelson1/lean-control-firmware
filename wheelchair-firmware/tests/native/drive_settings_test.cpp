@@ -440,6 +440,22 @@ int main() {
         }
         CHECK(lines == 2);
     });
+    test("DBG SET: again every 10 s since the last line (why=periodic), held back while mayRepeat is false", [] {
+        setline::Tracker t;
+        float v[setline::Count] = {0.2f, 0.0f, 0.2f, 0.235f, 1.88f, 1.59f, 1.9f, 1.9f, 0.3f, 0.35f, 0.34f, 0.8f, 0.5f};
+        CHECK(std::string(t.update(v, 1000, false)) == "boot");
+        CHECK(t.update(v, 10999, false) == nullptr);
+        CHECK(t.update(v, 11000, false, false) == nullptr); // due, held back
+        CHECK(std::string(t.update(v, 11001, false)) == "periodic");
+        CHECK(t.update(v, 15000, false) == nullptr);
+        // Any other line restarts the 10 s.
+        CHECK(std::string(t.update(v, 16000, true)) == "lean");
+        CHECK(t.update(v, 21001, false) == nullptr && t.update(v, 25999, false) == nullptr);
+        CHECK(std::string(t.update(v, 26000, false)) == "periodic");
+        // A held-back periodic line never holds back a change line.
+        v[0] = 0.3f; CHECK(t.update(v, 30000, false, false) == nullptr);
+        CHECK(std::string(t.update(v, 30200, false, false)) == "change");
+    });
     test("DBG SET: the line's format", [] {
         const float v[setline::Count] = {0.2f, 0.0f, 0.2f, 0.235f, 1.88f, 1.59f, 1.9f, 1.85f, 0.3f, 0.35f, 0.34f, 0.8f, 0.5f};
         char line[200];

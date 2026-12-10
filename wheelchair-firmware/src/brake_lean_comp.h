@@ -24,6 +24,9 @@
 // FadeStartMS or rolling backwards), but tune the gain up from small values
 // against the DBG BLC line.
 //
+// Since 2026-12-09 there is a mirror for rolling backward and slowing
+// (reverseShiftFor): a negative shift, so the CoP moves forward.
+//
 // Signs: wheel RPM is forward-positive on both sides (stop_band_guard.h).
 //
 // The same deceleration estimate also drives the braking turn fade (further
@@ -128,6 +131,34 @@ inline float shiftFor(float gain, float accel, float speed)
         return 0.0f;
     const float fade = std::fmin((speed - FadeStartMS) / (FadeFullMS - FadeStartMS), 1.0f);
     return std::fmin(gain * std::fmin(-accel, MaxBelievedDecel) * fade, MaxShiftIn);
+}
+
+// ---- Reverse braking lean compensation (Charles/Mason live, 2026-12-09) -----
+//
+// Backing up got fast on 12/09, and then stopping from it lurched the rider and
+// the motors jumped and jittered. The braking shift above runs only rolling
+// forward. Rolling BACKWARD and slowing, inertia throws the upper body BACKWARD:
+// the CoP moves back, the lean math reads more back lean ("keep reversing") and
+// fights the stop; when the body settles the read lets go and the chair lurches.
+//
+// Sign, reasoned from the forward case: there the chair decelerates (accel < 0),
+// the body is thrown forward (y up) and the shift is SUBTRACTED from y. In both
+// cases the body moves opposite to the chair's acceleration, so the throw is
+// about -gain x accel on y and the cancelling correction is +gain x accel. Rolling
+// backward and slowing, accel > 0 (speed forward-positive is rising toward 0), so
+// the correction is +y: the CoP is moved FORWARD. Through the same "subtract from
+// y" path that is a NEGATIVE shift, which is what this returns.
+//
+// Exactly the forward shift mirrored (speed and acceleration negated): same
+// gain, same speed fade on |speed| (nothing below 0.2 m/s backward, so it can
+// never push the chair forward out of a stop), same caps. Like the forward one
+// it feeds on itself a little (slowing reads as a forward lean, which slows it
+// more), bounded the same way.
+// Inches (<= 0) to SUBTRACT from the CoP's y for a gain, acceleration (m/s^2,
+// positive = slowing while rolling backward) and speed (m/s, forward positive).
+inline float reverseShiftFor(float gain, float accel, float speed)
+{
+    return -shiftFor(gain, -accel, -speed);
 }
 
 // Where the brake level is heading (0..1) for an acceleration (m/s^2, negative =
@@ -242,13 +273,15 @@ inline float lateralShiftApplied(float shift, float leanFromNeutral)
 class Compensator
 {
 public:
-    // Call every control tick. Returns the inches to subtract from the CoP's y.
+    // Call every control tick. Returns the inches to subtract from the CoP's y:
+    // positive braking forward (shiftFor with gain), negative braking backward
+    // (reverseShiftFor with reverseGain, 2026-12-09; 0 = off, the default).
     // lean: the chair is in LEAN. Outside LEAN, or with either wheel's status
     // older than StaleMs (or never received), returns 0 and forgets the estimate.
     // With gain 0 the shift is exactly 0 but the estimate keeps running, so
     // DBG BLC can show the acceleration before the feature is switched on.
     float update(const WheelStatus &left, const WheelStatus &right, float circumferenceM, uint32_t nowMs, bool lean,
-                 float gain)
+                 float gain, float reverseGain = 0.0f)
     {
         const auto fresh = [nowMs](const WheelStatus &w) { return w.frames != 0 && nowMs - w.atMs <= StaleMs; };
         if (!lean || !fresh(left) || !fresh(right))
@@ -262,7 +295,8 @@ public:
         valid_ = true;
         speed_ = 0.5f * (left.rpm + right.rpm) * metresPerSecondPerRpm;
         accel_ = 0.5f * (wheel_[0].accel + wheel_[1].accel);
-        shift_ = shiftFor(gain, accel_, speed_);
+        // At most one of the two is non-zero: they need opposite speed signs.
+        shift_ = shiftFor(gain, accel_, speed_) + reverseShiftFor(reverseGain, accel_, speed_);
         lateral_ = lateralAccelFor(left.rpm * metresPerSecondPerRpm, right.rpm * metresPerSecondPerRpm,
                                    TrackWidthEstimateM);
         // The same 90 ms low-pass as the acceleration, for the turn lean
@@ -314,7 +348,7 @@ public:
     bool valid() const { return valid_; }  // the last update() had fresh speeds in LEAN
     float accel() const { return accel_; } // filtered, m/s^2, negative = slowing
     float speed() const { return speed_; } // mean of the two wheels, m/s, forward positive
-    float shift() const { return shift_; } // what the last update() returned
+    float shift() const { return shift_; } // what the last update() returned (negative = reverse braking)
     // How hard the chair is braking, 0..1, for the braking turn fade: fast up,
     // slow down. 0 after a reset (outside LEAN, stale wheel status).
     float level() const { return level_; }

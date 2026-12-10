@@ -639,7 +639,9 @@ static uint32_t tuningChangedAt = 0;
 // the 1-5 used before. With Option A off (src/options.h A_RUNG -1) it stays 5, as on
 // charles/mason-fixes-6: a store written by a rung build (11-14) is then ignored
 // once, and the chair starts from mason-fixes-6's defaults.
-constexpr uint8_t TUNING_GENERATION = common::OPTION_A_OFF ? 5 : 10 + common::OPTION_A_RUNG;
+// KNOB_REV: bump on every tuning-store default change on a knob build (2026-12-09: 1 = lead 20).
+constexpr uint8_t KNOB_REV = 1;
+constexpr uint8_t TUNING_GENERATION = (common::OPTION_A_OFF ? 5 : 10 + common::OPTION_A_RUNG) + 20 * KNOB_REV;
 
 // Also left out: Option D's body settings (135-139, DriveSettings.cpp). Never
 // saved by design, and five more floats (35 bytes) do not fit TUNING_MAX: the

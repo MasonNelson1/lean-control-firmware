@@ -262,7 +262,9 @@ constexpr float LEAN_PIVOT_DRIFT_GAIN_DEFAULT = 40.0f;
 // Rungs 0-1: 25 and 10, as ridden. Option A off: 25 and 30, as on mason-fixes-6
 // (fixes 6 raised the lead to 30 and left the drift at 25).
 constexpr float PIVOT_DRIFT_GAIN_DEFAULT_RPM_IN = OPTION_A_RUNG >= 2 ? 10.0f : 25.0f;
-constexpr float PIVOT_LEAD_LIMIT_DEFAULT_RPM = OPTION_A_OFF || OPTION_A_RUNG >= 2 ? 30.0f : 10.0f;
+// 2026-12-09 knob build (charles/knob-lead20): 20 with Option A off. Mason on ce3cc6d8 (lead 30):
+// 180s "touchy, hard to control", from a roll "wide or tight, unpredictable", two "threw me".
+constexpr float PIVOT_LEAD_LIMIT_DEFAULT_RPM = OPTION_A_OFF ? 20.0f : OPTION_A_RUNG >= 2 ? 30.0f : 10.0f;
 constexpr float LEAN_PIVOT_RATE_DEFAULT_RPM_S = 300.0f;
 constexpr float LEAN_PIVOT_FADE_RPM = 25.0f;
 // Pivot lead limit without edges (lean_wheel_targets.h balancePivot, 2026-12-08).

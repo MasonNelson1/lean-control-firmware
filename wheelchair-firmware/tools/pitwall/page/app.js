@@ -62,7 +62,7 @@ function renderStatus() {
   const job = $("job");
   job.hidden = !s.job;
   if (s.job) { $("job-title").textContent = s.job.title; $("job-lines").textContent = s.job.lines.join("\n"); }
-  for (const b of ["btn-flash", "btn-pull", "btn-btpull", "btn-tap"]) $(b).disabled = !!s.job;
+  for (const b of ["btn-flash", "btn-pull", "btn-btpull", "btn-btpull-all", "btn-tap"]) $(b).disabled = !!s.job;
   $("btn-flash").title = "Upload the staged build over USB: " + (s.staged?.expect || "none") + " " + (s.staged?.what || "");
   seenMarks();
 }
@@ -292,6 +292,7 @@ function setup() {
   $("btn-tap").onclick = () => post({ kind: "tap" });
   $("btn-pull").onclick = () => post({ kind: "pull" });
   $("btn-btpull").onclick = () => post({ kind: "btpull" });
+  $("btn-btpull-all").onclick = () => post({ kind: "btpull", all: true });
   $("btn-flash").onclick = () => {
     const s = S.status.staged || {};
     confirmApply({ title: s.what || "staged build", action: { type: "flash", expect: s.expect }, pid: null }, true);

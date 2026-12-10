@@ -311,6 +311,11 @@ public:
         return value_;
     }
 
+    // The value update() would start from at nowMs (0 after a gap), and setting
+    // it (spin_exit.h re-seats the turn at zero).
+    float current(uint32_t nowMs) const { return started_ && nowMs - lastMs_ <= GapMs ? value_ : 0.0f; }
+    void set(float value) { value_ = value; }
+
 private:
     float value_ = 0.0f;
     uint32_t lastMs_ = 0;

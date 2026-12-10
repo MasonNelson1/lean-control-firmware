@@ -51,6 +51,7 @@ run_native() {
     native stop_band_guard     -I src tests/native/stop_band_guard_test.cpp
     native torque_loop         -I src -I tests/native tests/native/torque_loop_test.cpp
     native turn_brake_hold     -I src tests/native/turn_brake_hold_test.cpp
+    native spin_exit           -I src tests/native/spin_exit_test.cpp
     native mode_state_machine  -I src tests/native/mode_state_machine_test.cpp src/ModeStateMachine.cpp
     native bench_test          -I src tests/native/bench_test_test.cpp
     native regen_limit         -I src -I tests/native tests/native/regen_limit_test.cpp

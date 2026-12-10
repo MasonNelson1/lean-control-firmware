@@ -33,8 +33,14 @@
 //   0x51 DUMP   u32 from (0 = the oldest), u16 count
 //               -> u8 DumpResult, u32 from, u32 end, u32 oldest, u32 next
 //   0x52 STOP   -> u8 1 if a dump was running
-// A DUMP is accepted only at a quiet moment (sdlog::mayTransfer: DISARM, no
-// bench run, wheels still) and ends the moment that changes. While it runs the
+//   0x53 FIND   u32 ms -> u32 seq (the sector holding that chair time: the newest
+//                  whose first record is at or before it; the oldest if all are
+//                  later), u32 its first ms, u32 oldest, u32 next,
+//                  u32 the oldest's first ms, u32 the newest's first ms
+//               (tools/bt_pull.py fetches only the time windows the team marked)
+// A DUMP is accepted only in DISARM with no bench run (mayDump; 2026-12-09:
+// stillness is not required any more, a nudged chair aborted a pull and DISARM
+// drives no motor) and ends the moment that changes. While it runs the
 // live telemetry is held off Bluetooth (it still goes to USB and into the log),
 // and the sectors go out as text lines among the ordinary ones:
 //   BTL <seq> <the 512-byte sector, base64>
@@ -63,7 +69,13 @@ constexpr uint32_t RamFileNumber = 0;
 constexpr uint8_t CmdInfo = 0x50;
 constexpr uint8_t CmdDump = 0x51;
 constexpr uint8_t CmdStop = 0x52;
-constexpr uint8_t CmdFirst = CmdInfo, CmdLast = CmdStop;
+constexpr uint8_t CmdFind = 0x53;
+constexpr uint8_t CmdFirst = CmdInfo, CmdLast = CmdFind;
+
+// When a dump may run: DISARM, and the bench test (which spins the motors in
+// DISARM) not running. Wheels may turn: someone leaning on the chair must not
+// abort a pull.
+inline bool mayDump(const sdlog::Motion &m) { return m.disarmed && !m.benchActive; }
 constexpr size_t ReplyMax = 48;
 
 // Sectors one DUMP may ask for (about 15 s of radio).
@@ -144,6 +156,12 @@ public:
         return true;
     }
 
+    // Sector `seq` in place, or nullptr if not held. Only with the store locked.
+    const uint8_t *peek(uint32_t seq) const
+    {
+        return capacity_ && seq >= oldest_ && seq < next_ ? slot(seq) : nullptr;
+    }
+
     // Copies sector `seq` out. False: not held (overwritten, or not yet written).
     bool copy(uint32_t seq, uint8_t out[SectorSize]) const
     {
@@ -164,6 +182,43 @@ private:
     uint8_t *a_ = nullptr, *b_ = nullptr;
     uint32_t countA_ = 0, capacity_ = 0, oldest_ = 1, next_ = 1;
 };
+
+// ---------------------------------------------------------------- time to sector
+// The chair time (millis) of the first sample or text record in a sealed
+// sector. False: none (a sector of only a DROP record).
+inline bool firstMs(const uint8_t *sector, uint32_t &ms)
+{
+    const size_t used = sdlog::get16(sector + 2);
+    const uint8_t *p = sector + sdlog::SectorHeaderSize;
+    for (size_t at = 0; at + 2 <= used && p[at] != sdlog::RecPad; at += 2u + p[at + 1])
+        if ((p[at] == sdlog::RecSample || p[at] == sdlog::RecText) && p[at + 1] >= 4 && at + 6 <= used)
+        {
+            ms = sdlog::get32(p + at + 2);
+            return true;
+        }
+    return false;
+}
+
+// The sector holding chair time `ms`: the newest held one whose first record is
+// at or before it (records go in in time order), the oldest if all are later;
+// next() when the store is empty. A binary search, about ten peeks. Only with
+// the store locked.
+inline uint32_t findSector(const SectorStore &s, uint32_t ms)
+{
+    if (!s.held())
+        return s.next();
+    uint32_t lo = s.oldest(), hi = s.next();
+    while (hi - lo > 1)
+    {
+        const uint32_t mid = lo + (hi - lo) / 2;
+        uint32_t at = 0;
+        if (!firstMs(s.peek(mid), at) || at <= ms)
+            lo = mid;
+        else
+            hi = mid;
+    }
+    return lo;
+}
 
 // ---------------------------------------------------------------- turning it on
 // The store is turned on the first time it is wanted (sinkWanted), not at
@@ -482,6 +537,15 @@ inline size_t dumpReply(DumpResult r, uint32_t from, uint32_t end, uint32_t olde
     for (size_t k = 0; k < 4; ++k)
         sdlog::put32(out + 1 + 4 * k, v[k]);
     return 1 + 4 * 4;
+}
+
+inline size_t findReply(uint32_t seq, uint32_t seqMs, uint32_t oldest, uint32_t next, uint32_t oldestMs,
+                        uint32_t newestMs, uint8_t *out)
+{
+    const uint32_t v[] = {seq, seqMs, oldest, next, oldestMs, newestMs};
+    for (size_t k = 0; k < 6; ++k)
+        sdlog::put32(out + 4 * k, v[k]);
+    return 4 * 6;
 }
 
 // A DUMP body: u32 from, u16 count. False when malformed.

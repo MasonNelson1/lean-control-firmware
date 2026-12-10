@@ -50,6 +50,18 @@ constexpr float MAX_RPM_COMMAND_DIFF = 50;//the furthest that the rpm setpoint c
 //  - ENGAGE 14 RPM (0.45 m/s, ~17 A short): the guard arms above this and disarms
 //    below RELEASE, so it doesn't chatter at the threshold.
 constexpr float STOP_GUARD_FLOOR_RPM = 8.0f;
+// Spin exit yaw tether (spin_exit.h, ride 8 on 2026-12-09). After a spin ends
+// into a forward ask, the forward channel may lead the backward wheel's measured
+// speed by a tether that starts at the exit's wheel difference (~110 RPM) and
+// shrinks at DECAY to FLOOR. 400 RPM/s: just under how fast the backward wheel
+// came up when the forward wheel was not dragging it (ride 8 20:03:45.14: -56 to
+// -5 RPM in 100 ms), so a backward wheel that reverses briskly (Reverse brake)
+// never holds the forward wheel back, and one that stalls (ride 8: -16..-23 RPM
+// for 400 ms, the chair turning on) makes the forward wheel wait. Higher = less
+// overshoot, slower sprint; 0 = off. Host plant (spin_exit_test): 150 -> 57 deg
+// 330 ms, 400 -> 47 deg 530 ms, 800 -> 33 deg 800 ms (no Reverse brake modelled).
+constexpr float SPIN_EXIT_YAW_DECAY_RPM_S = 400.0f;
+constexpr float SPIN_EXIT_TETHER_FLOOR_RPM = 10.0f;
 // Wheel hold brake (Charles/Mason live, 2026-12-02). While the guard holds a
 // wheel, the floor setpoint only asks the VESC's speed loop to bring the wheel
 // from its speed down to 8 RPM, and that loop's push is proportional to the gap

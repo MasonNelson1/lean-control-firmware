@@ -216,25 +216,42 @@ namespace lean
     // the chair's speed (no feedback through the fade), follows the side lean up
     // at once and down no faster than decayInPerS, so a CoP that swings through
     // the middle (x 3 -> 0.35 in in 0.2 s at y 3 in, ride 5) does not let the
-    // whole forward reading through for a tick. It unlatches once the hold has
-    // decayed to 0, i.e. the side lean is back under the start. Unlatched (a side
-    // lean that began rolling faster than crawl): exactly sideForwardSuppression.
+    // whole forward reading through for a tick. Once the side lean is back under
+    // the start (the end of the turn, often still leaning forward: the ride 5
+    // lurch), whatever is held ramps to 0 linearly over releaseS
+    // (SIDE_FWD_RELEASE_S), so the forward reading comes back smoothly; then it
+    // unlatches. A side lean past the start again during the ramp picks it back
+    // up. Unlatched (a side lean that began rolling faster than crawl): exactly
+    // sideForwardSuppression.
     struct SideForwardLatch
     {
         float heldIn = 0.0f;
+        float releaseInPerS = 0.0f; // > 0 while ramping out after the side lean returned
     };
     inline float sideForwardSuppressionLatched(SideForwardLatch &latch, float forwardBeyondIn, float sideIn,
                                                float sideDeadzoneIn, float coupling, float rollingRpm, float crawlRpm,
-                                               float dtS, float decayInPerS)
+                                               float dtS, float decayInPerS, float releaseS)
     {
         if (!(coupling > 0.0f) || !(crawlRpm > 0.0f) || !(rollingRpm == rollingRpm) || !(sideIn == sideIn))
         {
-            latch.heldIn = 0.0f;
+            latch = {};
             return 0.0f;
         }
         const float side = std::fmax(0.0f, std::fabs(sideIn) - sideDeadzoneIn);
-        if (latch.heldIn > 0.0f)
-            latch.heldIn = std::fmax(side, latch.heldIn - std::fmax(0.0f, decayInPerS * dtS));
+        const float dt = std::fmax(0.0f, dtS);
+        if (latch.heldIn > 0.0f && side > 0.0f)
+        {
+            latch.releaseInPerS = 0.0f;
+            latch.heldIn = std::fmax(side, latch.heldIn - std::fmax(0.0f, decayInPerS) * dt);
+        }
+        else if (latch.heldIn > 0.0f)
+        {
+            if (!(latch.releaseInPerS > 0.0f))
+                latch.releaseInPerS = releaseS > 0.0f ? latch.heldIn / releaseS : 1.0e9f;
+            latch.heldIn = std::fmax(0.0f, latch.heldIn - latch.releaseInPerS * dt);
+            if (latch.heldIn == 0.0f)
+                latch.releaseInPerS = 0.0f;
+        }
         else if (side > 0.0f && std::fabs(rollingRpm) <= crawlRpm)
             latch.heldIn = side;
         if (latch.heldIn > 0.0f)

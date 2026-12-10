@@ -306,8 +306,13 @@ constexpr float SIDE_FWD_SIDE_START_IN = 0.75f;
 // which stay rolling carves and are unchanged. Latched, the chair speed is
 // ignored and the held side lean falls no faster than this, so a full lean
 // (~2.25 in past the start) lets go over ~0.75 s. Higher = the arc widens
-// sooner when the side lean eases. Must be > 0 (0 never unlatches).
+// sooner when the side lean eases. Must be > 0.
 constexpr float SIDE_FWD_HOLD_DECAY_IN_PER_S = 3.0f;
+// Rider, 19:19: the lurch comes at the END of the turn, finishing still leaning
+// forward (19:16:15.84-15.94: x 1.94 -> 0.35 in at y 3.3 in, ask 0.10 -> 1.0).
+// Once the side lean is back under SIDE_FWD_SIDE_START_IN, the latched cut
+// ramps out linearly over this many seconds instead of at once. 0 = at once.
+constexpr float SIDE_FWD_RELEASE_S = 0.4f;
 // Pivot lead limit without edges (lean_wheel_targets.h balancePivot, 2026-12-08).
 //  - BALANCE_FADE 10 RPM: the smaller of the two opposite wheel targets at which
 //    the lead limit is fully on. A real 180 asks 50-60 RPM each way, so it is

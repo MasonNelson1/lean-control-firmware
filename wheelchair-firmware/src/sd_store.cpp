@@ -7,6 +7,7 @@
 #include <cstdarg>
 #include <cstdio>
 
+#include "alldata.h"
 #include "sd_logger.h"
 #include "telemetry/Telemetry.h"
 
@@ -110,7 +111,10 @@ sdlog::Ring ring(ringStorage, RingBytes);
 // card thread drains it every millisecond; a mount attempt holds that thread
 // for far less) and the rest of it joins: 96 + 416 kB = 1024 sectors, about
 // two minutes. RAM1 had 208 kB free for the stack before this; about 105 kB stay free.
-constexpr size_t RecordsWithoutCard = 32 * 1024;
+// The all-data log (alldata.h, Full) writes about 23.5 kB/s riding: 32 kB would
+// be 1.4 s of slack for the card thread, so it keeps 64 kB (2.8 s) and the store
+// is 64 sectors smaller (960, 476 kB).
+constexpr size_t RecordsWithoutCard = alldata::PROFILE == alldata::Profile::Full ? 64 * 1024 : 32 * 1024;
 alignas(4) uint8_t ram1Sectors[96 * 1024];
 btlog::SectorStore store;  // card thread pushes, loop() copies: each under IrqLock
 btlog::Activation activation; // card thread, under IrqLock
@@ -879,9 +883,22 @@ void add(const sdlog::Sample &sample)
     ring.push(record, size);
 }
 
+void addRecord(const uint8_t *record, size_t size)
+{
+    if (off)
+        return;
+    IrqLock lock;
+    ring.push(record, size);
+}
+
+static bool richText = false;
+void setRichText(bool rich) { richText = rich; }
+
+bool dumpActive() { return dump.active(); }
+
 void addLine(const char *line, size_t length)
 {
-    if (off || !sdlog::keepLine(line, length))
+    if (off || !sdlog::keepLine(line, length, richText))
         return;
     uint8_t record[sdlog::RecordMax];
     const size_t size = sdlog::encodeText(millis(), line, length, record);

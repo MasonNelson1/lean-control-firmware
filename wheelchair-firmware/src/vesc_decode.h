@@ -2,6 +2,7 @@
 #include <stdint.h>
 #include <stddef.h>
 #include <math.h>
+#include <string.h>
 
 // ============================================================
 // VESC decoders with no hardware dependency (unit-tested on the host in
@@ -16,6 +17,11 @@ const uint8_t VESC_STATUS_2 = 14; // int32 Ah used*1e4, int32 Ah charged*1e4
 const uint8_t VESC_STATUS_3 = 15; // int32 Wh used*1e4, int32 Wh charged*1e4
 const uint8_t VESC_STATUS_4 = 16; // int16 MOSFET temp*10, motor temp*10, input current*10, PID pos*50
 const uint8_t VESC_STATUS_5 = 27; // int32 tachometer, int16 input voltage*10, int16 reserved
+// int16 ADC1 V*1000, ADC2 V*1000, ADC3 V*1000, PPM -1..1 *1000 (comm_can.c
+// comm_can_send_status6). Sent only when can_status_msgs_r1 has bit 5 set; ours
+// do not (2026-12-09). Decoded for the ride log only (vescDecodeStatus below).
+const uint8_t VESC_STATUS_6 = 58;
+constexpr int VESC_STATUS_TYPES = 6;
 
 // Latest status reported by one VESC over the CAN status frames.
 struct VescStatus
@@ -45,9 +51,14 @@ struct VescStatus
   uint32_t rpmFrames;
   uint32_t lastRpmMs;
   uint32_t lastMs; // millis() of the last one
-  // Per type, index 0..4 = STATUS_1..STATUS_5: frames received and millis() of the last.
-  uint32_t typeFrames[5];
-  uint32_t typeMs[5];
+  // Per type, index 0..5 = STATUS_1..STATUS_6: frames received and millis() of the last.
+  uint32_t typeFrames[VESC_STATUS_TYPES];
+  uint32_t typeMs[VESC_STATUS_TYPES];
+  // All-data ride log (LOG ONLY): each type's latest payload exactly as received
+  // (big-endian, zero padded to 8), so the log keeps every bit the VESC sent.
+  uint8_t raw[VESC_STATUS_TYPES][8];
+  // STATUS_6, when a VESC sends it: ADC1-3 volts and the PPM input -1..1.
+  float adc[3], ppm;
 };
 
 inline int32_t vescBe32(const uint8_t *p)
@@ -70,6 +81,7 @@ inline int vescStatusIndex(uint8_t type)
   case VESC_STATUS_3: return 2;
   case VESC_STATUS_4: return 3;
   case VESC_STATUS_5: return 4;
+  case VESC_STATUS_6: return 5;
   default: return -1;
   }
 }
@@ -87,6 +99,22 @@ inline bool vescDecodeStatus(uint8_t type, const uint8_t *b, uint8_t len, VescSt
   const int index = vescStatusIndex(type);
   if (index < 0)
     return false;
+  if (type == VESC_STATUS_6)
+  {
+    // Log only: it is counted in its own typeFrames/typeMs and kept in raw, but
+    // it does not touch frames/lastMs, which say whether a VESC is talking
+    // (vescFresh, the regen limit, the bench). Those keep their meaning whatever
+    // a VESC's can_status_msgs say.
+    if (len < 8)
+      return false;
+    for (int i = 0; i < 3; ++i)
+      v.adc[i] = vescBe16(&b[2 * i]) / 1000.0f;
+    v.ppm = vescBe16(&b[6]) / 1000.0f;
+    memcpy(v.raw[index], b, 8);
+    v.typeFrames[index]++;
+    v.typeMs[index] = now;
+    return true;
+  }
   switch (type)
   {
   case VESC_STATUS:
@@ -129,6 +157,8 @@ inline bool vescDecodeStatus(uint8_t type, const uint8_t *b, uint8_t len, VescSt
       v.inputVoltageMax = v.inputVoltage;
     break;
   }
+  memset(v.raw[index], 0, 8);
+  memcpy(v.raw[index], b, len < 8 ? len : 8);
   v.typeFrames[index]++;
   v.typeMs[index] = now;
   v.frames++;
@@ -155,6 +185,13 @@ inline void vescClearPeaks(VescStatus &v)
 const uint8_t VESC_COMM_GET_VALUES = 4;
 const uint16_t VESC_VALUES_MIN_LEN = 54; // command byte through the fault code
 const uint16_t VESC_VALUES_FULL_LEN = 74;
+// COMM_GET_VALUES_SELECTIVE (commands.c, 6.06, the same case as GET_VALUES):
+// request [50, mask u32 big-endian], reply [50, mask u32, then only the fields
+// whose bit is set, in the order above: bit 0 temp_fet ... bit 21 status]. With
+// every bit set the fields are byte for byte GET_VALUES's. The all-data log asks
+// for it (vesc_monitor.h) so its replies can never be taken for the fault poll's.
+const uint8_t VESC_COMM_GET_VALUES_SELECTIVE = 50;
+const uint32_t VESC_VALUES_SELECTIVE_ALL = 0x003FFFFFu; // bits 0..21
 
 struct VescValues
 {

@@ -59,6 +59,22 @@
 //       DBG SD, DBG BOOT and the plain-text messages. keepLine() is the list.
 //     3 DROP: u32 records and u32 bytes dropped since boot because the RAM
 //       buffer was full. It sits exactly where the gap is.
+//     4-9 the all-data log (2026-12-09, alldata.h has the rates; each record's
+//       fields are listed at its struct below; every one starts with u32 millis):
+//       4 CTRL      every control tick: the lean command, the wheel targets, the
+//                   smoother, the raw seat counts and the exact CAN command each
+//                   VESC was sent (40 bytes)
+//       5 INTERNALS with each SAMPLE: the smoother's internals, the speed caps, the
+//                   lean filter, every compensation shift, side-forward suppression,
+//                   reverse steering, the braking estimator, the intent estimator (70)
+//       6 IMU       every IMU reply from a VESC: roll/pitch/yaw, accel, gyro, mag,
+//                   quaternion (40)
+//       7 VALUES    every COMM_GET_VALUES / _SELECTIVE reply, its bytes as received (6 + up to 80)
+//       8 VSTATUS   10 Hz per VESC: the latest CAN STATUS_1..6 payloads as received, and their ages (59)
+//       9 TEENSY    10 Hz: loop timing, control tick spacing, CPU temperature, CAN
+//                   and Bluetooth counters, knobs, buttons, profiles, battery (47)
+//       A decoder that does not know a type skips it by its length (sd_decode.py
+//       always has), so the format version stays 1.
 //     0 ends a sector early (padding).
 //
 // The file is pre-allocated (64 MB) so that a write is one sector to a known
@@ -101,6 +117,12 @@ enum RecordType : uint8_t
     RecSample = 1,
     RecText = 2,
     RecDrop = 3,
+    RecCtrl = 4,
+    RecInternals = 5,
+    RecImu = 6,
+    RecValues = 7,
+    RecVescStatus = 8,
+    RecTeensy = 9,
 };
 constexpr size_t SampleSize = 62;
 constexpr size_t TextMax = 251; // 255 less the millis
@@ -261,12 +283,285 @@ inline size_t encodeText(uint32_t ms, const char *text, size_t length, uint8_t *
     return 6 + length;
 }
 
+// ---------------------------------------------------------------- the all-data records (4-9)
+// Units as in Sample: "x100" means the stored integer is the value times 100;
+// -32768 = nan (not known / not present). Rates and when each is written:
+// alldata.h. Decoded by tools/sd_decode.py into NAME.<record>.csv.
+constexpr size_t CtrlSize = 40, InternalsSize = 70, ImuSize = 40, VescStatusSize = 59, TeensySize = 47;
+constexpr size_t ValuesRawMax = 80, ValuesHead = 6;
+
+inline void putScaled(uint8_t *p, float value, float perUnit)
+{
+    put16(p, static_cast<uint16_t>(scaled(value, perUnit)));
+}
+
+// CTRL flags.
+constexpr uint8_t CtrlGuardL = 1 << 0;       // stop-band guard replaced the left command this tick
+constexpr uint8_t CtrlGuardR = 1 << 1;
+constexpr uint8_t CtrlRollingL = 1 << 2;     // the guard is armed on the left wheel (it rolls)
+constexpr uint8_t CtrlRollingR = 1 << 3;
+constexpr uint8_t CtrlReverseFlip = 1 << 4;  // corner layout reverse-turn flip latched
+constexpr uint8_t CtrlSeated = 1 << 5;
+constexpr uint8_t CtrlSafetyBrake = 1 << 6;
+constexpr uint8_t CtrlTorque = 1 << 7;       // Option B on current control this tick
+constexpr uint8_t CmdNone = 15;              // no command sent to that VESC since power-on
+
+// One control tick (every updateDrive() pass that ran the drive math).
+struct Ctrl
+{
+    uint32_t ms = 0;        //  0 u32
+    uint8_t mode = 0;       //  4 u8   Mode.h
+    uint8_t flags = 0;      //  5 u8   Ctrl* above
+    uint8_t cmdTypeL = CmdNone, cmdTypeR = CmdNone; //  6 u8  the CAN packet type last sent to each VESC
+                            //         (0 SET_DUTY, 1 SET_CURRENT, 2 SET_CURRENT_BRAKE, 3 SET_ERPM), L low nibble
+    uint8_t cmdCountL = 0, cmdCountR = 0; //  7 u8  commands sent to each since the previous CTRL (0-15), L low nibble
+    int32_t cmdL = 0, cmdR = 0; //  8 i32 x2  that command's int32 payload exactly as sent:
+                            //         ERPM, or mA, or duty x100000 (vesc_can.h)
+    float speed = 0, turn = 0;  // 16 i16 x2  lean command -1..1, x10000 (LEAN; 0 otherwise)
+    float targetL = 0, targetR = 0; // 20 i16 x2  shaped wheel ask, RPM x100
+    float sentL = 0, sentR = 0;     // 24 i16 x2  final RPM command after every guard, RPM x100
+    float pidL = 0, pidR = 0;       // 28 i16 x2  RPM smoother output (before the measured clamp), RPM x100
+    uint16_t raw[4] = {};           // 32 u16 x4  raw seat ADC counts F, B, L, R as this tick read them
+};
+
+inline size_t encodeCtrl(const Ctrl &c, uint8_t *out)
+{
+    out[0] = RecCtrl;
+    out[1] = static_cast<uint8_t>(CtrlSize);
+    uint8_t *p = out + 2;
+    put32(p, c.ms);
+    p[4] = c.mode;
+    p[5] = c.flags;
+    p[6] = static_cast<uint8_t>((c.cmdTypeL & 0x0F) | (c.cmdTypeR << 4));
+    p[7] = static_cast<uint8_t>((c.cmdCountL > 15 ? 15 : c.cmdCountL) | ((c.cmdCountR > 15 ? 15 : c.cmdCountR) << 4));
+    put32(p + 8, static_cast<uint32_t>(c.cmdL));
+    put32(p + 12, static_cast<uint32_t>(c.cmdR));
+    putScaled(p + 16, c.speed, 10000.0f);
+    putScaled(p + 18, c.turn, 10000.0f);
+    const float rpm[] = {c.targetL, c.targetR, c.sentL, c.sentR, c.pidL, c.pidR};
+    for (size_t i = 0; i < 6; ++i)
+        putScaled(p + 20 + 2 * i, rpm[i], 100.0f);
+    for (size_t i = 0; i < 4; ++i)
+        put16(p + 32 + 2 * i, c.raw[i]);
+    return 2 + CtrlSize;
+}
+
+// INTERNALS flags.
+constexpr uint8_t InBrakeValid = 1 << 0;   // brakecomp had fresh wheel speeds in LEAN
+constexpr uint8_t InBrakeMoving = 1 << 1;  // ...and the chair rolls (DBG BLC / SLIP condition)
+constexpr uint8_t InIntentOn = 1 << 2;     // Option D estimator in use
+constexpr uint8_t InCalibrating = 1 << 3;
+constexpr uint8_t InCopValid = 1 << 4;
+constexpr uint8_t InNeutralKnown = 1 << 5; // CoP offset from neutral means something
+constexpr uint8_t InBench = 1 << 6;        // the wheels-off bench test runs
+constexpr uint8_t InVescJob = 1 << 7;      // a VESC settings write/read runs
+
+// The control path's internals, with each SAMPLE. Every value is one the
+// firmware already holds; nothing is computed for the log but sideFwdCut.
+struct Internals
+{
+    uint32_t ms = 0;                        //  0 u32
+    float pidAccL = 0, pidAccR = 0;         //  4 i16 x2  RPM smoother acceleration, RPM/s x10
+    float pidRateL = 0, pidRateR = 0;       //  8 i16 x2  its filtered rate (D input), RPM/s x10
+    float pidIntL = 0, pidIntR = 0;         // 12 i16 x2  its integral, RPM*s x100
+    float speedLimit = 0, userMax = 0;      // 16 i16 x2  slewed speed cap / speed knob's cap, m/s x1000
+    float filteredSpeed = 0, filteredTurn = 0, sideForward = 0; // 20 i16 x3  lean filter state, side-lean forward smoother, x10000
+    float brakeShift = 0, launchShift = 0, lateralShift = 0;   // 26 i16 x3  compensation shifts in force, inches x1000
+    float forwardLean = 0;                  // 32 i16  forward lean the command used (getForwardLeanInches), in x1000
+    float sideFwdCut = NAN;                 // 34 i16  side-forward suppression taken off y, in x1000 (corner, no intent)
+    float sideHeld = 0, sideResidual = 0;   // 36 i16 x2  its latch: side lean held, release residual, in x1000
+    float reverseSteer = 0, rollingFraction = 0; // 40 i16 x2  x10000
+    float bcSpeed = 0, bcAccel = 0;         // 44 i16 x2  braking estimator: mean wheel speed m/s, filtered accel m/s2, x1000
+    float bcLateral = 0, bcLateralFiltered = 0; // 48 i16 x2  lateral accel, m/s2 x1000 (+ = toward the rider's left)
+    float wheelAccL = 0, wheelAccR = 0;     // 52 i16 x2  each wheel's own accel, m/s2 x1000
+    uint8_t flags = 0;                      // 56 u8   In* above
+    uint8_t intentState = 0;                // 57 u8   lean_intent.h state (0 still, 1 drive, 2 hold)
+    float throwX = NAN, throwY = NAN, corrX = NAN, corrY = NAN, held = NAN; // 58 i16 x5  intent estimator, in x1000
+    float copTotal = 0;                     // 68 u16  CoP total force, gain-scaled counts
+};
+
+inline size_t encodeInternals(const Internals &s, uint8_t *out)
+{
+    out[0] = RecInternals;
+    out[1] = static_cast<uint8_t>(InternalsSize);
+    uint8_t *p = out + 2;
+    put32(p, s.ms);
+    struct F
+    {
+        float v, per;
+    };
+    const F f[] = {{s.pidAccL, 10},       {s.pidAccR, 10},     {s.pidRateL, 10},       {s.pidRateR, 10},
+                   {s.pidIntL, 100},      {s.pidIntR, 100},    {s.speedLimit, 1000},   {s.userMax, 1000},
+                   {s.filteredSpeed, 1e4f}, {s.filteredTurn, 1e4f}, {s.sideForward, 1e4f}, {s.brakeShift, 1000},
+                   {s.launchShift, 1000}, {s.lateralShift, 1000}, {s.forwardLean, 1000}, {s.sideFwdCut, 1000},
+                   {s.sideHeld, 1000},    {s.sideResidual, 1000}, {s.reverseSteer, 1e4f}, {s.rollingFraction, 1e4f},
+                   {s.bcSpeed, 1000},     {s.bcAccel, 1000},   {s.bcLateral, 1000},    {s.bcLateralFiltered, 1000},
+                   {s.wheelAccL, 1000},   {s.wheelAccR, 1000}};
+    for (size_t i = 0; i < sizeof(f) / sizeof(f[0]); ++i)
+        putScaled(p + 4 + 2 * i, f[i].v, f[i].per);
+    p[56] = s.flags;
+    p[57] = s.intentState;
+    const float in[] = {s.throwX, s.throwY, s.corrX, s.corrY, s.held};
+    for (size_t i = 0; i < 5; ++i)
+        putScaled(p + 58 + 2 * i, in[i], 1000.0f);
+    put16(p + 68, static_cast<uint16_t>(!(s.copTotal > 0.0f) ? 0 : s.copTotal >= 65535.0f ? 65535 : std::lround(s.copTotal)));
+    return 2 + InternalsSize;
+}
+
+// One COMM_GET_IMU_DATA reply (vesc_decode.h VescImu). Fields the reply's mask
+// leaves out are nan. Scales match the BMI160 as the VESC sets it up (+-16 g,
+// +-2000 deg/s): one count is about one sensor step.
+struct Imu
+{
+    uint32_t ms = 0;          //  0 u32  when the reply arrived
+    uint8_t side = 0;         //  4 u8   bit 0: 0 left, 1 right; bit 1: this reply also fed the yaw estimate
+    bool fed = false;
+    uint8_t latencyMs = 255;  //  5 u8   request to reply (255 unknown)
+    uint16_t mask = 0;        //  6 u16  the fields present (VESC_IMU_*)
+    float rpy[3] = {};        //  8 i16 x3  roll, pitch, yaw, rad x10000 (the VESC's own attitude filter)
+    float acc[3] = {};        // 14 i16 x3  g x2048
+    float gyro[3] = {};       // 20 i16 x3  deg/s x16
+    float mag[3] = {};        // 26 i16 x3  x100 (no magnetometer on a VESC 6: 0)
+    float q[4] = {};          // 32 i16 x4  quaternion x30000
+};
+
+inline size_t encodeImu(const Imu &m, uint8_t *out)
+{
+    out[0] = RecImu;
+    out[1] = static_cast<uint8_t>(ImuSize);
+    uint8_t *p = out + 2;
+    put32(p, m.ms);
+    p[4] = static_cast<uint8_t>((m.side & 1) | (m.fed ? 2 : 0));
+    p[5] = m.latencyMs;
+    put16(p + 6, m.mask);
+    const float *v[16] = {&m.rpy[0], &m.rpy[1], &m.rpy[2], &m.acc[0], &m.acc[1], &m.acc[2], &m.gyro[0], &m.gyro[1],
+                          &m.gyro[2], &m.mag[0], &m.mag[1], &m.mag[2], &m.q[0],   &m.q[1],   &m.q[2],   &m.q[3]};
+    for (int b = 0; b < 16; ++b)
+    {
+        const float per = b < 3 ? 10000.0f : b < 6 ? 2048.0f : b < 9 ? 16.0f : b < 12 ? 100.0f : 30000.0f;
+        putScaled(p + 8 + 2 * b, (m.mask >> b) & 1 ? *v[b] : NAN, per);
+    }
+    return 2 + ImuSize;
+}
+
+// One COMM_GET_VALUES (from the fault poll) or COMM_GET_VALUES_SELECTIVE (the
+// log's own poll) reply, its bytes exactly as the VESC sent them, command byte
+// first (vesc_decode.h has the layout). `out` needs 2 + ValuesHead + ValuesRawMax.
+inline size_t encodeValues(uint32_t ms, uint8_t side, bool selective, uint8_t latencyMs, const uint8_t *reply,
+                           size_t length, uint8_t *out)
+{
+    if (length > ValuesRawMax)
+        length = ValuesRawMax;
+    out[0] = RecValues;
+    out[1] = static_cast<uint8_t>(ValuesHead + length);
+    uint8_t *p = out + 2;
+    put32(p, ms);                                               // 0 u32
+    p[4] = static_cast<uint8_t>((side & 1) | (selective ? 2 : 0)); // 4 u8  bit 0 side, bit 1 SELECTIVE
+    p[5] = latencyMs;                                           // 5 u8  request to reply, ms (255 unknown)
+    memcpy(p + 6, reply, length);                               // 6..   the reply
+    return 2 + ValuesHead + length;
+}
+
+// One VESC's CAN status frames (STATUS_1..6) as last received.
+struct VescFrames
+{
+    uint32_t ms = 0;            //  0 u32
+    uint8_t side = 0;           //  4 u8   0 left, 1 right
+    uint8_t age[6] = {255, 255, 255, 255, 255, 255}; //  5 u8 x6  ms since each type (254 = that or older, 255 = never)
+    uint8_t raw[6][8] = {};     // 11 8 bytes x6  each type's payload as sent (big-endian, vesc_decode.h)
+};
+
+inline size_t encodeVescFrames(const VescFrames &v, uint8_t *out)
+{
+    out[0] = RecVescStatus;
+    out[1] = static_cast<uint8_t>(VescStatusSize);
+    uint8_t *p = out + 2;
+    put32(p, v.ms);
+    p[4] = v.side;
+    memcpy(p + 5, v.age, 6);
+    memcpy(p + 11, v.raw, 48);
+    return 2 + VescStatusSize;
+}
+
+// TEENSY flags.
+constexpr uint8_t TnSeated = 1 << 0;
+constexpr uint8_t TnSafetyBrake = 1 << 1;
+constexpr uint8_t TnBench = 1 << 2;
+constexpr uint8_t TnBtDump = 1 << 3;  // a Bluetooth ride-log dump is running
+constexpr uint8_t TnQuiet = 1 << 4;   // sdlog::quietMoment: the log runs at its quiet rates
+constexpr uint8_t TnVescJob = 1 << 5;
+
+// The Teensy itself.
+struct Teensy
+{
+    uint32_t ms = 0;              //  0 u32
+    uint32_t loops = 0;           //  4 u16  loop() passes since the previous TEENSY
+    uint32_t loopMaxUs = 0;       //  6 u16  longest of them, us (start to start)
+    uint32_t ctrlMinMs = 0, ctrlMaxMs = 0; //  8 u8 x2  control tick spacing since the previous TEENSY (0 0 = no tick)
+    float cpuC = NAN;             // 10 i16  die temperature, C x10
+    uint32_t canRx = 0;           // 12 u32  CAN frames read since boot
+    uint32_t canTxFail = 0;       // 16 u32  command frames the CAN driver refused since boot
+    uint8_t tec = 0, rec = 0;     // 20 u8 x2  CAN error counters
+    uint16_t speedKnobRaw = 0, profileKnobRaw = 0; // 22 u16 x2  knob ADC counts
+    uint8_t speedKnob = 0, profileKnob = 0; // 26 u8 x2  position 0-3 | settled << 4 | faulted << 5
+    uint8_t buttons = 0;          // 28 u8   held now: bit 0 lean, 1 remote, 2 disarm, 3 cal
+    uint8_t selected = 0;         // 29 u8   selected mode
+    uint8_t pendingProfile = 0, activeProfile = 0; // 30 u8 x2  slot + 1 (0 none)
+    float battery = 0;            // 32 u16  battery volts x100 (from the VESCs)
+    uint16_t userWeight = 0;      // 34 u16
+    uint32_t btBytes = 0, btDroppedLines = 0; // 36 u32 x2  Bluetooth since boot
+    float regenA = NAN;           // 44 i16  regen limit in force, A x100
+    uint8_t flags = 0;            // 46 u8   Tn* above
+};
+
+inline size_t encodeTeensy(const Teensy &t, uint8_t *out)
+{
+    out[0] = RecTeensy;
+    out[1] = static_cast<uint8_t>(TeensySize);
+    uint8_t *p = out + 2;
+    const auto u16cap = [](uint32_t v) { return static_cast<uint16_t>(v > 65535 ? 65535 : v); };
+    const auto u8cap = [](uint32_t v) { return static_cast<uint8_t>(v > 255 ? 255 : v); };
+    put32(p, t.ms);
+    put16(p + 4, u16cap(t.loops));
+    put16(p + 6, u16cap(t.loopMaxUs));
+    p[8] = u8cap(t.ctrlMinMs);
+    p[9] = u8cap(t.ctrlMaxMs);
+    putScaled(p + 10, t.cpuC, 10.0f);
+    put32(p + 12, t.canRx);
+    put32(p + 16, t.canTxFail);
+    p[20] = t.tec;
+    p[21] = t.rec;
+    put16(p + 22, t.speedKnobRaw);
+    put16(p + 24, t.profileKnobRaw);
+    p[26] = t.speedKnob;
+    p[27] = t.profileKnob;
+    p[28] = t.buttons;
+    p[29] = t.selected;
+    p[30] = t.pendingProfile;
+    p[31] = t.activeProfile;
+    put16(p + 32, static_cast<uint16_t>(!(t.battery > 0.0f) ? 0 : t.battery >= 655.35f ? 65535 : std::lround(t.battery * 100.0f)));
+    put16(p + 34, t.userWeight);
+    put32(p + 36, t.btBytes);
+    put32(p + 40, t.btDroppedLines);
+    putScaled(p + 44, t.regenA, 100.0f);
+    p[46] = t.flags;
+    return 2 + TeensySize;
+}
+
 // Which telemetry lines are stored as text. The 20 Hz lines (DBG R, COP, M,
 // BLC, SLIP) and the telemetry row are in the binary sample instead; the big
 // once-a-second dumps (DBG VESC, VVAL, IO, SENSORS, CORNER, the settings dumps)
 // would each cost as much as the events put together and are left out, and so
 // is DBG BTN, which a noisy button line can send 20 times a second.
-inline bool keepLine(const char *line, size_t length)
+//
+// rich (the all-data log, alldata.h, outside quiet moments): also the once-a-
+// second state lines that no binary record carries: DBG SENSORS (calibration,
+// floors, rails), DBG CORNER (neutral zone, reach boxes, empty-plate baseline),
+// DBG IO (button-line glitch counters), DYNAMIC_GAINS, DBG VESCFW and DBG
+// VESCPROBE. About 0.7 kB/s together. Still not DBG VCONF (the VESC configs as
+// hex, kilobytes every few seconds, and fixed: tools/vesc_conf.py reads them
+// live) nor DBG BTN (per pulse; DBG IO has its counters).
+inline bool keepLine(const char *line, size_t length, bool rich = false)
 {
     const auto starts = [line, length](const char *prefix) {
         const size_t n = strlen(prefix);
@@ -274,6 +569,9 @@ inline bool keepLine(const char *line, size_t length)
     };
     if (length == 0 || line[0] == '\n')
         return false;
+    if (rich && (starts("DBG SENSORS") || starts("DBG CORNER") || starts("DBG IO ") || starts("DYNAMIC_GAINS") ||
+                 starts("DBG VESCFW ") || starts("DBG VESCPROBE ")))
+        return true;
     if (starts("DBG "))
         return starts("DBG EVT ") || starts("DBG VFAULT ") || starts("DBG SYS ") || starts("DBG BATT ") ||
                starts("DBG SD ") || starts("DBG BOOT ") || starts("DBG REGEN ") || starts("DBG BENCH ") ||

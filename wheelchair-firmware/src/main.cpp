@@ -15,6 +15,7 @@
 #include "gyro_yaw.h"
 #include "settings_line.h"
 #include "sd_store.h"
+#include "alldata.h"
 #include "button_guard.h"
 #include "common.h"
 #include "driveModes/DriveMode.h"
@@ -144,10 +145,21 @@ static struct
 } sysStats;
 static uint32_t configReplyBytes = 0; // configuration replies sent over Bluetooth since boot
 
+// The same counters for the all-data log's TEENSY record (alldata.h), reset by
+// it rather than by DBG SYS; and the control ticks, so a CTRL record goes with each.
+static struct
+{
+    uint32_t loops = 0, loopMaxUs = 0, ctrlMaxMs = 0, ctrlMinMs = ~0u;
+    uint32_t controlTicks = 0;
+} allLogStats;
+
 static void noteControlTick(uint32_t gapMs)
 {
     sysStats.ctrlMaxMs = max(sysStats.ctrlMaxMs, gapMs);
     sysStats.ctrlMinMs = min(sysStats.ctrlMinMs, gapMs);
+    allLogStats.ctrlMaxMs = max(allLogStats.ctrlMaxMs, gapMs);
+    allLogStats.ctrlMinMs = min(allLogStats.ctrlMinMs, gapMs);
+    ++allLogStats.controlTicks;
 }
 
 // This function takes doubles from -1 to 1 for the left and right motors and sets their speeds to those values
@@ -2192,6 +2204,263 @@ static void publishTelemetry()
         publishSlipLine(now);
 }
 
+// ---------------------------------------------------------------- ALL-DATA LOG
+// alldata.h has what and why; sd_log.h records 4-9 the fields. LOG ONLY: every
+// line below reads state the firmware already holds and writes it into the ride
+// log's RAM buffer. Nothing here is read back by the drive, the modes or a guard.
+//
+// The one thing outside the log it touches is the CAN bus, through the monitor
+// (vesc_monitor.h LogConfig): at Full, riding in LEAN, about 2040 frames/s on
+// the bus instead of about 1180 (IMU 2 x 40 polls/s x 12 frames, SELECTIVE
+// 10/s x 14, on top of the status frames, commands and fault poll): about 55%
+// of the 500 kbit/s bus instead of 31%. Command frames (packet types 1-3) win
+// arbitration over every reply frame (5-8) and status frame (9+), so a command
+// still waits for at most the one frame on the wire; a STATUS_1 can now queue
+// behind an 11-frame IMU reply, about 3 ms instead of 1 ms, against the 100 ms
+// it is trusted for. The Teensy receives about 1540 of those frames a second
+// (730 before), so its 256-frame receive queue holds 166 ms (350 ms before):
+// more than the 121 ms worst loop logged (a settings save, DISARM only, where
+// the log polls at the DISARM rates: about 1100 frames/s, 233 ms).
+// MEASURE ON THE FIRST RIDE: DBG SYS loopMax / canTxFail / tec / rec, and the
+// TEENSY record's loopMaxUs, against a ride on the previous build.
+static bool allLogQuiet = true; // the last pass's sdlog::quietMoment
+
+static vescmon::LogConfig allDataMonitorConfig()
+{
+    const alldata::Rates r = alldata::rates(alldata::PROFILE);
+    vescmon::LogConfig c;
+    c.on = SD_LOG_ENABLED && r.on;
+    c.quiet = allLogQuiet;
+    c.imuFastMs = r.imuFastPolls ? 25 : vescmon::IMU_FAST_MS;
+    c.imuIdleMs = r.imuFastPolls ? 50 : vescmon::IMU_IDLE_MS;
+    c.selectiveMs = r.selectiveMs;
+    return c;
+}
+
+static void logAllData(uint32_t now, bool quiet, bool sampled)
+{
+    allLogQuiet = quiet;
+    constexpr alldata::Profile profile = alldata::PROFILE;
+    const alldata::Rates r = quiet ? alldata::quietRates(profile) : alldata::rates(profile);
+    sdstore::setRichText(r.richText);
+    // A Bluetooth dump runs only when parked: the records pause so it always
+    // outruns the newest sectors (alldata.h).
+    if (!r.on || sdstore::dumpActive())
+        return;
+    const mode current = modeState.current();
+    const uint8_t ids[2] = {motors.leftId, motors.rightId};
+    uint8_t rec[2 + sdlog::ValuesHead + sdlog::ValuesRawMax];
+
+    // CTRL: one per control tick.
+    static uint32_t ticksSeen = 0;
+    static alldata::Every ctrlEvery;
+    if (allLogStats.controlTicks != ticksSeen)
+    {
+        ticksSeen = allLogStats.controlTicks;
+        const bool driving = current != DISARM || benchRoutine.active() || safetyBrake;
+        if (ctrlEvery.due(driving ? r.ctrlEvery : r.ctrlEveryDisarm))
+        {
+            static uint32_t cmdSeen[2] = {0, 0};
+            sdlog::Ctrl c;
+            c.ms = now;
+            c.mode = static_cast<uint8_t>(current);
+            c.flags = (stopGuard[0].engaged() ? sdlog::CtrlGuardL : 0) | (stopGuard[1].engaged() ? sdlog::CtrlGuardR : 0) |
+                      (stopGuard[0].rolling() ? sdlog::CtrlRollingL : 0) |
+                      (stopGuard[1].rolling() ? sdlog::CtrlRollingR : 0) |
+                      (leanMode.reverseFlipped ? sdlog::CtrlReverseFlip : 0) |
+                      (leanMode.isSeated() ? sdlog::CtrlSeated : 0) | (safetyBrake ? sdlog::CtrlSafetyBrake : 0) |
+                      (sdLogTorque ? sdlog::CtrlTorque : 0);
+            for (int i = 0; i < 2; ++i)
+            {
+                const VescCommandTap *tap = vescCommandTap(ids[i]);
+                const uint8_t type = !tap ? sdlog::CmdNone : tap->type > 14 ? 14 : tap->type;
+                const uint32_t n = tap ? tap->count - cmdSeen[i] : 0;
+                if (tap)
+                    cmdSeen[i] = tap->count;
+                (i ? c.cmdTypeR : c.cmdTypeL) = type;
+                (i ? c.cmdCountR : c.cmdCountL) = static_cast<uint8_t>(n > 15 ? 15 : n);
+                (i ? c.cmdR : c.cmdL) = tap ? tap->value : 0;
+            }
+            const auto &lean = leanMode.getTelemetry();
+            c.speed = lean.speed;
+            c.turn = lean.turn;
+            c.targetL = motorTelemetry.leftTargetRPM;
+            c.targetR = motorTelemetry.rightTargetRPM;
+            c.sentL = motorTelemetry.leftSmoothedRPM;
+            c.sentR = motorTelemetry.rightSmoothedRPM;
+            c.pidL = leftRPMSetpointPID.rpm();
+            c.pidR = rightRPMSetpointPID.rpm();
+            const auto &raw = leanMode.getRawReadings();
+            for (int i = 0; i < 4; ++i)
+                c.raw[i] = static_cast<uint16_t>(constrain(raw[i], 0, 65535));
+            sdstore::addRecord(rec, sdlog::encodeCtrl(c, rec));
+        }
+    }
+
+    // INTERNALS: with the 50 Hz sample.
+    static alldata::Every internalsEvery;
+    if (sampled && internalsEvery.due(r.internalsEvery))
+    {
+        sdlog::Internals s;
+        s.ms = now;
+        s.pidAccL = leftRPMSetpointPID.acceleration();
+        s.pidAccR = rightRPMSetpointPID.acceleration();
+        s.pidRateL = leftRPMSetpointPID.filteredRate();
+        s.pidRateR = rightRPMSetpointPID.filteredRate();
+        s.pidIntL = leftRPMSetpointPID.integral();
+        s.pidIntR = rightRPMSetpointPID.integral();
+        s.speedLimit = speedLimitMS;
+        s.userMax = userMaxSpeedMS;
+        s.filteredSpeed = leanMode.filteredSpeed;
+        s.filteredTurn = leanMode.filteredTurn;
+        s.sideForward = leanMode.sideForward;
+        s.brakeShift = leanMode.getBrakeLeanShift();
+        s.launchShift = leanMode.launchLeanShift;
+        s.lateralShift = leanMode.lateralLeanShift;
+        s.forwardLean = leanMode.getForwardLeanInches();
+        const lean::CentreOfPressure &cop = leanMode.getCentreOfPressure();
+        // Side-forward suppression is not kept by LeanDriveMode; it is what is
+        // left of forwardLeanIn once the shifts are put back (LeanDriveMode.cpp,
+        // corner branch). Only meaningful where that branch ran.
+        if (current == LEAN && LeanDriveMode::layout() == lean::SensorLayout::Corner && !leanMode.intentEnabled() &&
+            cop.valid && leanMode.centreOfPressureOffsetKnown())
+            s.sideFwdCut = cop.at.y - s.brakeShift + (s.launchShift > 0.0f ? s.launchShift : 0.0f) -
+                           leanMode.getNeutral().at.y - s.forwardLean;
+        s.sideHeld = leanMode.sideForwardLatch.heldIn;
+        s.sideResidual = leanMode.sideForwardLatch.residualIn;
+        s.reverseSteer = leanMode.reverseSteer;
+        s.rollingFraction = leanMode.rollingFraction;
+        s.bcSpeed = brakeComp.speed();
+        s.bcAccel = brakeComp.accel();
+        s.bcLateral = brakeComp.lateralAccel();
+        s.bcLateralFiltered = brakeComp.lateralAccelFiltered();
+        s.wheelAccL = brakeComp.wheelAccel(0);
+        s.wheelAccR = brakeComp.wheelAccel(1);
+        s.flags = (brakeComp.valid() ? sdlog::InBrakeValid : 0) | (brakeComp.moving() ? sdlog::InBrakeMoving : 0) |
+                  (leanMode.intentEnabled() ? sdlog::InIntentOn : 0) |
+                  (leanMode.calibrationActive() ? sdlog::InCalibrating : 0) | (cop.valid ? sdlog::InCopValid : 0) |
+                  (leanMode.centreOfPressureOffsetKnown() ? sdlog::InNeutralKnown : 0) |
+                  (benchRoutine.active() ? sdlog::InBench : 0) | (vescJobActive() ? sdlog::InVescJob : 0);
+        if (leanMode.intentEnabled())
+        {
+            const intent::Estimator &est = leanMode.getIntent();
+            s.intentState = static_cast<uint8_t>(est.state());
+            s.throwX = est.throwX();
+            s.throwY = est.throwY();
+            s.corrX = est.correctedX();
+            s.corrY = est.correctedY();
+            s.held = est.held();
+        }
+        s.copTotal = cop.total;
+        sdstore::addRecord(rec, sdlog::encodeInternals(s, rec));
+    }
+
+    for (int i = 0; i < 2; ++i)
+    {
+        // IMU: every reply (the monitor's seq counts each one).
+        static uint32_t imuSeen[2] = {0, 0};
+        static alldata::Every imuEvery[2];
+        const vescmon::ImuSide &m = vescMonitor.imu(i);
+        if (m.logSeq != imuSeen[i])
+        {
+            imuSeen[i] = m.logSeq;
+            if (imuEvery[i].due(r.imuEvery))
+            {
+                sdlog::Imu u;
+                u.ms = m.logMs;
+                u.side = static_cast<uint8_t>(i);
+                u.fed = m.logFed;
+                u.latencyMs = m.logLatencyMs;
+                u.mask = m.logImu.mask;
+                u.rpy[0] = m.logImu.roll;
+                u.rpy[1] = m.logImu.pitch;
+                u.rpy[2] = m.logImu.yaw;
+                for (int k = 0; k < 3; ++k)
+                {
+                    u.acc[k] = m.logImu.acc[k];
+                    u.gyro[k] = m.logImu.gyro[k];
+                    u.mag[k] = m.logImu.mag[k];
+                }
+                for (int k = 0; k < 4; ++k)
+                    u.q[k] = m.logImu.q[k];
+                sdstore::addRecord(rec, sdlog::encodeImu(u, rec));
+            }
+        }
+        // VALUES: every fault-poll reply and every SELECTIVE reply, as received.
+        static uint32_t valuesSeen[2] = {0, 0}, selSeen[2] = {0, 0};
+        const vescmon::Side &v = vescMonitor.side(i);
+        if (v.replies != valuesSeen[i])
+        {
+            valuesSeen[i] = v.replies;
+            if (r.values)
+                sdstore::addRecord(rec, sdlog::encodeValues(v.lastMs, static_cast<uint8_t>(i), false, v.latencyMs,
+                                                            v.raw, v.rawLen, rec));
+        }
+        const vescmon::Sel &sel = vescMonitor.sel(i);
+        if (sel.replies != selSeen[i])
+        {
+            selSeen[i] = sel.replies;
+            sdstore::addRecord(rec, sdlog::encodeValues(sel.lastMs, static_cast<uint8_t>(i), true, sel.latencyMs,
+                                                        sel.raw, sel.rawLen, rec));
+        }
+        // VSTATUS: the CAN status frames as last received.
+        static alldata::Interval statusClock[2];
+        if (statusClock[i].due(now, r.vescStatusMs))
+        {
+            const VescStatus &st = measuredMotors[i];
+            sdlog::VescFrames f;
+            f.ms = now;
+            f.side = static_cast<uint8_t>(i);
+            for (int k = 0; k < VESC_STATUS_TYPES; ++k)
+                f.age[k] = alldata::age8(st.typeFrames[k] != 0, now, st.typeMs[k]);
+            memcpy(f.raw, st.raw, sizeof(f.raw));
+            sdstore::addRecord(rec, sdlog::encodeVescFrames(f, rec));
+        }
+    }
+
+    // TEENSY.
+    static alldata::Interval teensyClock;
+    if (teensyClock.due(now, r.teensyMs))
+    {
+        sdlog::Teensy t;
+        t.ms = now;
+        t.loops = allLogStats.loops;
+        t.loopMaxUs = allLogStats.loopMaxUs;
+        t.ctrlMinMs = allLogStats.ctrlMinMs == ~0u ? 0 : allLogStats.ctrlMinMs;
+        t.ctrlMaxMs = allLogStats.ctrlMaxMs;
+        allLogStats.loops = allLogStats.loopMaxUs = allLogStats.ctrlMaxMs = 0;
+        allLogStats.ctrlMinMs = ~0u;
+        t.cpuC = tempmonGetTemp();
+        t.canRx = sysStats.canRx;
+        t.canTxFail = vescTxFailures();
+        const uint32_t ecr = FLEXCAN1_ECR; // read-only error counters
+        t.tec = static_cast<uint8_t>(ecr & 0xFF);
+        t.rec = static_cast<uint8_t>((ecr >> 8) & 0xFF);
+        t.speedKnobRaw = static_cast<uint16_t>(speedKnob.lastRaw());
+        t.profileKnobRaw = static_cast<uint16_t>(profileKnob.lastRaw());
+        const auto knob = [](const knobs::RotarySwitch &k) {
+            return static_cast<uint8_t>((k.position() & 0x0F) | (k.settled() ? 0x10 : 0) | (k.faulted() ? 0x20 : 0));
+        };
+        t.speedKnob = knob(speedKnob);
+        t.profileKnob = knob(profileKnob);
+        for (int l = 0; l < btnguard::Lines; ++l)
+            t.buttons |= static_cast<uint8_t>((digitalReadFast(buttonPins[l]) == LOW ? 1 : 0) << l);
+        t.selected = static_cast<uint8_t>(modeState.selected());
+        t.pendingProfile = static_cast<uint8_t>(pendingProfile + 1);
+        t.activeProfile = static_cast<uint8_t>(activeProfile + 1);
+        t.battery = batteryVolts();
+        t.userWeight = static_cast<uint16_t>(constrain(leanMode.getUserWeightEstimate(), 0, 65535));
+        const auto &link = telemetry::Telemetry::link();
+        t.btBytes = link.bytes;
+        t.btDroppedLines = link.droppedLines;
+        t.regenA = regenControl.target();
+        t.flags = (leanMode.isSeated() ? sdlog::TnSeated : 0) | (safetyBrake ? sdlog::TnSafetyBrake : 0) |
+                  (benchRoutine.active() ? sdlog::TnBench : 0) | (sdstore::dumpActive() ? sdlog::TnBtDump : 0) |
+                  (quiet ? sdlog::TnQuiet : 0) | (vescJobActive() ? sdlog::TnVescJob : 0);
+        sdstore::addRecord(rec, sdlog::encodeTeensy(t, rec));
+    }
+}
+
 // The SD card log, every loop (sd_log.h). A sample of what is already in RAM
 // goes into the log's buffer about 50 times a second; then the card layer gets
 // its turn, with what the chair is doing (sdlog::quietMoment: when the laptop
@@ -2205,8 +2474,10 @@ static void updateSdLog()
     const VescStatus &l = measuredMotors[0], &r = measuredMotors[1];
     const mode current = modeState.current();
     static sdlog::SampleClock clock;
+    bool sampled = false;
     if (SD_LOG_ENABLED && clock.due(now, l.rpmFrames, r.rpmFrames))
     {
+        sampled = true;
         sdlog::Sample s;
         s.ms = now;
         s.mode = static_cast<uint8_t>(current);
@@ -2269,6 +2540,8 @@ static void updateSdLog()
     m.freshR = fresh(r);
     m.rpmL = wheelRPM(0);
     m.rpmR = wheelRPM(1);
+    if (SD_LOG_ENABLED)
+        logAllData(now, sdlog::quietMoment(m), sampled);
     sdstore::service(now, m);
 }
 
@@ -2313,6 +2586,8 @@ void loop()
     loopStartUs += loopUs;
     sysStats.loopMaxUs = max(sysStats.loopMaxUs, loopUs);
     ++sysStats.loops;
+    allLogStats.loopMaxUs = max(allLogStats.loopMaxUs, loopUs);
+    ++allLogStats.loops;
 
     updateKnobs();
     updateModeInputs();
@@ -2387,6 +2662,7 @@ void loop()
         // IMU polls for the slip log: 50 Hz per VESC in LEAN, 5 Hz otherwise.
         vescMonitor.enableImu(VESC_IMU_SLIP_LOG);
         vescMonitor.setImuFast(modeState.current() == LEAN);
+        vescMonitor.setLog(allDataMonitorConfig()); // all-data log extras (alldata.h); log only
         vescMonitor.update(can1, millis(), motors.leftId, motors.rightId, !vescJobActive());
     }
     updateDrive();

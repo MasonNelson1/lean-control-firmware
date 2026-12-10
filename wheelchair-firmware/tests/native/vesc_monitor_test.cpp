@@ -383,11 +383,14 @@ int main()
   // IMU polls is asked only every 2 s (the other keeps its rate), an IMU that is
   // switched off likewise, and a regen read-back still goes out first.
   {
-    const auto imuReply = [](uint8_t id, bool off) {
-      std::vector<uint8_t> b = {VESC_COMM_GET_IMU_DATA, 0x01, 0xF8};
-      const float vals[6] = {0.0f, 0.0f, off ? 0.0f : 1.0f, 0.0f, 0.0f, 0.0f};
-      for (float v : vals)
+    // A VESC answers with the fields its request's mask asked for (accel z = 1 g).
+    const auto imuReply = [](uint8_t id, bool off, uint16_t mask = 0x01F8) {
+      std::vector<uint8_t> b = {VESC_COMM_GET_IMU_DATA, (uint8_t)(mask >> 8), (uint8_t)(mask & 0xFF)};
+      for (int bit = 0; bit < 16; ++bit)
       {
+        if (!(mask & (1u << bit)))
+          continue;
+        const float v = bit == 5 && !off ? 1.0f : 0.0f;
         uint32_t u;
         memcpy(&u, &v, 4);
         for (int s = 24; s >= 0; s -= 8)
@@ -396,9 +399,17 @@ int main()
       b.push_back(id);
       return b;
     };
+    // GET_VALUES_SELECTIVE with every field: the mask, then GET_VALUES's fields.
+    const auto selReply = []() {
+      std::vector<uint8_t> v = valuesReply(0, 1.5f);
+      std::vector<uint8_t> b = {VESC_COMM_GET_VALUES_SELECTIVE, 0x00, 0x3F, 0xFF, 0xFF};
+      b.insert(b.end(), v.begin() + 1, v.end());
+      return b;
+    };
     struct Counts
     {
-      int values[2] = {0, 0}, imu[2] = {0, 0}, other = 0;
+      int values[2] = {0, 0}, imu[2] = {0, 0}, sel[2] = {0, 0}, other = 0;
+      bool imuMaskAll = true, imuMaskYaw = true;
       uint32_t maxValuesGap[2] = {0, 0}, maxImuGap[2] = {0, 0}, otherDelay = 0;
     };
     enum Right { Answers, Silent, Off };
@@ -426,7 +437,9 @@ int main()
           if (comm == VESC_COMM_GET_VALUES)
             mon.onReply(reply(id, valuesReply(0, 0)), t);
           else if (comm == VESC_COMM_GET_IMU_DATA && (id == 2 || right != Silent))
-            mon.onReply(reply(id, imuReply(id, id == 26 && right == Off)), t);
+            mon.onReply(reply(id, imuReply(id, id == 26 && right == Off, (uint16_t)((pending.buf[3] << 8) | pending.buf[4]))), t);
+          else if (comm == VESC_COMM_GET_VALUES_SELECTIVE)
+            assert(mon.onReply(reply(id, selReply()), t)); // the monitor's own: never passed on as a probe reply
           else if (comm == vescprobe::COMM_GET_MCCONF)
             mon.onReply(reply(id, {vescprobe::COMM_GET_MCCONF, 1, 2, 3}), t);
         }
@@ -444,9 +457,16 @@ int main()
             c.maxValuesGap[side] = std::max(c.maxValuesGap[side], t - lastValues[side]);
             lastValues[side] = t;
           }
+          else if (m.buf[2] == VESC_COMM_GET_VALUES_SELECTIVE)
+          {
+            ++c.sel[side];
+            assert(m.len == 7 && m.buf[3] == 0x00 && m.buf[4] == 0x3F && m.buf[5] == 0xFF && m.buf[6] == 0xFF);
+          }
           else if (m.buf[2] == VESC_COMM_GET_IMU_DATA)
           {
             ++c.imu[side];
+            c.imuMaskAll = c.imuMaskAll && m.buf[3] == 0xFF && m.buf[4] == 0xFF;
+            c.imuMaskYaw = c.imuMaskYaw && m.buf[3] == 0x01 && m.buf[4] == 0xF8;
             if (lastImu[side])
               c.maxImuGap[side] = std::max(c.maxImuGap[side], t - lastImu[side]);
             lastImu[side] = t;
@@ -545,6 +565,59 @@ int main()
       mon.enableImu(false);
       const Counts c = simulate(Answers, 21000, 31000, mon);
       assert(c.imu[0] == 0 && c.imu[1] == 0 && c.values[0] >= 49);
+      assert(c.imuMaskYaw && c.sel[0] == 0 && c.sel[1] == 0);
+    }
+
+    // ---- The all-data log (setLog, LogConfig). Riding in LEAN: every IMU poll
+    // asks all 16 fields, 40 polls a second per VESC, but only every second reply
+    // feeds `imu`/`seq` (the yaw estimates): those keep the old 20 Hz. SELECTIVE
+    // polls (5 Hz per VESC) go to sel() only. The fault poll keeps its 200 ms.
+    {
+      vescmon::Monitor mon;
+      mon.enableImu(true);
+      mon.setImuFast(true);
+      vescmon::LogConfig log;
+      log.on = true;
+      mon.setLog(log);
+      const Counts c = simulate(Answers, 20000, 30000, mon);
+      const int want = static_cast<int>(10000 / log.imuFastMs);
+      assert(c.imuMaskAll);
+      assert(c.imu[0] >= want - 5 && c.imu[0] <= want + 1 && c.imu[1] >= want - 5 && c.imu[1] <= want + 1);
+      assert(c.values[0] >= 49 && c.values[0] <= 51 && c.values[1] >= 49 && c.values[1] <= 51);
+      assert(c.maxValuesGap[0] <= 206 && c.maxValuesGap[1] <= 206);
+      assert(c.sel[0] >= 49 && c.sel[0] <= 51 && c.sel[1] >= 49 && c.sel[1] <= 51);
+      for (int i = 0; i < 2; ++i)
+      {
+        const vescmon::ImuSide &m = mon.imu(i);
+        assert(m.bad == 0 && m.replies == static_cast<uint32_t>(c.imu[i]) && m.logSeq == m.replies);
+        const uint32_t fed = static_cast<uint32_t>(10000 / vescmon::IMU_FAST_MS);
+        assert(m.seq >= fed - 3 && m.seq <= fed + 1 && m.seq == (m.replies + 1) / 2);
+        assert(m.logImu.mask == 0xFFFF && m.logImu.acc[2] == 1.0f && m.imu.acc[2] == 1.0f && m.logLatencyMs == 3);
+        assert(mon.sel(i).replies == static_cast<uint32_t>(c.sel[i]) && mon.sel(i).bad == 0 &&
+               mon.sel(i).raw[0] == VESC_COMM_GET_VALUES_SELECTIVE && mon.sel(i).latencyMs == 3);
+        // SELECTIVE never reaches the fault poll's values.
+        assert(mon.side(i).replies == static_cast<uint32_t>(c.values[i]) && mon.side(i).bad == 0);
+        assert(mon.side(i).raw[0] == VESC_COMM_GET_VALUES && mon.side(i).rawLen == VESC_VALUES_FULL_LEN);
+      }
+      printf("all-data log in LEAN: IMU %d + %d polls in 10 s (%lu + %lu fed the yaw estimates), SELECTIVE %d + %d, "
+             "values %d + %d\n",
+             c.imu[0], c.imu[1], (unsigned long)mon.imu(0).seq, (unsigned long)mon.imu(1).seq, c.sel[0], c.sel[1],
+             c.values[0], c.values[1]);
+
+      // DISARM, rolling: 20 Hz per VESC polled, the old 5 Hz fed.
+      mon.setImuFast(false);
+      const uint32_t seq0 = mon.imu(0).seq, rep0 = mon.imu(0).replies;
+      const Counts d = simulate(Answers, 30000, 40000, mon);
+      assert(d.imu[0] >= 195 && d.imu[0] <= 201 && d.sel[0] >= 49);
+      assert(mon.imu(0).seq - seq0 >= 49 && mon.imu(0).seq - seq0 <= 51 && mon.imu(0).replies - rep0 == (uint32_t)d.imu[0]);
+
+      // Parked (quiet): the old idle rate, every reply fed, no SELECTIVE.
+      log.quiet = true;
+      mon.setLog(log);
+      const uint32_t seq1 = mon.imu(1).seq;
+      const Counts q = simulate(Answers, 40000, 50000, mon);
+      assert(q.imu[1] >= 49 && q.imu[1] <= 51 && q.sel[0] == 0 && q.sel[1] == 0 && q.imuMaskAll);
+      assert(mon.imu(1).seq - seq1 == static_cast<uint32_t>(q.imu[1]));
     }
   }
 

@@ -73,6 +73,47 @@ def scenario():
     return records
 
 
+IMU_VALUES = (0.5, -0.25, 3.0, 0.0, 0.0, 1.0, 12.5, -3.0625, 100.0, 0.0, 0.0, 0.0, 0.5, 0.5, -0.5, 0.5)
+
+
+def alldata_scenario():
+    """The all-data records (src/sd_log.h 4-9), as tools/tests/sd_emit.cpp allData() writes them."""
+    records = [enc.text(900, "DBG EVT 900 options A=-1 B=0 C=0 D=0 name=off")]
+    for i in range(200):
+        ms = 1000 + 5 * i
+        records.append(enc.ctrl(
+            ms, mode=0, flags=(i * 37) & 0xFF, typeL=3, typeR=2 if i % 10 == 0 else 3, countL=1, countR=i % 20,
+            cmdL=-581816 + i * 1000, cmdR=7500 if i % 10 == 0 else 1000 * i,
+            speed=((i % 100) - 50) / 100, turn=((i % 40) - 20) / 40,
+            rpm=(i * 0.25, i * 0.25 - 10, i * 0.25 - 1, i * 0.25 - 11, i * 0.5, -i * 0.5),
+            raw=(372 + i, 400 + i, 4095 - i, 380)))
+        if i % 4 == 0:
+            sign = (1 if i % 2 == 0 else -1) * (-1 if i % 8 == 4 else 1)
+            vals = [(k + 1) * 0.125 * sign for k in range(26)]
+            if i % 8 == 0:
+                vals[15] = enc.NAN
+            records.append(enc.internals(ms, vals, flags=i & 0xFF, intent_state=i % 3,
+                                         intent=(0.5, -0.5, 0.25, -0.25, 0.0) if i % 8 else (enc.NAN,) * 5,
+                                         cop_total=1234.0 + i))
+        if i % 2 == 0:
+            records.append(enc.imu(ms + 1, side=(i % 4) // 2, fed=i % 4 == 0, latency=3,
+                                   mask=0x01F8 if i % 8 == 2 else 0xFFFF, values=IMU_VALUES))
+        if i % 10 == 0:
+            reply = bytes([4]) + bytes((j * 7 + i) & 0xFF for j in range(73))
+            records.append(enc.values(ms, 0 if i % 20 == 0 else 1, False, 4, reply))
+            sel = bytes([50, 0x00, 0x3F, 0xFF, 0xFF]) + bytes((j * 3 + i) & 0xFF for j in range(73)) + bytes(6)
+            records.append(enc.values(ms + 2, 1, True, 255, sel))
+        if i % 20 == 0:
+            for side in (0, 1):
+                raw = [bytes((k * 8 + j + side + i) & 0xFF for j in range(8)) for k in range(6)]
+                records.append(enc.vstatus(ms, side, (0, 1, 2, 3, 254, 255), raw))
+            records.append(enc.teensy(ms, loops=70000 + i, loop_max_us=850, ctrl_min=5, ctrl_max=6, cpu_c=48.5,
+                                      can_rx=123456 + i, can_tx_fail=2, tec=1, rec=3, knob_raw=(2048, 100),
+                                      knobs=(0x12, 0x20), buttons=5, selected=2, pending=0, active=2, battery=52.25,
+                                      user_weight=740, bt_bytes=400000, bt_dropped=12, regen=7.5, flags=0x11))
+    return records
+
+
 class Base(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -162,7 +203,7 @@ class DecodeTest(Base):
 
     def test_a_newer_firmwares_record_is_skipped(self):
         records = scenario()
-        unknown = bytes([9, 5]) + b"hello"
+        unknown = bytes([60, 5]) + b"hello"
         log = sd_decode.decode(enc.build(records[:10] + [unknown] + records[10:]))
         self.assertEqual(len(log.samples), 600)
         self.assertEqual(log.bad_records, 0)
@@ -200,6 +241,128 @@ class DecodeTest(Base):
             sys.stdout = stdout
 
 
+class AllDataDecodeTest(unittest.TestCase):
+    """Records 4-9 (src/alldata.h): every field comes back, and each kind gets its CSV."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.log = sd_decode.decode(enc.build(alldata_scenario()))
+
+    def test_counts(self):
+        counts = {k: len(self.log.records(k)) for k in sd_decode.EXTRA}
+        self.assertEqual(counts, {"ctrl": 200, "internals": 50, "imu": 100, "values": 40, "vstatus": 20, "teensy": 10})
+        self.assertEqual(self.log.bad_records, 0)
+        self.assertIn("all-data records: 200 ctrl, 50 internals, 100 imu, 40 values, 20 vstatus, 10 teensy",
+                      sd_decode.summary(self.log))
+
+    def test_ctrl(self):
+        c = self.log.records("ctrl")
+        a = c[13]
+        self.assertEqual((a["time_ms"], a["mode"], a["cmdTypeL"], a["cmdRawL"], a["cmdCountL"]), (1065, "LEAN", "rpm",
+                                                                                                   -568816, 1))
+        self.assertAlmostEqual(a["cmdL"], -568816 / (14.5454 * 4))
+        self.assertEqual((a["cmdTypeR"], a["cmdRawR"], a["cmdCountR"]), ("rpm", 13000, 13))
+        for key, want in (("speed", -0.37), ("turn", -0.175), ("targetL", 3.25), ("targetR", -6.75), ("sentL", 2.25),
+                          ("sentR", -7.75), ("pidL", 6.5), ("pidR", -6.5)):
+            self.assertAlmostEqual(a[key], want, places=4, msg=key)
+        self.assertEqual((a["rawF"], a["rawB"], a["rawL"], a["rawR"]), (385, 413, 4082, 380))
+        flags = (13 * 37) & 0xFF
+        self.assertEqual([a[k] for k in ("guardL", "guardR", "rollingL", "rollingR", "reverseFlip", "seated",
+                                         "safetyBrake", "torque")], [flags >> b & 1 for b in range(8)])
+        brake = c[10]
+        self.assertEqual((brake["cmdTypeR"], brake["cmdR"]), ("brake", 7.5))
+        self.assertEqual(c[19]["cmdCountR"], 15)  # capped
+
+    def test_internals(self):
+        s = self.log.records("internals")
+        a = s[1]  # i = 4: sign -1, intent on
+        for k, (name, scale) in enumerate(sd_decode.INTERNALS_FIELDS):
+            self.assertAlmostEqual(a[name], -(k + 1) * 0.125, delta=0.5 / scale + 1e-9, msg=name)
+        self.assertEqual((a["throwX"], a["throwY"], a["corrX"], a["corrY"], a["held"]), (0.5, -0.5, 0.25, -0.25, 0.0))
+        self.assertEqual((a["intentState"], a["copTotal"], a["bench"], a["calibrating"]), (1, 1238, 0, 0))
+        b = s[0]
+        self.assertTrue(math.isnan(b["sideFwdCut"]) and math.isnan(b["throwX"]))
+        self.assertEqual(b["pidAccL"], 0.1)  # x10: 1.25 counts stored as 1
+
+    def test_imu(self):
+        m = self.log.records("imu")
+        full, part = m[0], m[1]
+        self.assertEqual((full["side"], full["fed"], full["latency_ms"], full["mask"]), ("L", 1, 3, 0xFFFF))
+        for (name, _), want in zip(sd_decode.IMU_FIELDS, IMU_VALUES):
+            self.assertAlmostEqual(full[name], want, places=3, msg=name)
+        self.assertEqual((part["side"], part["fed"], part["mask"]), ("R", 0, 0x01F8))
+        self.assertTrue(all(math.isnan(part[k]) for k in ("roll", "pitch", "yaw", "magX", "q0", "q3")))
+        self.assertEqual((part["accZ"], part["gyroX"], part["gyroY"], part["gyroZ"]), (1.0, 12.5, -3.0625, 100.0))
+
+    def test_values_records_keep_the_reply(self):
+        v = self.log.records("values")
+        self.assertEqual((v[0]["side"], v[0]["source"], v[0]["latency_ms"], v[0]["length"], v[0]["command"]),
+                         ("L", "faultpoll", 4, 74, 4))
+        self.assertEqual((v[1]["side"], v[1]["source"], v[1]["length"], v[1]["command"]), ("R", "selective", 80, 50))
+
+    def test_values_fields_decode_like_the_firmware(self):
+        # A GET_VALUES reply as commands.c (6.06) builds it (see tests/native/vesc_decode_test.cpp).
+        body = struct.pack(">hhiiiihihiiiiiiBiBhhhiiB", 253, -2700, -1234, 567, 89, -4321, -123, -5818, 525, 12345, 101,
+                           654321, 15000, -987654, 987654, 4, 12345678, 2, 301, 302, 303, 1234, -20500, 2)
+        v = sd_decode.parse_values(bytes([4]) + body)
+        for key, want in (("tempFet", 25.3), ("tempMotor", -270.0), ("currentMotor", -12.34), ("currentIn", 5.67),
+                          ("currentD", 0.89), ("currentQ", -43.21), ("duty", -0.123), ("erpm", -5818), ("vin", 52.5),
+                          ("ah", 1.2345), ("ahCharged", 0.0101), ("wh", 65.4321), ("whCharged", 1.5),
+                          ("tach", -987654), ("tachAbs", 987654), ("fault", 4), ("pidPos", 12.345678),
+                          ("controllerId", 2), ("tempMos1", 30.1), ("tempMos2", 30.2), ("tempMos3", 30.3),
+                          ("vd", 1.234), ("vq", -20.5), ("status", 2)):
+            self.assertAlmostEqual(v[key], want, places=4, msg=key)
+        self.assertEqual(v["faultName"], "ABS_OVER_CURRENT")
+        self.assertAlmostEqual(v["wheelRpm"], -5818 / (14.5454 * 4))
+        # SELECTIVE with only temp_fet (bit 0), erpm (bit 7) and fault (bit 15).
+        sel = bytes([50]) + struct.pack(">I", 1 | 1 << 7 | 1 << 15) + struct.pack(">hiB", 250, 1000, 0)
+        self.assertEqual(sd_decode.parse_values(sel), {"tempFet": 25.0, "erpm": 1000.0, "fault": 0,
+                                                        "wheelRpm": 1000 / (14.5454 * 4), "faultName": "NONE"})
+        # An older firmware's short reply stops where its bytes do.
+        short = sd_decode.parse_values(bytes([4]) + body[:53])
+        self.assertIn("fault", short)
+        self.assertNotIn("pidPos", short)
+
+    def test_vstatus(self):
+        s = self.log.records("vstatus")
+        a = s[0]
+        self.assertEqual((a["side"], a["age1"], a["age5"], a["age6"]), ("L", 0, 254, 255))
+        self.assertEqual(a["erpm"], 0x00010203)
+        self.assertAlmostEqual(a["current"], 0x0405 / 10)
+        self.assertEqual(a["tach"], 0x20212223)
+        self.assertTrue(math.isnan(a["adc1"]) and math.isnan(a["ppm"]))  # STATUS_6 never received
+        self.assertEqual(s[1]["side"], "R")
+
+    def test_teensy(self):
+        t = self.log.records("teensy")[0]
+        for key, want in (("loops", 65535), ("loopMaxUs", 850), ("ctrlMinMs", 5), ("ctrlMaxMs", 6), ("cpuC", 48.5),
+                          ("canRx", 123456), ("canTxFail", 2), ("tec", 1), ("rec", 3), ("speedKnobRaw", 2048),
+                          ("speedKnob", 3), ("speedKnobSettled", 1), ("profileKnob", 1), ("profileKnobFault", 1),
+                          ("btnLean", 1), ("btnRemote", 0), ("btnDisarm", 1), ("selected", "DISARM"),
+                          ("activeProfile", 2), ("battery", 52.25), ("userWeight", 740), ("btBytes", 400000),
+                          ("btDroppedLines", 12), ("regenA", 7.5), ("seated", 1), ("quiet", 1), ("bench", 0)):
+            self.assertEqual(t[key], want, msg=key)
+
+    def test_one_csv_per_kind(self):
+        tmp = tempfile.mkdtemp()
+        try:
+            sd_decode.write_csv(self.log, os.path.join(tmp, "LEAN0009.csv"))
+            for kind, rows in (("ctrl", 200), ("internals", 50), ("imu", 100), ("values", 40), ("vstatus", 20),
+                               ("teensy", 10)):
+                with open(os.path.join(tmp, f"LEAN0009.{kind}.csv")) as f:
+                    lines = f.read().splitlines()
+                self.assertEqual(len(lines), rows + 1, kind)
+            with open(os.path.join(tmp, "LEAN0009.values.csv")) as f:
+                head = f.readline().strip().split(",")
+            self.assertEqual(head[:6], ["time_ms", "side", "source", "latency_ms", "length", "command"])
+            self.assertIn("currentQ", head)
+            # A log without them writes none.
+            sd_decode.write_csv(sd_decode.decode(enc.build(scenario())), os.path.join(tmp, "OLD.csv"))
+            self.assertEqual(sorted(n for n in os.listdir(tmp) if n.startswith("OLD")), ["OLD.csv"])
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+
 @unittest.skipUnless(shutil.which(CXX[0]), "needs g++ (or $CXX) to build the firmware emitter")
 class FirmwareFormatTest(Base):
     @classmethod
@@ -220,6 +383,14 @@ class FirmwareFormatTest(Base):
         self.assertEqual(len(emitted), len(self.data))
         for sector in range(len(emitted) // 512):
             self.assertEqual(emitted[sector * 512:(sector + 1) * 512], self.data[sector * 512:(sector + 1) * 512],
+                             f"sector {sector} differs")
+
+    def test_the_alldata_records_too(self):
+        emitted = self.emit(0, "alldata")
+        want = enc.build(alldata_scenario())
+        self.assertEqual(len(emitted), len(want))
+        for sector in range(len(emitted) // 512):
+            self.assertEqual(emitted[sector * 512:(sector + 1) * 512], want[sector * 512:(sector + 1) * 512],
                              f"sector {sector} differs")
 
     def test_a_full_buffer_drops_the_oldest_and_says_so(self):

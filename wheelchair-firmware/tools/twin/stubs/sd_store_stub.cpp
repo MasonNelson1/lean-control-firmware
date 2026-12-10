@@ -5,6 +5,9 @@ namespace sdstore
 void begin(uint32_t, bool) {}
 void add(const sdlog::Sample &) {}
 void addLine(const char *, size_t) {}
+void addRecord(const uint8_t *, size_t) {}
+void setRichText(bool) {}
+bool dumpActive() { return false; }
 void service(uint32_t, const sdlog::Motion &) {}
 int btCommand(uint8_t, const uint8_t *, size_t, uint8_t *, size_t) { return -1; }
 size_t statusLine(char *out, size_t size, uint32_t)

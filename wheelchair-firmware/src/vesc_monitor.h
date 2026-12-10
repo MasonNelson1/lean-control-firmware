@@ -73,6 +73,32 @@ constexpr uint8_t IMU_MISS_LIMIT = 3;
 // regen read-backs behind it; 30 ms is about ten times the normal reply time.
 constexpr uint32_t IMU_REPLY_WAIT_MS = 30;
 
+// ---- All-data ride log (2026-12-09, LOG ONLY; main.cpp turns it on with setLog) ----
+// Off (the default) the monitor is exactly as before. On:
+//  - every IMU poll asks for all 16 fields (roll, pitch, yaw, accel, gyro, mag,
+//    quaternion: 68-byte reply, 10 FILL frames instead of 4);
+//  - the IMU is polled LogConfig::imuFastMs / imuIdleMs apart instead of
+//    IMU_FAST_MS / IMU_IDLE_MS. Only every (old interval / new interval)-th poll
+//    feeds ImuSide::imu / seq / lastMs, which the yaw estimates read (main.cpp
+//    updateGyroYaw -> turn lean compensation, Option C, Option D): those keep the
+//    old cadence. Every reply lands in logImu / logSeq for the log;
+//  - COMM_GET_VALUES_SELECTIVE with every field is asked LogConfig::selectiveMs
+//    apart, alternating VESCs, between the fault polls. Its replies go only to
+//    Sel (below), never to Side: the fault code, voltage and freshness that the
+//    regen limit and the bench read still come from the fault poll alone;
+//  - quiet (DISARM and still, sdlog::quietMoment): the IMU goes back to its old
+//    idle rate and no SELECTIVE polls, so the log is small while the laptop pulls it.
+// Both extras go after the fault poll, a regen read-back and a probe, as the IMU
+// poll always has. Bus load at the default rates: main.cpp ALL-DATA LOG.
+struct LogConfig
+{
+  bool on = false;
+  bool quiet = false;
+  uint32_t imuFastMs = 25;    // with setImuFast(true); IMU_FAST_MS must be a multiple of it
+  uint32_t imuIdleMs = 50;    // otherwise; IMU_IDLE_MS must be a multiple of it
+  uint32_t selectiveMs = 100; // 0 = no SELECTIVE polls
+};
+
 // The latest IMU reply per VESC and its poll counters.
 struct ImuSide
 {
@@ -85,6 +111,14 @@ struct ImuSide
   bool off = false;    // the last reply was all zeros: the IMU is switched off
   bool started = false;
   uint32_t slotMs = 0; // when the latest poll was due (the next is one interval later)
+  // All-data log: every reply, whether or not it fed `imu` above.
+  VescImu logImu{};
+  uint32_t logMs = 0, logSeq = 0;
+  uint8_t logLatencyMs = 255; // request to reply (255 = unknown or longer)
+  bool logFed = true;         // that reply also became `imu`
+  uint32_t slotCount = 0;     // polls at the current ratio (every ratio-th feeds `imu`)
+  uint32_t ratio = 1;
+  bool pendingFeeds = true;   // the poll in flight feeds `imu`
 };
 
 struct Side
@@ -99,6 +133,19 @@ struct Side
   uint8_t lastFault = 0;  // most recent non-zero fault code (0 = none seen since boot)
   uint32_t lastFaultMs = 0;
   uint32_t latencyMaxMs = 0; // slowest reply since the last DBG VVAL
+  // All-data log: the latest reply's bytes as received (command byte first).
+  uint8_t raw[80] = {};
+  uint8_t rawLen = 0;
+  uint8_t latencyMs = 255;
+};
+
+// All-data log: the latest COMM_GET_VALUES_SELECTIVE reply per VESC. Log only.
+struct Sel
+{
+  uint8_t raw[80] = {};
+  uint8_t rawLen = 0;
+  uint8_t latencyMs = 255;
+  uint32_t lastMs = 0, asked = 0, replies = 0, bad = 0;
 };
 
 class Monitor
@@ -125,11 +172,14 @@ public:
   void enableImu(bool on) { imuEnabled_ = on; }
   // true: IMU_FAST_MS per VESC (main.cpp: in LEAN), false: IMU_IDLE_MS.
   void setImuFast(bool fast) { imuFast_ = fast; }
+  // The all-data log's extras (LogConfig above). Call every loop; cheap.
+  void setLog(const LogConfig &c) { log_ = c; }
 
   // True while a reply we asked for may still be arriving.
   bool busy(uint32_t now) const
   {
-    return outstanding_ && now - askedMs_ < (outstandingImu_ ? IMU_REPLY_WAIT_MS : REPLY_WAIT_MS);
+    return outstanding_ &&
+           now - askedMs_ < ((outstandingImu_ || outstandingSel_) ? IMU_REPLY_WAIT_MS : REPLY_WAIT_MS);
   }
 
   // Call every loop. allowed = false (applier active) sends nothing.
@@ -164,6 +214,23 @@ public:
       send(bus, ids_[next_], VESC_COMM_GET_VALUES, now, next_);
       return;
     }
+    // All-data log: the values, every field, from one VESC at a time. Never
+    // before the fault poll; its replies go only to sel_ (see LogConfig).
+    if (log_.on && !log_.quiet && log_.selectiveMs && now - lastSelMs_ >= log_.selectiveMs)
+    {
+      lastSelMs_ = now;
+      selNext_ ^= 1;
+      ++sel_[selNext_].asked;
+      const uint32_t all = VESC_VALUES_SELECTIVE_ALL;
+      const uint8_t mask[4] = {(uint8_t)(all >> 24), (uint8_t)(all >> 16), (uint8_t)(all >> 8), (uint8_t)all};
+      vescprobe::askWith(bus, ids_[selNext_], VESC_COMM_GET_VALUES_SELECTIVE, mask, 4);
+      outstanding_ = true;
+      outstandingSide_ = selNext_;
+      outstandingImu_ = false;
+      outstandingSel_ = true;
+      askedMs_ = now;
+      return;
+    }
     // Last in line: after a regen read-back, a probe and the fault poll, so an
     // IMU poll only ever uses a slot nothing else wanted.
     if (!imuEnabled_)
@@ -172,21 +239,40 @@ public:
     {
       const int i = (imuNext_ + k) & 1; // the VESC not asked last time goes first
       ImuSide &m = imu_[i];
-      const uint32_t interval =
-          (m.off || m.misses >= IMU_MISS_LIMIT) ? IMU_SLOW_MS : imuFast_ ? IMU_FAST_MS : IMU_IDLE_MS;
+      const bool slow = m.off || m.misses >= IMU_MISS_LIMIT;
+      // `base` is the interval the yaw estimates are fed at (as before the
+      // all-data log); `interval` the one polled at.
+      const uint32_t base = slow ? IMU_SLOW_MS : imuFast_ ? IMU_FAST_MS : IMU_IDLE_MS;
+      uint32_t interval = base;
+      if (log_.on && !log_.quiet && !slow)
+      {
+        const uint32_t want = imuFast_ ? log_.imuFastMs : log_.imuIdleMs;
+        if (want > 0 && want < base && base % want == 0)
+          interval = want;
+      }
+      const uint32_t ratio = base / interval;
+      if (ratio != m.ratio)
+      {
+        m.ratio = ratio;
+        m.slotCount = 0; // the next poll feeds the estimates
+      }
       if (m.started && now - m.slotMs < interval)
         continue;
       // A poll that went out a little late (another reply was in the way) keeps
       // its rhythm, so the rate holds; one that is far behind starts over.
       m.slotMs = (m.started && now - m.slotMs < 2 * interval) ? m.slotMs + interval : now;
       m.started = true;
+      m.pendingFeeds = m.slotCount % ratio == 0;
+      ++m.slotCount;
       imuNext_ = i;
       ++m.asked;
-      const uint8_t mask[2] = {(uint8_t)(VESC_IMU_MASK_YAW_RATE >> 8), (uint8_t)(VESC_IMU_MASK_YAW_RATE & 0xFF)};
+      const uint16_t fields = log_.on ? 0xFFFF : VESC_IMU_MASK_YAW_RATE;
+      const uint8_t mask[2] = {(uint8_t)(fields >> 8), (uint8_t)(fields & 0xFF)};
       vescprobe::askWith(bus, ids_[i], VESC_COMM_GET_IMU_DATA, mask, 2);
       outstanding_ = true;
       outstandingSide_ = i;
       outstandingImu_ = true;
+      outstandingSel_ = false;
       askedMs_ = now;
       return;
     }
@@ -208,8 +294,32 @@ public:
         chargeLost();
       return false;
     }
+    // The request-to-reply time of the poll this reply answers, for the log.
+    const auto latency = [&](bool kindMatches) -> uint8_t {
+      if (!waited || !kindMatches || side != outstandingSide_)
+        return 255;
+      const uint32_t ms = now - askedMs_;
+      return ms > 254 ? 254 : (uint8_t)ms;
+    };
+    if (r.data[0] == VESC_COMM_GET_VALUES_SELECTIVE)
+    {
+      // All-data log only (LogConfig). A late one, like a late IMU reply below.
+      const uint8_t lat = latency(outstandingSel_);
+      if (waited && !outstandingSel_)
+        outstanding_ = true;
+      if (side < 0)
+        return true;
+      Sel &s = sel_[side];
+      s.rawLen = (uint8_t)(r.len < sizeof(s.raw) ? r.len : sizeof(s.raw));
+      memcpy(s.raw, r.data, s.rawLen);
+      s.latencyMs = lat;
+      s.lastMs = now;
+      ++s.replies;
+      return true;
+    }
     if (r.data[0] == VESC_COMM_GET_IMU_DATA)
     {
+      const uint8_t lat = latency(outstandingImu_);
       // An IMU reply that turns up after its 30 ms wait ran out, while another
       // GET is already in flight: that one's reply is still on its way.
       if (waited && !outstandingImu_)
@@ -228,11 +338,19 @@ public:
       m.misses = 0;
       m.off = v.acc[0] == 0.0f && v.acc[1] == 0.0f && v.acc[2] == 0.0f && v.gyro[0] == 0.0f && v.gyro[1] == 0.0f &&
               v.gyro[2] == 0.0f;
-      m.imu = v;
-      m.have = true;
-      m.lastMs = now;
+      m.logImu = v;
+      m.logMs = now;
+      m.logLatencyMs = lat;
+      m.logFed = m.pendingFeeds;
+      ++m.logSeq;
       ++m.replies;
-      ++m.seq;
+      if (m.pendingFeeds)
+      {
+        m.imu = v;
+        m.have = true;
+        m.lastMs = now;
+        ++m.seq;
+      }
       return true;
     }
     if (r.data[0] != VESC_COMM_GET_VALUES)
@@ -240,12 +358,16 @@ public:
     if (side < 0)
       return true;
     Side &s = sides_[side];
+    const uint8_t lat = latency(!outstandingImu_ && !outstandingSel_);
     VescValues v;
     if (!vescDecodeValues(r.data, r.len, v))
     {
       ++s.bad;
       return true;
     }
+    s.rawLen = (uint8_t)(r.len < sizeof(s.raw) ? r.len : sizeof(s.raw));
+    memcpy(s.raw, r.data, s.rawLen);
+    s.latencyMs = lat;
     if (waited && side == outstandingSide_ && now - askedMs_ > s.latencyMaxMs)
       s.latencyMaxMs = now - askedMs_;
     const uint8_t previous = s.have ? s.values.fault : 0;
@@ -283,6 +405,7 @@ public:
 
   const Side &side(int i) const { return sides_[i]; }
   const ImuSide &imu(int i) const { return imu_[i]; }
+  const Sel &sel(int i) const { return sel_[i]; }
 
   // DBG VVAL: the latest values reply (side = L or R). Averages (imot, iin, iD, iQ, vD, vQ) are
   // means since the previous poll of that VESC. n = asked/replies/lost.
@@ -318,6 +441,7 @@ private:
     outstanding_ = true;
     outstandingSide_ = side;
     outstandingImu_ = false;
+    outstandingSel_ = false;
     askedMs_ = now;
   }
 
@@ -326,7 +450,9 @@ private:
   {
     if (outstandingSide_ < 0)
       return;
-    if (outstandingImu_)
+    if (outstandingSel_)
+      ++sel_[outstandingSide_].bad;
+    else if (outstandingImu_)
     {
       ImuSide &m = imu_[outstandingSide_];
       ++m.bad;
@@ -360,8 +486,13 @@ private:
   bool outstanding_ = false;
   int outstandingSide_ = -1;    // -1 = a probe GET
   bool outstandingImu_ = false; // the outstanding poll is GET_IMU_DATA (else GET_VALUES or a probe)
+  bool outstandingSel_ = false; // ...GET_VALUES_SELECTIVE (all-data log)
   bool imuEnabled_ = false, imuFast_ = false;
   ImuSide imu_[2];
+  LogConfig log_;
+  Sel sel_[2];
+  int selNext_ = 1; // the first SELECTIVE poll goes to the left VESC
+  uint32_t lastSelMs_ = 0;
   int imuNext_ = 1; // the first IMU poll goes to the left VESC
   uint32_t askedMs_ = 0;
   bool probePending_ = false;

@@ -33,6 +33,12 @@ void begin(uint32_t buildStamp, bool enabled);
 void add(const sdlog::Sample &sample);
 // A telemetry text line (telemetry::Telemetry::setSink); kept if sdlog::keepLine() says so.
 void addLine(const char *line, size_t length);
+// The all-data log (alldata.h): any whole record (type, length, payload) into the
+// RAM buffer; the text lines kept with keepLine(rich); and whether a Bluetooth
+// dump is running (the records 4-9 pause then).
+void addRecord(const uint8_t *record, size_t size);
+void setRichText(bool rich);
+bool dumpActive();
 // Every loop pass. Never waits for the card.
 void service(uint32_t nowMs, const sdlog::Motion &motion);
 // The once-a-second line:

@@ -37,9 +37,50 @@ inline uint32_t &vescTxFailures()
   return failures;
 }
 
+// The last wheel command frame sent to each VESC, for the all-data ride log
+// (main.cpp logAllData). LOG ONLY: written here, read by the log, never by
+// anything that decides a command. Every SET_DUTY / SET_CURRENT /
+// SET_CURRENT_BRAKE / SET_ERPM goes through vescSend, so this is what the wheels
+// were actually told, after every guard, brake and clamp.
+struct VescCommandTap
+{
+  uint8_t id = 0;     // VESC id (0 = slot unused)
+  uint8_t type = 0;   // CAN packet type (VESC_SET_*)
+  int32_t value = 0;  // the int32 payload as sent
+  uint32_t count = 0; // commands to this id since boot
+};
+constexpr int VESC_COMMAND_TAPS = 4;
+inline VescCommandTap *vescCommandTaps()
+{
+  static VescCommandTap taps[VESC_COMMAND_TAPS];
+  return taps;
+}
+inline void vescTapCommand(uint8_t id, uint8_t type, int32_t value)
+{
+  VescCommandTap *taps = vescCommandTaps();
+  for (int i = 0; i < VESC_COMMAND_TAPS; ++i)
+    if (taps[i].id == id || taps[i].id == 0)
+    {
+      taps[i].id = id;
+      taps[i].type = type;
+      taps[i].value = value;
+      ++taps[i].count;
+      return;
+    }
+}
+inline const VescCommandTap *vescCommandTap(uint8_t id)
+{
+  const VescCommandTap *taps = vescCommandTaps();
+  for (int i = 0; i < VESC_COMMAND_TAPS; ++i)
+    if (taps[i].id == id)
+      return &taps[i];
+  return nullptr;
+}
+
 // One command frame: int32 payload, big-endian.
 inline void vescSend(VescBus &bus, uint8_t id, uint8_t type, int32_t value)
 {
+  vescTapCommand(id, type, value);
   CAN_message_t m;
   m.id = id | ((uint32_t)type << 8);
   m.flags.extended = 1;

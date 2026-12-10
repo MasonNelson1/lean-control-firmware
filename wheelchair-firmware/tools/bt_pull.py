@@ -293,11 +293,12 @@ def payload_of(sector):
 
 
 def last_ms(sector, default=0):
-    """The chair time of the last record in a sector (samples and text lines carry one)."""
+    """The chair time of the last record in a sector (every record but DROP starts with one)."""
     p, at, ms = payload_of(sector), 0, default
+    timed = (sd_decode.REC_SAMPLE, sd_decode.REC_TEXT, *(rec for rec, _, _ in sd_decode.EXTRA.values()))
     while at + 2 <= len(p) and p[at] != 0:
         kind, length = p[at], p[at + 1]
-        if kind in (sd_decode.REC_SAMPLE, sd_decode.REC_TEXT) and length >= 4 and at + 6 <= len(p):
+        if kind in timed and length >= 4 and at + 6 <= len(p):
             ms = struct.unpack_from("<I", p, at + 2)[0]
         at += 2 + length
     return ms

@@ -115,11 +115,26 @@ int main()
   assert(!vescDecodeStatus(VESC_STATUS, s1.b.data(), 7, v, 2000));
   assert(!vescDecodeStatus(VESC_STATUS_4, s4.b.data(), 7, v, 2000));
   assert(!vescDecodeStatus(VESC_STATUS_5, s5.b.data(), 5, v, 2000));
-  assert(!vescDecodeStatus(58, s1.b.data(), 8, v, 2000)); // STATUS_6 (ADC/PPM): not decoded
+  assert(!vescDecodeStatus(VESC_STATUS_6, s1.b.data(), 7, v, 2000));
   assert(!vescDecodeStatus(3, s1.b.data(), 8, v, 2000));  // SET_RPM echoed by another node
   assert(v.frames == before.frames && v.lastMs == before.lastMs && v.erpm == before.erpm &&
          v.mosfetTempC == before.mosfetTempC && v.tachometer == before.tachometer &&
          memcmp(v.typeFrames, before.typeFrames, sizeof v.typeFrames) == 0);
+  // Each type's payload is kept as received (the all-data log), zero padded.
+  assert(memcmp(v.raw[0], s1.b.data(), 8) == 0 && memcmp(v.raw[1], s2.b.data(), 8) == 0);
+  assert(memcmp(v.raw[4], s5.b.data(), 6) == 0 && v.raw[4][6] == 0 && v.raw[4][7] == 0);
+
+  // STATUS_6 (ADC1-3, PPM): decoded for the log, but it never makes a VESC count
+  // as talking (frames / lastMs are what vescFresh and the regen limit read).
+  Buf s6;
+  s6.i16(1234);  // ADC1 1.234 V
+  s6.i16(-50);   // ADC2 -0.05 V
+  s6.i16(3300);  // ADC3 3.3 V
+  s6.i16(-1000); // PPM -1
+  assert(vescDecodeStatus(VESC_STATUS_6, s6.b.data(), 8, v, 2500));
+  assert(near(v.adc[0], 1.234f) && near(v.adc[1], -0.05f) && near(v.adc[2], 3.3f) && near(v.ppm, -1.0f));
+  assert(v.typeFrames[5] == 1 && v.typeMs[5] == 2500 && memcmp(v.raw[5], s6.b.data(), 8) == 0);
+  assert(v.frames == before.frames && v.lastMs == before.lastMs);
 
   // Peaks keep the largest magnitude, signed, until cleared.
   VescStatus p{};

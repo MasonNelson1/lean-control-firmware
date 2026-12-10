@@ -447,14 +447,41 @@ def job_pull():
     return ("applied" if code == 0 else "failed"), (lines[-1] if lines else "no output")
 
 
-def job_bt_pull():
-    """The ride log kept in the chair's RAM, over Bluetooth through the tap (tools/bt_pull.py, src/bt_log.h):
-    what is new since the last pull, into logs/sd like Pull SD."""
+# Pull ride (BT): this long around each mark, note and Send (Charles 2026-12-09: "only pull the sections we care
+# about"; the whole RAM log takes minutes over the radio).
+BT_BEFORE_MS, BT_AFTER_MS = 10000, 5000
+
+
+def bt_windows():
+    """Chair-time windows [(from_ms, to_ms)] around the team's marks, notes and Sends since the last Pull ride
+    (BT) that brought a file. Ones from before the chair's last power-on (chair_ms above its clock now) are left
+    out: that RAM log is gone."""
+    with W.lock:
+        events = list(W.events)
+        now_ms = W.chair_ms
+    since = 0
+    for e in events:
+        if e["kind"] == "result" and e["text"].startswith("Pull ride (BT)") and \
+                e["data"].get("status") in ("applied", "partial"):
+            since = e["id"]
+    return [(e["chair_ms"] - BT_BEFORE_MS, e["chair_ms"] + BT_AFTER_MS) for e in events
+            if e["id"] > since and e["who"] == "human" and e["kind"] in ("mark", "note", "send")
+            and e.get("chair_ms") is not None and (now_ms is None or e["chair_ms"] <= now_ms)]
+
+
+def job_bt_pull(everything=False):
+    """The ride log kept in the chair's RAM, over Bluetooth through the tap (tools/bt_pull.py, src/bt_log.h),
+    into logs/sd like Pull SD: the marked windows (merged where they overlap), the last 30 s if nothing was
+    marked, or everything. A pull cut short still keeps what came (status partial)."""
     if time.time() - W.live_at > 3:
-        return "failed", "no Bluetooth data: press Connect BT first (chair on, in DISARM, standing still)"
+        return "failed", "no Bluetooth data: press Connect BT first (chair on, in DISARM)"
     tool = os.path.join(TOOLS, "bt_pull.py")  # beside this page: WORK may predate it
-    code, lines = stream([PY, "-X", "utf8", tool, "--dir", SD_DIR], ROOT)
-    return ("applied" if code == 0 else "failed"), (lines[-1] if lines else "no output")
+    args = ["--all"] if everything else [f"--window={a}:{b}" for a, b in bt_windows()]
+    if not args:
+        job_line("Nothing marked since the last pull: the last 30 s")
+    code, lines = stream([PY, "-X", "utf8", tool, "--dir", SD_DIR, *args], ROOT)
+    status = "applied" if code == 0 else "partial" if code == 3 else "failed"
+    return status, (lines[-1] if lines else "no output")
 
 
 def job_tap():
@@ -960,8 +987,10 @@ def human(b):
         W.add("human", "pull", text="Pull the SD card over USB")
         return dict(ok=run_job("Pull SD card", job_pull))
     if k == "btpull":
-        W.add("human", "btpull", text="Pull the ride log over Bluetooth")
-        return dict(ok=run_job("Pull ride (BT)", job_bt_pull))
+        everything = bool(b.get("all"))
+        W.add("human", "btpull", text="Pull the whole ride log over Bluetooth" if everything else
+              "Pull the marked moments of the ride log over Bluetooth")
+        return dict(ok=run_job("Pull ride (BT)", lambda: job_bt_pull(everything)))
     if k == "tap":
         W.add("human", "tap", text="Connect Bluetooth live data")
         return dict(ok=run_job("Connect Bluetooth", job_tap))

@@ -47,6 +47,11 @@ def sectors(recs, first_seq=1):
     return out
 
 
+def first_ms(sector):
+    p = sector[12:12 + struct.unpack_from("<H", sector, 2)[0]]
+    return struct.unpack_from("<I", p, 2)[0]
+
+
 class FakeChair:
     """The firmware's side: INFO / DUMP / STOP replies as COBS frames, sectors as
     BTL lines among telemetry. Damage is injected per sequence number, once."""
@@ -57,8 +62,11 @@ class FakeChair:
         self.out = bytearray()
         self.drop_once, self.corrupt_once, self.cut_once = set(), set(), set()
         self.overwrite_after_first_dump = 0
-        self.dumps, self.sent = [], 0
+        self.clip_end_once = False   # the radio eats the END line; telemetry carries on after it
+        self.die_after_dumps = None  # the link drops after this many dumps
+        self.dumps, self.sent, self.finds = [], 0, []
         self.inbuf = bytearray()
+        self.chatter = False
 
     @property
     def oldest(self):
@@ -70,6 +78,8 @@ class FakeChair:
 
     # transport API
     def send(self, data):
+        if self.die_after_dumps is not None and len(self.dumps) >= self.die_after_dumps:
+            raise ConnectionResetError("the link went down")
         self.inbuf += data
         while 0 in self.inbuf:
             i = self.inbuf.index(0)
@@ -81,6 +91,8 @@ class FakeChair:
             self.handle(req[2], req[3], req[4:-2])
 
     def recv(self, timeout):
+        if self.chatter and not self.out:
+            self.out += b"0,1,2,3,live telemetry after the dump\n"
         n = min(len(self.out), 1500)  # in pieces, so lines and frames split across reads
         data, self.out = bytes(self.out[:n]), self.out[n:]
         return data
@@ -99,6 +111,16 @@ class FakeChair:
                        struct.pack("<6I", STAMP, self.now_ms, self.oldest, self.next, 16000, 0))
         elif command == 0x52:
             self.reply(seq, command, b"\x00")
+        elif command == 0x53:  # FIND: the newest sector whose first record is at or before ms
+            (ms,) = struct.unpack("<I", body)
+            self.finds.append(ms)
+            held = sorted(self.store)
+            at = held[0]
+            for q in held:
+                if first_ms(self.store[q]) <= ms:
+                    at = q
+            self.reply(seq, command, struct.pack("<6I", at, first_ms(self.store[at]), self.oldest, self.next,
+                                                 first_ms(self.store[held[0]]), first_ms(self.store[held[-1]])))
         elif command == 0x51:
             start, count = struct.unpack("<IH", body)
             if self.kind == 0 or not self.quiet:
@@ -111,6 +133,7 @@ class FakeChair:
             self.dumps.append((start, end - start))
             self.out += b"0,1,2,3,a telemetry row that slipped in\n"
             sent, at = 0, start
+            self.chatter = False
             if at < self.oldest:
                 last = min(self.oldest, end) - 1
                 self.out += f"BTL GONE {at} {last}\n".encode()
@@ -129,7 +152,12 @@ class FakeChair:
                     self.out += line
                 sent += 1
                 at += 1
-            self.out += f"BTL END {start} {sent} done\n".encode()
+            if self.clip_end_once:
+                self.clip_end_once = False
+                self.out += f"BTL END {start}".encode()[:10]  # clipped, no newline
+                self.chatter = True
+            else:
+                self.out += f"BTL END {start} {sent} done\n".encode()
             self.sent += sent
             if self.overwrite_after_first_dump and len(self.dumps) == 1:
                 for s in list(self.store)[:self.overwrite_after_first_dump]:
@@ -147,8 +175,8 @@ class BtPullTest(unittest.TestCase):
         bt_pull.SILENCE = 0.05
         bt_pull.say = lambda text: None
 
-    def pull(self, chair, everything=False, minute=0):
-        return bt_pull.pull(bt_pull.Chair(chair, timeout=0.2), self.dir, everything,
+    def pull(self, chair, everything=False, minute=0, windows=None, last_s=30.0):
+        return bt_pull.pull(bt_pull.Chair(chair, timeout=0.2), self.dir, windows, last_s, everything,
                             now=dt.datetime(2026, 12, 9, 15, minute))
 
     def decoded(self, path):
@@ -160,49 +188,77 @@ class BtPullTest(unittest.TestCase):
         chair.drop_once = {3, 4, 5, 90, 200}
         chair.corrupt_once = {7, 150}
         chair.cut_once = {60}
-        path, text = self.pull(chair)
-        self.assertTrue(os.path.exists(path) and os.path.exists(path[:-4] + ".tap.csv") and
-                        os.path.exists(path[:-4] + ".csv"))
+        path, text, complete = self.pull(chair, everything=True)
+        self.assertTrue(complete and os.path.exists(path[:-4] + ".tap.csv") and os.path.exists(path[:-4] + ".csv"))
         log, items = self.decoded(path)
         want = sd_decode.decode(enc.build(self.recs, number=0))
-        self.assertEqual([i for i in items], [i for i in want.items])
+        self.assertEqual(items, want.items)
         self.assertEqual(log.header["stamp"], f"{STAMP:08x}")
-        self.assertTrue(log.texts[0][1].startswith("BT PULL stamp=efa27256 sectors=1-"))
+        self.assertTrue(log.texts[0][1].startswith("BT PULL stamp=efa27256"))
         self.assertGreater(len(chair.dumps), 1)
-        self.assertNotIn("lost", text)
+        self.assertNotIn("missing", text)
         # The re-asks covered only the damaged places and their small surroundings.
         self.assertLess(chair.sent, len(self.store) + 60)
 
-    def test_a_second_pull_brings_only_what_is_new_and_a_new_boot_brings_all(self):
+    def test_only_the_marked_windows_are_fetched(self):
+        chair = FakeChair(self.store, now_ms=62000)
+        # Two overlapping marks (merged), one apart, one long overwritten.
+        windows = [(10000, 15000), (13000, 18000), (40000, 45000), (-500000, -480000)]
+        path, text, complete = self.pull(chair, windows=windows)
+        log, items = self.decoded(path)
+        samples = [i[1]["time_ms"] for i in items if i[0] == "sample"]
+        self.assertTrue(all(9000 <= t <= 19000 or 39000 <= t <= 46000 for t in samples))
+        for edge in (10000, 18000, 40000, 45000):
+            self.assertTrue(any(abs(t - edge) <= 20 for t in samples), edge)  # the whole window is there
+        texts = [t for _, t in log.texts]
+        self.assertEqual(sum(t.startswith("BT SKIP") for t in texts), 1)
+        self.assertEqual(sum(t.startswith("BT WINDOW") for t in texts), 4)
+        self.assertTrue(any("not on the chair" in t for t in texts))
+        self.assertLess(chair.sent, len(self.store) / 2)
+        self.assertIn("sectors", text)
+        self.assertTrue(complete)
+
+    def test_no_marks_means_the_last_30_seconds(self):
+        chair = FakeChair(self.store, now_ms=61000)
+        path, _, _ = self.pull(chair)
+        _, items = self.decoded(path)
+        samples = [i[1]["time_ms"] for i in items if i[0] == "sample"]
+        self.assertLess(abs(samples[0] - 31000), 400)
+        self.assertEqual(samples[-1], 1000 + 20 * 2999)
+
+    def test_a_clipped_end_line_with_telemetry_after_it_does_not_hang_the_pull(self):
         chair = FakeChair(self.store)
-        self.pull(chair)
-        more = records(1000 + 20 * 3000, 500)
-        chair.store.update(sectors(more, first_seq=chair.next))
-        chair.now_ms += 10000
-        chair.dumps.clear()
-        path, _ = self.pull(chair, minute=1)
-        self.assertEqual(chair.dumps[0][1], 1)  # the last sector of the last pull, to check it is the same boot
-        log, items = self.decoded(path)
-        self.assertEqual(items, sd_decode.decode(enc.build(more, number=0)).items)
-        self.assertEqual(self.pull(chair, minute=2), (None, "nothing new since the last pull"))
-        # A new power-on: the numbers start again and the old last sector is different.
-        reboot = FakeChair(sectors(records(5, 4000)), now_ms=900000)
-        path, _ = self.pull(reboot, minute=3)
-        self.assertEqual(reboot.dumps[1][0], 1)  # dumps[0] was the check that failed
-        log, items = self.decoded(path)
-        self.assertEqual(len(items), 4000)
+        chair.clip_end_once = True
+        chair.drop_once = {3}
+        started = dt.datetime.now()
+        path, _, complete = self.pull(chair, everything=True)
+        self.assertTrue(complete)
+        self.assertLess((dt.datetime.now() - started).total_seconds(), 10)
+
+    def test_a_link_that_drops_still_leaves_a_file_with_what_came(self):
+        chair = FakeChair(self.store)
+        chair.drop_once = {10, 11, 300}
+        chair.die_after_dumps = 1  # the re-ask for 10-11 never goes out
+        path, text, complete = self.pull(chair, everything=True)
+        self.assertFalse(complete)
+        self.assertIn("cut short", text)
+        log = sd_decode.read(path)
+        gaps = [t for _, t in log.texts if t.startswith("BT GAP")]
+        self.assertTrue(gaps and gaps[0].startswith("BT GAP sectors 10-11"))
+        self.assertIn("CUT SHORT", log.texts[0][1])
 
     def test_sectors_overwritten_during_the_pull_leave_a_marked_gap(self):
         chair = FakeChair(self.store)
         chair.drop_once = {2, 3}
         chair.overwrite_after_first_dump = 5  # 1..5 go before they can be asked for again
-        path, text = self.pull(chair)
-        self.assertIn("2 lost to overwrite", text)
+        path, text, complete = self.pull(chair, everything=True)
+        self.assertIn("2 missing", text)
+        self.assertFalse(complete)
         log = sd_decode.read(path)
         gaps = [t for _, t in log.texts if t.startswith("BT GAP")]
-        self.assertEqual(gaps, ["BT GAP sectors 2-3 (2 x 496 bytes) were overwritten on the chair before they could "
-                                "be pulled"])
-        self.assertEqual(log.sectors, len(self.store))  # the note, the data, one gap note in place of 2 and 3
+        self.assertEqual(len(gaps), 1)
+        self.assertTrue(gaps[0].startswith("BT GAP sectors 2-3 (2 x 496 bytes) did not arrive"))
+        self.assertEqual(log.sectors, len(self.store) + 1)  # 2 notes, the data, one gap note in place of 2 and 3
 
     def test_refusals(self):
         with self.assertRaisesRegex(bt_pull.PullError, "DISARM"):

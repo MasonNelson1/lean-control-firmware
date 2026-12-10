@@ -695,7 +695,7 @@ void forwardReply(uint32_t nowMs, const sdlog::Motion &motion)
 
 // ---------------------------------------------------------------- loop()'s side of the Bluetooth ride log
 btlog::Dump dump;
-bool quietNow = false; // the last service() pass's sdlog::mayTransfer
+bool quietNow = false; // the last service() pass's btlog::mayDump
 char dumpLine[btlog::LineMax];
 alignas(4) uint8_t dumpSector[sdlog::SectorSize];
 
@@ -894,7 +894,7 @@ void service(uint32_t nowMs, const sdlog::Motion &motion)
     if (!started)
         return;
     quiet.store(sdlog::quietMoment(motion));
-    quietNow = sdlog::mayTransfer(motion);
+    quietNow = btlog::mayDump(motion);
     pollCommands(nowMs, motion);
     forwardReply(nowMs, motion);
     dumpService(nowMs);
@@ -986,6 +986,24 @@ int btCommand(uint8_t command, const uint8_t *body, size_t size, uint8_t *out, s
         const bool ok = r == btlog::DumpResult::Started;
         return static_cast<int>(btlog::dumpReply(r, ok ? dump.from() : from, ok ? dump.end() : from,
                                                  oldest, next, out));
+    }
+    if (command == btlog::CmdFind)
+    {
+        if (size != 4)
+            return -1;
+        const uint32_t ms = sdlog::get32(body);
+        uint32_t seq, seqMs = 0, oldestMs = 0, newestMs = 0;
+        {
+            IrqLock lock; // about ten peeks of a few bytes
+            seq = btlog::findSector(store, ms);
+            if (store.held())
+            {
+                btlog::firstMs(store.peek(seq), seqMs);
+                btlog::firstMs(store.peek(store.oldest()), oldestMs);
+                btlog::firstMs(store.peek(store.next() - 1), newestMs);
+            }
+        }
+        return static_cast<int>(btlog::findReply(seq, seqMs, oldest, next, oldestMs, newestMs, out));
     }
     if (command == btlog::CmdStop)
     {

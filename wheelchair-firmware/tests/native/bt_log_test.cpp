@@ -424,6 +424,63 @@ static void replies()
     });
 }
 
+static void finding()
+{
+    test("a dump may run in DISARM whether the wheels turn or not, never in a bench run or another mode", [] {
+        sdlog::Motion m;
+        m.disarmed = true;
+        m.freshL = m.freshR = true;
+        m.rpmL = 8.0f; // nudged (2026-12-09: this aborted a pull)
+        CHECK(mayDump(m));
+        m.benchActive = true;
+        CHECK(!mayDump(m));
+        m.benchActive = false;
+        m.disarmed = false;
+        CHECK(!mayDump(m));
+    });
+    test("FIND: the sector holding a chair time, by binary search over the store", [] {
+        std::vector<uint8_t> mem(16 * SectorSize);
+        SectorStore s;
+        s.attach(mem.data(), mem.size());
+        CHECK(findSector(s, 5000) == 1); // empty: next()
+        // 40 sectors, each starting at 1000 + 100 * (seq - 1) ms, a DROP-only one at 30.
+        for (uint32_t seq = 1; seq <= 40; ++seq)
+        {
+            std::vector<uint8_t> sector(SectorSize);
+            uint8_t *p = sector.data() + sdlog::SectorHeaderSize;
+            size_t used = 0;
+            if (seq == 30)
+            {
+                p[0] = sdlog::RecDrop;
+                p[1] = 8;
+                used = 10;
+            }
+            else
+            {
+                sdlog::Sample smp;
+                smp.ms = 1000 + 100 * (seq - 1);
+                used = sdlog::encodeSample(smp, p);
+                const auto t = textRecord(50, 't');
+                memcpy(p + used, t.data(), t.size());
+                used += t.size();
+            }
+            sdlog::sealDataSector(sector.data(), used, RamFileNumber, seq);
+            s.push(sector.data());
+        }
+        CHECK(s.oldest() == 25 && s.next() == 41);
+        uint32_t ms = 0;
+        CHECK(firstMs(s.peek(25), ms) && ms == 3400 && !firstMs(s.peek(30), ms));
+        CHECK(findSector(s, 3400) == 25 && findSector(s, 3499) == 25 && findSector(s, 3500) == 26);
+        CHECK(findSector(s, 100) == 25);    // before everything held: the oldest
+        CHECK(findSector(s, 99999) == 40);  // after: the newest
+        CHECK(findSector(s, 4250) == 33);
+        const uint32_t at = findSector(s, 3950); // around the DROP-only sector
+        CHECK(at == 29 || at == 30);
+        uint8_t out[ReplyMax];
+        CHECK(findReply(33, 4200, 25, 41, 3400, 4900, out) == 24 && sdlog::get32(out + 20) == 4900);
+    });
+}
+
 int main()
 {
     store();
@@ -433,6 +490,7 @@ int main()
     lines();
     dumps();
     replies();
+    finding();
     std::cout << passed << " passed, " << failed << " failed\n";
     return failed ? 1 : 0;
 }

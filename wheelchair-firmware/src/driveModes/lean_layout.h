@@ -209,6 +209,38 @@ namespace lean
         const float side = std::fmax(0.0f, std::fabs(sideIn) - sideDeadzoneIn);
         return std::fmin(forwardBeyondIn, coupling * side * w);
     }
+    // Per-manoeuvre latch on top of sideForwardSuppression (drive_constants.h
+    // SIDE_FWD_HOLD_DECAY_IN_PER_S, 2026-12-09 ride 5). heldIn > 0 = latched:
+    // the inches of side lean past the start being held. It latches when a side
+    // lean past the start begins at or below crawlRpm of rolling, then ignores
+    // the chair's speed (no feedback through the fade), follows the side lean up
+    // at once and down no faster than decayInPerS, so a CoP that swings through
+    // the middle (x 3 -> 0.35 in in 0.2 s at y 3 in, ride 5) does not let the
+    // whole forward reading through for a tick. It unlatches once the hold has
+    // decayed to 0, i.e. the side lean is back under the start. Unlatched (a side
+    // lean that began rolling faster than crawl): exactly sideForwardSuppression.
+    struct SideForwardLatch
+    {
+        float heldIn = 0.0f;
+    };
+    inline float sideForwardSuppressionLatched(SideForwardLatch &latch, float forwardBeyondIn, float sideIn,
+                                               float sideDeadzoneIn, float coupling, float rollingRpm, float crawlRpm,
+                                               float dtS, float decayInPerS)
+    {
+        if (!(coupling > 0.0f) || !(crawlRpm > 0.0f) || !(rollingRpm == rollingRpm) || !(sideIn == sideIn))
+        {
+            latch.heldIn = 0.0f;
+            return 0.0f;
+        }
+        const float side = std::fmax(0.0f, std::fabs(sideIn) - sideDeadzoneIn);
+        if (latch.heldIn > 0.0f)
+            latch.heldIn = std::fmax(side, latch.heldIn - std::fmax(0.0f, decayInPerS * dtS));
+        else if (side > 0.0f && std::fabs(rollingRpm) <= crawlRpm)
+            latch.heldIn = side;
+        if (latch.heldIn > 0.0f)
+            return forwardBeyondIn > 0.0f ? std::fmin(forwardBeyondIn, coupling * latch.heldIn) : 0.0f;
+        return sideForwardSuppression(forwardBeyondIn, sideIn, sideDeadzoneIn, coupling, rollingRpm, crawlRpm);
+    }
     constexpr float CornerReverseEngage = -0.15f;     // flip reverse turning below this speed
     constexpr float CornerReverseRelease = -0.02f;    // un-flip only above this speed...
     constexpr float CornerReverseReleaseTurn = 0.15f; // ...and with |turn| below this

@@ -296,6 +296,18 @@ constexpr float SIDE_FWD_COUPLING_IN_PER_IN = 1.75f;
 // straight forward lean wanders sideways too (the E9 forward hold in
 // tests/native/lean_intent_test.cpp moves x by 0.49 in), and must stay as it is.
 constexpr float SIDE_FWD_SIDE_START_IN = 0.75f;
+// Per-spin latch of the suppression above (lean_layout.h
+// sideForwardSuppressionLatched). Ride 5 of 2026-12-09 (19:15:56-19:16:17): a
+// slight forward lean on the right 180 lurched. Mostly NOT the speed fade: at
+// under 15 RPM, with the suppression fully on, x swung 3.0 -> 0.35 in within
+// 0.2 s while y read 2-3.5 in, the cut fell with x and the speed ask hit 1.0
+// six times (19:16:00.8, 02.4, 03.1, 03.8, 12.3, 15.9). The fade did matter in
+// spins begun while still rolling 30-68 RPM (19:15:56.6: ask 0.67 at 40 RPM),
+// which stay rolling carves and are unchanged. Latched, the chair speed is
+// ignored and the held side lean falls no faster than this, so a full lean
+// (~2.25 in past the start) lets go over ~0.75 s. Higher = the arc widens
+// sooner when the side lean eases. Must be > 0 (0 never unlatches).
+constexpr float SIDE_FWD_HOLD_DECAY_IN_PER_S = 3.0f;
 // Pivot lead limit without edges (lean_wheel_targets.h balancePivot, 2026-12-08).
 //  - BALANCE_FADE 10 RPM: the smaller of the two opposite wheel targets at which
 //    the lead limit is fully on. A real 180 asks 50-60 RPM each way, so it is

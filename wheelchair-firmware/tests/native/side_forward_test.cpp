@@ -89,6 +89,65 @@ int main()
     assert(lean::sideForwardSuppression(2.0f, 2.25f, S, K, 0.0f, 0.0f) == 0.0f);
     assert(lean::sideForwardSuppression(2.0f, 2.25f, S, K, NAN, Crawl) == 0.0f);
 
+    // Latched per manoeuvre (sideForwardSuppressionLatched, 2026-12-09 ride 5).
+    {
+        constexpr float D = common::SIDE_FWD_HOLD_DECAY_IN_PER_S, Dt = 0.005f;
+        static_assert(D > 0.0f, "0 never unlatches");
+        auto step = [&](lean::SideForwardLatch &l, float fwd, float x, float rpm) {
+            return lean::sideForwardSuppressionLatched(l, fwd, x, S, K, rpm, Crawl, Dt, D);
+        };
+        // The loop case: a spin latched at standstill stays fully suppressed as
+        // the chair's middle speeds up past 2 x crawl.
+        lean::SideForwardLatch l;
+        assert(step(l, 2.5f, 2.25f, 0.0f) == std::fmin(2.5f, K * (2.25f - S)));
+        for (float rpm : {Crawl, 1.5f * Crawl, 2.0f * Crawl, 69.0f, -40.0f})
+            assert(step(l, 2.5f, 2.25f, rpm) == std::fmin(2.5f, K * (2.25f - S)));
+        // The CoP swings through the middle (ride 5: x 3 -> 0.35 in in 0.2 s):
+        // the cut falls no faster than D, so 0.1 s later most of it is still there.
+        float cut = 0.0f;
+        for (int i = 0; i < 20; ++i)
+            cut = step(l, 3.0f, 0.35f, 30.0f);
+        assert(std::fabs(cut - K * (2.25f - S - D * 20 * Dt)) < 1e-3f);
+        // Release on the side lean's return: it decays to nothing, then unlatches;
+        // the same lean now rolling at 2 x crawl is a carve (no cut).
+        for (int i = 0; i < 400; ++i)
+            cut = step(l, 3.0f, 0.35f, 30.0f);
+        assert(cut == 0.0f && l.heldIn == 0.0f);
+        assert(step(l, 2.5f, 2.25f, 2.0f * Crawl) == 0.0f && l.heldIn == 0.0f);
+        // A deliberate forward lean beyond the cut still passes through.
+        lean::SideForwardLatch d;
+        const float big = 2.7f + Reach.forward;
+        assert(big - step(d, big, 2.25f, 0.0f) > 2.0f);
+        // Back lean while latched: untouched, but the latch holds.
+        assert(step(d, -1.0f, 2.25f, 50.0f) == 0.0f && d.heldIn > 0.0f);
+    }
+    // A rolling carve never latches: the same as the unlatched function.
+    for (float rolling : {1.01f * Crawl, 22.0f, 2.0f * Crawl, 60.0f, -45.0f})
+    {
+        lean::SideForwardLatch l;
+        for (float x : {1.0f, 2.25f, 3.0f, 0.3f})
+        {
+            assert(lean::sideForwardSuppressionLatched(l, 2.5f, x, S, K, rolling, Crawl, 0.005f, 3.0f) ==
+                   lean::sideForwardSuppression(2.5f, x, S, K, rolling, Crawl));
+            assert(l.heldIn == 0.0f);
+        }
+    }
+    // No side lean: never latches, never cuts, at any speed; off with coupling 0 or NaN.
+    for (float rolling : {0.0f, 10.0f, 60.0f})
+    {
+        lean::SideForwardLatch l;
+        assert(lean::sideForwardSuppressionLatched(l, 2.5f, 0.0f, S, K, rolling, Crawl, 0.005f, 3.0f) == 0.0f);
+        assert(lean::sideForwardSuppressionLatched(l, 2.5f, 0.7f, S, K, rolling, Crawl, 0.005f, 3.0f) == 0.0f);
+        assert(l.heldIn == 0.0f);
+    }
+    {
+        lean::SideForwardLatch l;
+        lean::sideForwardSuppressionLatched(l, 2.5f, 2.25f, S, K, 0.0f, Crawl, 0.005f, 3.0f);
+        assert(lean::sideForwardSuppressionLatched(l, 2.5f, 2.25f, S, 0.0f, 0.0f, Crawl, 0.005f, 3.0f) == 0.0f);
+        assert(l.heldIn == 0.0f);
+        assert(lean::sideForwardSuppressionLatched(l, 2.5f, 2.25f, S, K, NAN, Crawl, 0.005f, 3.0f) == 0.0f);
+    }
+
     std::puts("side_forward: all passed");
     return 0;
 }

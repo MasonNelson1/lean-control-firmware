@@ -48,7 +48,7 @@ enum class Profile : uint8_t
     Lite,
     Full,
 };
-constexpr Profile PROFILE = Profile::Full;
+constexpr Profile PROFILE = Profile::Lite; // 2026-12-09: no card, no PSRAM; Full holds only ~20 s of RAM log. Set Full once a card or PSRAM is in.
 
 struct Rates
 {

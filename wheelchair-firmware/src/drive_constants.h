@@ -202,6 +202,13 @@ constexpr float LEAN_FORWARD_KD_SAVED = 0.5f;
 constexpr float LEAN_FORWARD_JERK_SAVED = 2500.0f;
 constexpr float LAUNCH_COMP_MAX_ACCEL = 4.0f;    // m/s^2, like brakecomp::MaxBelievedDecel
 constexpr float LAUNCH_COMP_MAX_SHIFT_IN = 1.0f; // never more than half the forward reach
+// Reverse braking lean compensation (brake_lean_comp.h reverseShiftFor; Mason
+// 2026-12-09: backing up then stopping lurched him and the motors jumped and
+// jittered, his body thrown back read as "keep reversing"). Its gain is the
+// "Braking lean compensation" setting (97) times this; no new setting, the
+// tuning store is full. 1.0 = the same rider-specific value as forward braking,
+// 0 = off (the forward shift is untouched either way). Knob builds scale it.
+constexpr float REVERSE_BRAKE_COMP_SCALE = 1.0f;
 constexpr float LEAN_PIVOT_RPM = 52.0f;
 // How much of the measured rolling speed a turn may keep when the rider is not
 // leaning forward (lean_wheel_targets.h). 0.8: the forward command sits a fifth
@@ -233,7 +240,9 @@ constexpr float LEAN_PIVOT_SIDE_FULL = 1.0f; // 0.85 while it was a mode; the wh
 // "Not reversing like it should." So a pivot has its own spin speed and its own
 // rate limit; both are only reached as the command goes over to a pivot
 // (Wheels::pivot), so no other turning sees them. First values, not ridden.
-constexpr float LEAN_PIVOT_SPIN_DEFAULT_RPM = 62.0f;
+// 70 with Option A off (2026-12-09): 180s on the spot were a touch slow, median
+// 206 deg/s; 70 aims at about 230. Rung builds keep 62.
+constexpr float LEAN_PIVOT_SPIN_DEFAULT_RPM = OPTION_A_OFF ? 70.0f : 62.0f;
 // Pivot drift (lean_wheel_targets.h, 2026-12-05 15:25). First values, not ridden.
 //  - OFFSET 0.1 in: where "neither forward nor back" sits, a touch forward of
 //    the calibrated neutral, so a neutral 180 backs off slightly, not creeps in.
@@ -267,6 +276,26 @@ constexpr float PIVOT_DRIFT_GAIN_DEFAULT_RPM_IN = OPTION_A_RUNG >= 2 ? 10.0f : 2
 constexpr float PIVOT_LEAD_LIMIT_DEFAULT_RPM = OPTION_A_OFF ? 20.0f : OPTION_A_RUNG >= 2 ? 30.0f : 10.0f;
 constexpr float LEAN_PIVOT_RATE_DEFAULT_RPM_S = 300.0f;
 constexpr float LEAN_PIVOT_FADE_RPM = 25.0f;
+// Side lean eats the forward reading at low speed (lean_layout.h
+// sideForwardSuppression; LeanDriveMode.cpp). Ride 4 of 2026-12-09 (18:52-18:57):
+// 180s from standstill to the RIGHT swung wide, LEFT pivoted. Leaning right, Mason
+// (upper body only) read ~2.7 in forward of neutral vs 0.2 in left spins; speed
+// command 0.041-0.046 vs 0.009-0.027; the asked middle +19 RPM vs +10 at the
+// spin start, and balancePivot never holds a wheel below the asked middle, so
+// the pivot point moved forward. Per inch of |side| CoP offset past
+// SIDE_FWD_SIDE_START_IN this many inches come off the forward offset (never
+// below the neutral zone's forward edge; a back lean is untouched): a full side
+// lean (~2.25 in, 1.5 past the start) removes ~2.6 in, so the
+// side-lean artifact pivots at the centre while a deliberate big forward lean
+// still widens the arc. Full below the crawl pivot speed (setting 127), fading
+// to nothing at twice it, so rolling carves are unchanged. Symmetric on purpose:
+// we don't yet know if the right-side forward reading is the rider or the
+// sensors. 0 = off.
+constexpr float SIDE_FWD_COUPLING_IN_PER_IN = 1.75f;
+// Side lean (inches of CoP x from neutral) below which nothing is suppressed: a
+// straight forward lean wanders sideways too (the E9 forward hold in
+// tests/native/lean_intent_test.cpp moves x by 0.49 in), and must stay as it is.
+constexpr float SIDE_FWD_SIDE_START_IN = 0.75f;
 // Pivot lead limit without edges (lean_wheel_targets.h balancePivot, 2026-12-08).
 //  - BALANCE_FADE 10 RPM: the smaller of the two opposite wheel targets at which
 //    the lead limit is fully on. A real 180 asks 50-60 RPM each way, so it is

@@ -312,7 +312,12 @@ namespace settings
                                        // 45 with the continuous rule of 14:50 (lean_wheel_targets.h): the whole asked turn
                                        // is allowed up to 1.4 m/s. Above about 1.6 m/s the turn asked is smaller
                                        // than the forward part anyway, so nothing changes there.
-                                       45.0f, 0.0f, common::LEAN_PIVOT_HOLD_MAX_RPM);
+                                       // 15 with Option A off (2026-12-09): at 45 the pivot logic engaged
+                                       // while rolling at 33-53 RPM and turned circles into polygons: the
+                                       // inner wheel flipped backward, the lead limit cut the outer wheel,
+                                       // the rider was thrown, about every 1.3 s. 15 keeps it to crawling.
+                                       // Rung builds keep 45.
+                                       common::OPTION_A_OFF ? 15.0f : 45.0f, 0.0f, common::LEAN_PIVOT_HOLD_MAX_RPM);
     ConfigField<float> pivotSpinSpeed(registry(), 128,
                                       {lean, "Pivot spin speed",
                                        "Each wheel's speed in a spin at full side lean and low speed. 52 = no extra. "

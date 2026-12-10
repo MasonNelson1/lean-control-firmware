@@ -55,7 +55,11 @@ public:
     // sample taken per tick, dt / (tau + dt); 1 = no filter, and then the
     // commands are untouched. clearLeanFilter() when LEAN is not driving.
     void setLeanFilterAlpha(float alpha) { leanFilterAlpha = alpha; }
-    void clearLeanFilter() { filteredSpeed = filteredTurn = sideForward = 0.0f; }
+    void clearLeanFilter()
+    {
+        filteredSpeed = filteredTurn = sideForward = 0.0f;
+        sideForwardLatch = {};
+    }
     // The control tick's length, for the side-lean forward smoothing.
     void setTickSeconds(float seconds) { tickSeconds = seconds; }
     // The chair's rolling speed as a fraction of MAX_SPEED, for the turn
@@ -217,6 +221,7 @@ public:
     float leanFilterAlpha = 1.0f; // 1 = no lean filter (setLeanFilterAlpha)
     float filteredSpeed = 0.0f, filteredTurn = 0.0f;
     float sideForward = 0.0f, tickSeconds = 0.0f; // LEAN_SIDE_FORWARD_*
+    lean::SideForwardLatch sideForwardLatch;      // SIDE_FWD_HOLD_DECAY_IN_PER_S
     float rollingFraction = -1.0f; // |rolling speed| / MAX_SPEED; negative = never set
     bool intentOn = common::LEAN_INTENT_ESTIMATOR;
     intent::Motion intentMotion{};

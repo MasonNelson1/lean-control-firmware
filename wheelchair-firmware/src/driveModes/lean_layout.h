@@ -209,6 +209,75 @@ namespace lean
         const float side = std::fmax(0.0f, std::fabs(sideIn) - sideDeadzoneIn);
         return std::fmin(forwardBeyondIn, coupling * side * w);
     }
+    // Per-manoeuvre latch on top of sideForwardSuppression (drive_constants.h
+    // SIDE_FWD_HOLD_DECAY_IN_PER_S, SIDE_FWD_RELEASE_*, 2026-12-09 ride 5).
+    // heldIn > 0 = latched: the inches of side lean past the start being held.
+    // It latches when a side lean past the start begins at or below crawlRpm of
+    // rolling, then ignores the chair's speed (no feedback through the fade),
+    // follows the side lean up at once and down no faster than decayInPerS, so
+    // a CoP that swings through the middle does not let the whole forward
+    // reading through for a tick. When the side lean is back under the start
+    // (the end of the 180) only a small residual is kept: min(cap, the cut
+    // then), ramping to 0 over releaseS. It soaks up a forward reading up to
+    // the residual (180 then hold still: the chair stays put), gives it back
+    // twice as fast above it, and lets one of twice the residual or more
+    // through untouched at once (180 into a sprint). A side lean past the start
+    // re-latches only at or below crawl. Unlatched (a side lean that began
+    // rolling faster than crawl): exactly sideForwardSuppression.
+    struct SideForwardLatch
+    {
+        float heldIn = 0.0f;        // side lean past the start, latched
+        float residualIn = 0.0f;    // release residual (inches of y), ramping out
+        float releaseInPerS = 0.0f; // its ramp rate
+    };
+    // Cut for a forward reading under a residual r: all of it up to r, then
+    // 2r - y, then nothing from 2r. Continuous, and y - cut never goes down.
+    inline float sideForwardResidualCut(float forwardBeyondIn, float residualIn)
+    {
+        if (!(forwardBeyondIn > 0.0f) || !(residualIn > 0.0f))
+            return 0.0f;
+        if (forwardBeyondIn <= residualIn)
+            return forwardBeyondIn;
+        return std::fmax(0.0f, 2.0f * residualIn - forwardBeyondIn);
+    }
+    inline float sideForwardSuppressionLatched(SideForwardLatch &latch, float forwardBeyondIn, float sideIn,
+                                               float sideDeadzoneIn, float coupling, float rollingRpm, float crawlRpm,
+                                               float dtS, float decayInPerS, float releaseCapIn, float releaseS)
+    {
+        if (!(coupling > 0.0f) || !(crawlRpm > 0.0f) || !(rollingRpm == rollingRpm) || !(sideIn == sideIn))
+        {
+            latch = {};
+            return 0.0f;
+        }
+        const float side = std::fmax(0.0f, std::fabs(sideIn) - sideDeadzoneIn);
+        const float dt = std::fmax(0.0f, dtS);
+        if (latch.heldIn > 0.0f && side > 0.0f)
+            latch.heldIn = std::fmax(side, latch.heldIn - std::fmax(0.0f, decayInPerS) * dt);
+        else if (side > 0.0f && std::fabs(rollingRpm) <= crawlRpm)
+        {
+            latch = {};
+            latch.heldIn = side;
+        }
+        else if (latch.heldIn > 0.0f)
+        {
+            // Side lean back under the start: keep only the capped residual.
+            latch.residualIn = std::fmin(std::fmax(0.0f, releaseCapIn), coupling * latch.heldIn);
+            latch.releaseInPerS = releaseS > 0.0f ? latch.residualIn / releaseS : 0.0f;
+            latch.heldIn = 0.0f;
+            if (!(releaseS > 0.0f))
+                latch.residualIn = 0.0f;
+        }
+        else if (latch.residualIn > 0.0f)
+        {
+            latch.residualIn = std::fmax(0.0f, latch.residualIn - latch.releaseInPerS * dt);
+            if (latch.residualIn == 0.0f)
+                latch.releaseInPerS = 0.0f;
+        }
+        if (latch.heldIn > 0.0f)
+            return forwardBeyondIn > 0.0f ? std::fmin(forwardBeyondIn, coupling * latch.heldIn) : 0.0f;
+        return std::fmax(sideForwardResidualCut(forwardBeyondIn, latch.residualIn),
+                         sideForwardSuppression(forwardBeyondIn, sideIn, sideDeadzoneIn, coupling, rollingRpm, crawlRpm));
+    }
     constexpr float CornerReverseEngage = -0.15f;     // flip reverse turning below this speed
     constexpr float CornerReverseRelease = -0.02f;    // un-flip only above this speed...
     constexpr float CornerReverseReleaseTurn = 0.15f; // ...and with |turn| below this

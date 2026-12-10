@@ -296,6 +296,30 @@ constexpr float SIDE_FWD_COUPLING_IN_PER_IN = 1.75f;
 // straight forward lean wanders sideways too (the E9 forward hold in
 // tests/native/lean_intent_test.cpp moves x by 0.49 in), and must stay as it is.
 constexpr float SIDE_FWD_SIDE_START_IN = 0.75f;
+// Per-spin latch of the suppression above (lean_layout.h
+// sideForwardSuppressionLatched). Ride 5 of 2026-12-09 (19:15:56-19:16:17): a
+// slight forward lean on the right 180 lurched. Mostly NOT the speed fade: at
+// under 15 RPM, with the suppression fully on, x swung 3.0 -> 0.35 in within
+// 0.2 s while y read 2-3.5 in, the cut fell with x and the speed ask hit 1.0
+// six times (19:16:00.8, 02.4, 03.1, 03.8, 12.3, 15.9). The fade did matter in
+// spins begun while still rolling 30-68 RPM (19:15:56.6: ask 0.67 at 40 RPM),
+// which stay rolling carves and are unchanged. Latched, the chair speed is
+// ignored and the held side lean falls no faster than this, so a full lean
+// (~2.25 in past the start) lets go over ~0.75 s. Higher = the arc widens
+// sooner when the side lean eases. Must be > 0.
+constexpr float SIDE_FWD_HOLD_DECAY_IN_PER_S = 3.0f;
+// End of a latched 180 (rider, 19:19 and later): two kinds. (A) 180 then hold
+// still, body ends slightly forward: the chair must not go (the ride 5 lurch,
+// e.g. 19:16:15.84-15.94: x 1.94 -> 0.35 in at y 3.3 in, ask 0.10 -> 1.0).
+// (B) 180 into a sprint: must go at once. Forward reach is 1.48 in, the latched
+// cut up to ~2.6 in, so releasing it slowly would kill sprints. When the side
+// lean returns, only min(CAP, the cut then) is kept, ramping to 0 over
+// RELEASE_S; a forward reading under it is soaked up, one of 2 x CAP or more
+// passes untouched (lean_layout.h sideForwardResidualCut). Spin exits 19:15-
+// 19:21, CoP y from neutral in the first second: holds median 0.1-0.9 in,
+// sprints 1.6-3.0 in, so CAP 0.9 sits between (a sprint at 1.8 in passes whole).
+constexpr float SIDE_FWD_RELEASE_CAP_IN = 0.9f;
+constexpr float SIDE_FWD_RELEASE_S = 0.4f;
 // Pivot lead limit without edges (lean_wheel_targets.h balancePivot, 2026-12-08).
 //  - BALANCE_FADE 10 RPM: the smaller of the two opposite wheel targets at which
 //    the lead limit is fully on. A real 180 asks 50-60 RPM each way, so it is

@@ -251,10 +251,11 @@ MotorTargets LeanDriveMode::getTargetsFromSample()
         // Off until main.cpp has set the rolling speed. The pivot drift sees the
         // suppressed lean too (forwardLeanIn below).
         if (rollingFraction >= 0.0f)
-            steerFrom.y -= lean::sideForwardSuppression(steerFrom.y - zone.yForward, cop.at.x - zone.x0, common::SIDE_FWD_SIDE_START_IN,
-                                                        common::SIDE_FWD_COUPLING_IN_PER_IN,
-                                                        rollingFraction * common::MAX_SPEED * common::LINEAR_TO_RPM,
-                                                        settings::crawlPivotSpeed.get());
+            steerFrom.y -= lean::sideForwardSuppressionLatched(
+                sideForwardLatch, steerFrom.y - zone.yForward, cop.at.x - zone.x0, common::SIDE_FWD_SIDE_START_IN,
+                common::SIDE_FWD_COUPLING_IN_PER_IN, rollingFraction * common::MAX_SPEED * common::LINEAR_TO_RPM,
+                settings::crawlPivotSpeed.get(), tickSeconds > 0.0f ? tickSeconds : 0.005f,
+                common::SIDE_FWD_HOLD_DECAY_IN_PER_S, common::SIDE_FWD_RELEASE_CAP_IN, common::SIDE_FWD_RELEASE_S);
         forwardLeanIn = steerFrom.y - neutral.at.y;
         // Turn lean compensation: only toward the side the rider is leaning.
         steerFrom.x += brakecomp::lateralShiftApplied(lateralLeanShift, cop.at.x - zone.x0);

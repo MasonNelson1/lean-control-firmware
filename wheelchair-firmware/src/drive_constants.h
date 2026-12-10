@@ -240,7 +240,9 @@ constexpr float LEAN_PIVOT_SIDE_FULL = 1.0f; // 0.85 while it was a mode; the wh
 // "Not reversing like it should." So a pivot has its own spin speed and its own
 // rate limit; both are only reached as the command goes over to a pivot
 // (Wheels::pivot), so no other turning sees them. First values, not ridden.
-constexpr float LEAN_PIVOT_SPIN_DEFAULT_RPM = 62.0f;
+// 70 with Option A off (2026-12-09): 180s on the spot were a touch slow, median
+// 206 deg/s; 70 aims at about 230. Rung builds keep 62.
+constexpr float LEAN_PIVOT_SPIN_DEFAULT_RPM = OPTION_A_OFF ? 70.0f : 62.0f;
 // Pivot drift (lean_wheel_targets.h, 2026-12-05 15:25). First values, not ridden.
 //  - OFFSET 0.1 in: where "neither forward nor back" sits, a touch forward of
 //    the calibrated neutral, so a neutral 180 backs off slightly, not creeps in.

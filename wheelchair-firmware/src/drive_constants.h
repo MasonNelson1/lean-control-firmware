@@ -308,10 +308,17 @@ constexpr float SIDE_FWD_SIDE_START_IN = 0.75f;
 // (~2.25 in past the start) lets go over ~0.75 s. Higher = the arc widens
 // sooner when the side lean eases. Must be > 0.
 constexpr float SIDE_FWD_HOLD_DECAY_IN_PER_S = 3.0f;
-// Rider, 19:19: the lurch comes at the END of the turn, finishing still leaning
-// forward (19:16:15.84-15.94: x 1.94 -> 0.35 in at y 3.3 in, ask 0.10 -> 1.0).
-// Once the side lean is back under SIDE_FWD_SIDE_START_IN, the latched cut
-// ramps out linearly over this many seconds instead of at once. 0 = at once.
+// End of a latched 180 (rider, 19:19 and later): two kinds. (A) 180 then hold
+// still, body ends slightly forward: the chair must not go (the ride 5 lurch,
+// e.g. 19:16:15.84-15.94: x 1.94 -> 0.35 in at y 3.3 in, ask 0.10 -> 1.0).
+// (B) 180 into a sprint: must go at once. Forward reach is 1.48 in, the latched
+// cut up to ~2.6 in, so releasing it slowly would kill sprints. When the side
+// lean returns, only min(CAP, the cut then) is kept, ramping to 0 over
+// RELEASE_S; a forward reading under it is soaked up, one of 2 x CAP or more
+// passes untouched (lean_layout.h sideForwardResidualCut). Spin exits 19:15-
+// 19:21, CoP y from neutral in the first second: holds median 0.1-0.9 in,
+// sprints 1.6-3.0 in, so CAP 0.9 sits between (a sprint at 1.8 in passes whole).
+constexpr float SIDE_FWD_RELEASE_CAP_IN = 0.9f;
 constexpr float SIDE_FWD_RELEASE_S = 0.4f;
 // Pivot lead limit without edges (lean_wheel_targets.h balancePivot, 2026-12-08).
 //  - BALANCE_FADE 10 RPM: the smaller of the two opposite wheel targets at which

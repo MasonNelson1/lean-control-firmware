@@ -15,9 +15,10 @@
 // ask, the forward channel is re-seated at the forward wheel's command and the
 // turn channel at zero. The forward wheel then keeps its command and accelerates
 // from it at the normal accel/jerk limits. The backward wheel's command goes
-// forward at once: while it still rolls backward it is sent the guard's floor,
-// and the stop guard (unchanged) holds and brakes it there, as it does today
-// after ~150 ms. Until the wheels catch up each wheel is
+// forward at once: while it still rolls backward it is asked for a small forward
+// speed, so the stop guard (unchanged) holds it at its floor and brakes it with
+// the Reverse brake current. A yaw tether (tether()) keeps the forward wheel from
+// outrunning it. Until the wheels catch up each wheel is
 // clamped to its OWN measured RPM +- the command limit (the pre-11/22 rule, the
 // stricter one) instead of the measured mean, which in a spin sits near zero and
 // would pin the forward wheel. That ends on the first tick neither wheel's clamp
@@ -64,7 +65,36 @@ public:
         if (!(outer >= MinRpm && inner <= -MinRpm && innerMeasured <= -MinRpm))
             return NAN;
         active_ = true;
+        leftOuter_ = leftOuter;
+        tether_ = outer - innerMeasured;
         return outer;
+    }
+
+    // Yaw tether (ride 8, 2026-12-09 20:01-20:14: "spins right, goes straight,
+    // the chair goes way too far right"). With the forward wheel free to
+    // accelerate at once, the backward wheel sat at -16..-23 RPM for 400 ms under
+    // the guard's floor (the chair's rotation dragging it back) and the chair kept
+    // turning 60-130 degrees past the exit (ride 7: 10-40). So while active the
+    // forward channel may not be more than tether RPM above the backward wheel's
+    // MEASURED speed; the tether starts at the difference at the exit and shrinks
+    // at decayRpmS to floorRpm. The forward wheel then brakes with the backward
+    // one until the rotation is gone, and both go together. The tether lets go
+    // once it is at its floor and the backward wheel rolls forward.
+    // forward: this tick's forward channel. Returns the value to re-seat the
+    // forward smoothers at (never below 0), or NAN to leave them.
+    float tether(float forward, float leftMeasured, float rightMeasured, float dt, float decayRpmS, float floorRpm)
+    {
+        if (!active_ || !(tether_ > 0.0f) || !(decayRpmS > 0.0f) || !(dt > 0.0f))
+            return NAN;
+        tether_ = std::fmax(tether_ - decayRpmS * dt, floorRpm);
+        const float innerMeasured = leftOuter_ ? rightMeasured : leftMeasured;
+        if (tether_ <= floorRpm && innerMeasured >= 0.0f)
+        {
+            tether_ = 0.0f; // let go for the rest of this exit
+            return NAN;
+        }
+        const float cap = std::fmax(innerMeasured + tether_, 0.0f);
+        return forward > cap ? cap : NAN;
     }
 
     // While active: clamp each wheel to its own measured RPM +- limit and return
@@ -75,11 +105,15 @@ public:
         if (!active_)
             return false;
         const auto clamp = [limit](float command, float measured) {
-            // A wheel still rolling backward against the forward ask is sent the
-            // guard's own floor: the stop guard holds it there and brakes it
-            // exactly as it does when today's path gets there ~150 ms later.
+            // A wheel still rolling backward against the forward ask is asked for
+            // a small FORWARD speed: the stop guard (unchanged) replaces it with
+            // its backward floor and, the ask being the other way, brakes the
+            // wheel with the Reverse brake current (setting 133, the inside wheel
+            // of a 180). Ride 8 sent the floor itself: only the hold brake
+            // (0.75 A/RPM x ~12 RPM) acted and the chair's rotation dragged the
+            // wheel at -16..-23 RPM for 400 ms.
             if (measured <= -MinRpm && command > -common::STOP_GUARD_FLOOR_RPM)
-                return -common::STOP_GUARD_FLOOR_RPM;
+                return common::STOP_GUARD_FLOOR_RPM;
             return std::fmin(std::fmax(command, measured - limit), measured + limit);
         };
         const float l = clamp(left, leftMeasured);
@@ -95,5 +129,7 @@ public:
 
 private:
     bool active_ = false;
+    bool leftOuter_ = true;
+    float tether_ = 0.0f; // RPM the forward channel may lead the backward wheel by
 };
 } // namespace spinexit

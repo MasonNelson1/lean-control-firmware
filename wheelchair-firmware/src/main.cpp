@@ -361,8 +361,17 @@ static void setMotorPower(MotorTargets targets, float dt, float leanForwardInche
             rightRPMSetpointPID.reseat(reseat);
             turnSmoother.set(0.0f);
         }
-        const float forward = 0.5f * (leftRPMSetpointPID.smoothRPM(forwardTarget, dt, MAX_SPEED, MAX_ACCEL) +
-                                      rightRPMSetpointPID.smoothRPM(forwardTarget, dt, MAX_SPEED, MAX_ACCEL));
+        float forward = 0.5f * (leftRPMSetpointPID.smoothRPM(forwardTarget, dt, MAX_SPEED, MAX_ACCEL) +
+                                rightRPMSetpointPID.smoothRPM(forwardTarget, dt, MAX_SPEED, MAX_ACCEL));
+        // ...but tethered to the backward wheel until the rotation dies (spin_exit.h).
+        const float tethered = spinExit.tether(forward, leftMeasuredRPM, rightMeasuredRPM, dt,
+                                               common::SPIN_EXIT_YAW_DECAY_RPM_S, common::SPIN_EXIT_TETHER_FLOOR_RPM);
+        if (!isnan(tethered))
+        {
+            leftRPMSetpointPID.reseat(tethered);
+            rightRPMSetpointPID.reseat(tethered);
+            forward = tethered;
+        }
         const float turnRate = settings::turnMaxRate.get() +
                                wheels.pivot * fmaxf(settings::pivotTurnRate.get() - settings::turnMaxRate.get(), 0.0f);
         const float turn = turnSmoother.update(0.5f * (wheels.left - wheels.right), dt, millis(),

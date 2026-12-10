@@ -4,6 +4,7 @@
 // smoother, the spin-exit re-seat, the mean / per-wheel clamp, the stop guard.
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <vector>
 
 #include "drive_constants.h"
@@ -38,6 +39,7 @@ struct Sim
 {
     bool fix;
     float turnRate;
+    float decay = common::SPIN_EXIT_YAW_DECAY_RPM_S; // 0 = no yaw tether (dde05d1f)
     RPMSetpointPID pl{leanTuning()}, pr{leanTuning()};
     leantargets::TurnSmoother turn;
     spinexit::SpinExit spin;
@@ -64,8 +66,16 @@ struct Sim
             }
         }
         const float ft = 0.5f * (tl + tr);
-        const float f = 0.5f * (pl.smoothRPM(ft, Dt, DriveConstants::MAX_SPEED, DriveConstants::MAX_ACCEL) +
-                                pr.smoothRPM(ft, Dt, DriveConstants::MAX_SPEED, DriveConstants::MAX_ACCEL));
+        float f = 0.5f * (pl.smoothRPM(ft, Dt, DriveConstants::MAX_SPEED, DriveConstants::MAX_ACCEL) +
+                          pr.smoothRPM(ft, Dt, DriveConstants::MAX_SPEED, DriveConstants::MAX_ACCEL));
+        const float tethered =
+            fix ? spin.tether(f, ml, mr, Dt, decay, common::SPIN_EXIT_TETHER_FLOOR_RPM) : NAN;
+        if (!std::isnan(tethered))
+        {
+            pl.reseat(tethered);
+            pr.reseat(tethered);
+            f = tethered;
+        }
         const float t = turn.update(0.5f * (tl - tr), Dt, ms, common::LEAN_TURN_TAU_S, turnRate);
         float l = f + t, r = f - t;
         const bool perWheel = fix && spin.clampPerWheel(l, r, ml, mr, Diff);
@@ -124,10 +134,82 @@ static std::vector<float> spinExit(Sim &s)
     return out;
 }
 
+// Spin exit with first-order wheels (80 ms) that follow what they are sent:
+// degrees turned after the exit until |yaw| < 20 deg/s, and ms until the mean
+// measured speed reaches 60 RPM.
+struct ExitResult
+{
+    float overshootDeg;
+    int t60Ms;
+};
+static ExitResult plantExit(Sim &s)
+{
+    float ml = 0, mr = 0;
+    for (int i = 0; i < 600; ++i)
+    {
+        s.step(58.0f, -83.0f, ml, mr);
+        ml += (s.sentL - ml) * Dt / 0.08f;
+        mr += (s.sentR - mr) * Dt / 0.08f;
+    }
+    // Track 1.0 m: ride 8 gyro read ~230 deg/s at ~116 RPM wheel difference.
+    const float rpmToMs = 0.0319f, track = 1.0f;
+    ExitResult r{0.0f, -1};
+    bool turning = true;
+    for (int i = 1; i <= 600; ++i)
+    {
+        s.step(116.0f, 116.0f, ml, mr);
+        ml += (s.sentL - ml) * Dt / 0.08f;
+        mr += (s.sentR - mr) * Dt / 0.08f;
+        const float yawDps = (ml - mr) * rpmToMs / track * 57.2958f;
+        if (turning && (yawDps < 20.0f || i * DtMs > 3000))
+            turning = false;
+        if (turning)
+            r.overshootDeg += yawDps * Dt;
+        if (std::getenv("SPIN_TRACE") && i % 5 == 0)
+            std::printf("%4d cmd %6.1f %6.1f sent %6.1f %6.1f meas %6.1f %6.1f yaw %5.0f\n", int(i * DtMs), s.cmdL, s.cmdR,
+                        s.sentL, s.sentR, ml, mr, yawDps);
+        if (r.t60Ms < 0 && 0.5f * (ml + mr) >= 60.0f)
+            r.t60Ms = static_cast<int>(i * DtMs);
+    }
+    return r;
+}
+
 int main()
 {
     {
+        // Yaw tether: much less rotation after the exit than without it, and
+        // still at 60 RPM well before today's (pre-dde05d1f) path.
+        Sim old(false), free(true), tied(true);
+        free.decay = 0.0f;
+        if (const char *sweep = std::getenv("SPIN_SWEEP"))
+            tied.decay = static_cast<float>(std::atof(sweep));
+        const ExitResult o = plantExit(old), f = plantExit(free), t = plantExit(tied);
+        std::printf("plant: old %.1f deg %d ms | no tether %.1f deg %d ms | tether %.1f deg %d ms\n", o.overshootDeg,
+                    o.t60Ms, f.overshootDeg, f.t60Ms, t.overshootDeg, t.t60Ms);
+        check(t.overshootDeg < 0.9f * f.overshootDeg, "tether: less rotation after the exit than the untethered fix");
+        check(t.overshootDeg <= o.overshootDeg, "tether: no more rotation than the old path");
+        check(t.t60Ms > 0 && t.t60Ms < o.t60Ms, "tether: still reaches 60 RPM before the old path");
+    }
+    {
+        // Fixed measured speeds: the forward channel never leads the backward
+        // wheel's measured speed by more than the tether.
         Sim s(true);
+        for (int i = 0; i < 600; ++i)
+            s.step(58.0f, -83.0f, s.cmdL, s.cmdR);
+        const float mr = s.cmdR;
+        float tether = s.cmdL - mr;
+        bool ok = true;
+        for (int i = 0; i < 60; ++i)
+        {
+            s.step(116.0f, 116.0f, 40.0f, mr);
+            tether = std::fmax(tether - common::SPIN_EXIT_YAW_DECAY_RPM_S * Dt, common::SPIN_EXIT_TETHER_FLOOR_RPM);
+            ok = ok && s.cmdL <= std::fmax(std::fmax(mr + tether, 0.0f), 40.0f - Diff) + 1e-3f;
+        }
+        check(ok, "tether: outer command <= backward wheel measured + tether (or its own clamp)");
+    }
+    {
+        Sim s(true);
+        s.decay = 0.0f; // tether off: the dde05d1f behaviour
         const std::vector<float> outer = spinExit(s);
         check(std::fabs(outer[0] - 58.0f) < 1.0f, "spin settled: outer command at its target");
         bool rises = true;
@@ -136,6 +218,7 @@ int main()
         check(rises, "spin exit: outer command rises every tick from the first tick");
         check(outer.back() > outer[0] + 25.0f, "spin exit: outer up >25 RPM in 300 ms (accel-limited)");
         check(s.sentR == -common::STOP_GUARD_FLOOR_RPM, "spin exit: inner wheel still rolling back is held at the guard floor");
+        check(s.cmdR > 0.0f, "spin exit: inner wheel's ask is forward (the guard brakes it with the Reverse brake)");
         check(s.cmdL <= 58.0f + Diff + 1e-3f, "spin exit: outer never above its own measured + limit");
     }
     {
@@ -146,6 +229,7 @@ int main()
     {
         // Slower turn smoother (a live setting) gives the same: rises every tick.
         Sim s(true, 400.0f);
+        s.decay = 0.0f;
         const std::vector<float> outer = spinExit(s);
         bool rises = true;
         for (size_t i = 1; i < outer.size(); ++i)

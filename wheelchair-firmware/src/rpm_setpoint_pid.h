@@ -188,6 +188,15 @@ public:
     havePreviousRPM_ = false;
   }
 
+  /** Continue from `rpm` at zero acceleration with no D/I history (spin_exit.h):
+   *  the next smoothRPM() ramps from there at the normal jerk/accel limits. */
+  void reseat(float rpm)
+  {
+    reset();
+    if (isfinite(rpm))
+      rpm_ = rpm;
+  }
+
   /** Return whether the constructor's tuning values are valid. */
   bool isValid() const { return valid_; }
 

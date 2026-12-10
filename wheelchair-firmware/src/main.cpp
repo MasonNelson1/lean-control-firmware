@@ -10,6 +10,7 @@
 #include "torque_bench.h"
 #include "lean_wheel_targets.h"
 #include "turn_brake_hold.h"
+#include "spin_exit.h"
 #include "yaw_turn.h"
 #include "brake_lean_comp.h"
 #include "gyro_yaw.h"
@@ -173,6 +174,7 @@ static void logStopGuard(int side, float measured, float command, uint32_t now)
 }
 
 static leantargets::TurnSmoother turnSmoother;
+static spinexit::SpinExit spinExit; // spin exit into a forward ask (spin_exit.h)
 static yawturn::Layer yawLayer_; // the yaw turn layer's state (YAW_TURN_LAYER, below)
 
 // Ride log on the microSD card in the Teensy's own slot (sd_log.h, 2026-12-05:
@@ -267,6 +269,7 @@ static void logTorque(const torque::Loop &loop, uint32_t now)
 static void idleRpmDrive(uint32_t now)
 {
     turnSmoother = {};
+    spinExit = {};
     yawLayer_.reset();
     sdLogPivotWeight = 0.0f;
     if (TORQUE_LOOP_ENABLED)
@@ -346,21 +349,39 @@ static void setMotorPower(MotorTargets targets, float dt, float leanForwardInche
         // Shape the mean with the acceleration- and jerk-limited RPM smoother and
         // give the half difference its own response time and turn rate limit.
         const float forwardTarget = 0.5f * (wheels.left + wheels.right);
+        // Spin exit into a forward ask (spin_exit.h, ride 7 on 2026-12-09): carry
+        // the forward wheel's command into the forward channel, turn to zero.
+        const float prevForward = 0.5f * (leftRPMSetpointPID.rpm() + rightRPMSetpointPID.rpm());
+        const float prevTurn = turnSmoother.current(millis());
+        const float reseat = spinExit.reseatAt(prevForward + prevTurn, prevForward - prevTurn, leftMeasuredRPM,
+                                               rightMeasuredRPM, wheels.left, wheels.right);
+        if (!isnan(reseat))
+        {
+            leftRPMSetpointPID.reseat(reseat);
+            rightRPMSetpointPID.reseat(reseat);
+            turnSmoother.set(0.0f);
+        }
         const float forward = 0.5f * (leftRPMSetpointPID.smoothRPM(forwardTarget, dt, MAX_SPEED, MAX_ACCEL) +
                                       rightRPMSetpointPID.smoothRPM(forwardTarget, dt, MAX_SPEED, MAX_ACCEL));
         const float turnRate = settings::turnMaxRate.get() +
                                wheels.pivot * fmaxf(settings::pivotTurnRate.get() - settings::turnMaxRate.get(), 0.0f);
         const float turn = turnSmoother.update(0.5f * (wheels.left - wheels.right), dt, millis(),
                                                settings::turnResponseTime.get(), turnRate);
-        const float leftSmoothed = forward + turn;
-        const float rightSmoothed = forward - turn;
+        float leftSmoothed = forward + turn;
+        float rightSmoothed = forward - turn;
         // Steering while braking (court 2026-11-22): clamping each wheel to its own
         // measured RPM +- MAX_RPM_COMMAND_DIFF pinned both wheels at "measured - 50"
         // while slowing down and erased the turn. Clamp only the forward (mean) part
         // to the measured mean +- the limit, then put the commanded turn (half the
         // difference) back on top, so leaning to turn works while braking.
-        const float mean = constrain(0.5f * (leftSmoothed + rightSmoothed),
-                                     measuredMean - common::MAX_RPM_COMMAND_DIFF, measuredMean + common::MAX_RPM_COMMAND_DIFF);
+        // Exception: just after a spin exit each wheel is clamped to its own
+        // measured RPM (spin_exit.h), as the mean of a spin sits near zero.
+        const bool perWheel = spinExit.clampPerWheel(leftSmoothed, rightSmoothed, leftMeasuredRPM, rightMeasuredRPM,
+                                                     common::MAX_RPM_COMMAND_DIFF);
+        const float mean = perWheel ? 0.5f * (leftSmoothed + rightSmoothed)
+                                    : constrain(0.5f * (leftSmoothed + rightSmoothed),
+                                                measuredMean - common::MAX_RPM_COMMAND_DIFF,
+                                                measuredMean + common::MAX_RPM_COMMAND_DIFF);
         halfDiff = 0.5f * (leftSmoothed - rightSmoothed);
         // In a pivot the wheel that is ahead waits for the other wheel.
         const leantargets::Wheels balanced = leantargets::balancePivot(

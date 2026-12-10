@@ -71,7 +71,7 @@ FAKE = os.environ.get("PITWALL_FAKE_CHAIR") == "1"
 
 # Kinds that wake the agent at once. Notes and marks wait for the team's Send, and
 # go with it; everything that changes the chair or ends a ride wakes it.
-WAKE = {"send", "apply", "flash", "tap", "pull", "ride", "result", "fault", "stamp", "rider", "hello",
+WAKE = {"send", "apply", "flash", "tap", "pull", "btpull", "ride", "result", "fault", "stamp", "rider", "hello",
         "tune", "autoapply", "profile", "drive", "fit"}  # tune reps (tunerep) wait, like notes
 LIVE_KEYS = ["time_ms", "F", "B", "L", "R", "total", "speed", "turn", "leftTargetRPM", "rightTargetRPM",
              "leftSmoothedRPM", "rightSmoothedRPM", "leftActualRPM", "rightActualRPM",
@@ -443,6 +443,16 @@ def job_for(p, flash=True):
 
 def job_pull():
     tool = os.path.join(WORK, "tools", "sd_pull.py")
+    code, lines = stream([PY, "-X", "utf8", tool, "--dir", SD_DIR], ROOT)
+    return ("applied" if code == 0 else "failed"), (lines[-1] if lines else "no output")
+
+
+def job_bt_pull():
+    """The ride log kept in the chair's RAM, over Bluetooth through the tap (tools/bt_pull.py, src/bt_log.h):
+    what is new since the last pull, into logs/sd like Pull SD."""
+    if time.time() - W.live_at > 3:
+        return "failed", "no Bluetooth data: press Connect BT first (chair on, in DISARM, standing still)"
+    tool = os.path.join(TOOLS, "bt_pull.py")  # beside this page: WORK may predate it
     code, lines = stream([PY, "-X", "utf8", tool, "--dir", SD_DIR], ROOT)
     return ("applied" if code == 0 else "failed"), (lines[-1] if lines else "no output")
 
@@ -949,6 +959,9 @@ def human(b):
     if k == "pull":
         W.add("human", "pull", text="Pull the SD card over USB")
         return dict(ok=run_job("Pull SD card", job_pull))
+    if k == "btpull":
+        W.add("human", "btpull", text="Pull the ride log over Bluetooth")
+        return dict(ok=run_job("Pull ride (BT)", job_bt_pull))
     if k == "tap":
         W.add("human", "tap", text="Connect Bluetooth live data")
         return dict(ok=run_job("Connect Bluetooth", job_tap))

@@ -17,10 +17,16 @@
 // Every card call is made by the card thread (sd_store.cpp, top: why that keeps
 // the control loop's timing whatever the card does).
 
+#include "bt_log.h"
 #include "sd_log.h"
 
 namespace sdstore
 {
+// The Bluetooth ride log's commands (bt_log.h: btlog::CmdInfo..CmdStop), from
+// the configuration protocol in loop(). Writes the reply body into `out`
+// (btlog::ReplyMax bytes); returns its length, or -1 for a malformed request.
+// The dump itself goes out from service(), a line at a time.
+int btCommand(uint8_t command, const uint8_t *body, size_t size, uint8_t *out, size_t capacity);
 // setup(): `enabled` is main.cpp's SD_LOG_ENABLED.
 void begin(uint32_t buildStamp, bool enabled);
 // Into the RAM buffer. Never touches the card.

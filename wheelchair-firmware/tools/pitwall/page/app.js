@@ -62,7 +62,7 @@ function renderStatus() {
   const job = $("job");
   job.hidden = !s.job;
   if (s.job) { $("job-title").textContent = s.job.title; $("job-lines").textContent = s.job.lines.join("\n"); }
-  for (const b of ["btn-flash", "btn-pull", "btn-tap"]) $(b).disabled = !!s.job;
+  for (const b of ["btn-flash", "btn-pull", "btn-btpull", "btn-tap"]) $(b).disabled = !!s.job;
   $("btn-flash").title = "Upload the staged build over USB: " + (s.staged?.expect || "none") + " " + (s.staged?.what || "");
   seenMarks();
 }
@@ -74,7 +74,7 @@ setInterval(() => {
 }, 500);
 
 // ------------------------------------------------------------------ feed
-const ACT = new Set(["apply", "flash", "pull", "tap", "result", "ride", "rider", "propose", "withdraw"]);
+const ACT = new Set(["apply", "flash", "pull", "btpull", "tap", "result", "ride", "rider", "propose", "withdraw"]);
 function cat(e) {
   if (e.who === "chair") return "chair";
   if (e.who === "tuner") return "act";
@@ -291,6 +291,7 @@ function setup() {
   $("btn-ride").onclick = () => post({ kind: "ride" });
   $("btn-tap").onclick = () => post({ kind: "tap" });
   $("btn-pull").onclick = () => post({ kind: "pull" });
+  $("btn-btpull").onclick = () => post({ kind: "btpull" });
   $("btn-flash").onclick = () => {
     const s = S.status.staged || {};
     confirmApply({ title: s.what || "staged build", action: { type: "flash", expect: s.expect }, pid: null }, true);

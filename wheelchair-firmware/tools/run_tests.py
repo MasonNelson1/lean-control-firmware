@@ -75,6 +75,7 @@ NATIVE = [  # (name, include dirs, sources)
     ("yaw_turn", ["src"], ["tests/native/yaw_turn_test.cpp"]),
     ("sd_log", ["src"], ["tests/native/sd_log_test.cpp"]),
     ("sd_logger", ["src"], ["tests/native/sd_logger_test.cpp"]),
+    ("bt_log", ["src"], ["tests/native/bt_log_test.cpp"]),
     ("telemetry", ["tests/native/telemetry_stubs", "src"],
      ["tests/native/telemetry_test.cpp", "src/telemetry/TelemetryFrame.cpp", "src/telemetry/Telemetry.cpp"]),
     ("lean_normalization", LEAN_INC, ["tests/native/lean_normalization_test.cpp", *LEAN_SRC, *SETTINGS_SRC]),

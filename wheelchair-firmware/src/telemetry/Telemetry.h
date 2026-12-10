@@ -30,11 +30,18 @@ namespace telemetry
         // rows: those are logged in binary.
         static void setSink(void (*sink)(const char *line, size_t length)) { sink_ = sink; }
 
+        // While a Bluetooth ride-log dump runs (bt_log.h) the lines stay off
+        // Bluetooth: they still go to USB and to the sink, and hasRoom() says
+        // yes so nothing waits for the dump. Not counted as dropped.
+        static void holdBluetooth(bool hold) { held_ = hold; }
+        static bool bluetoothHeld() { return held_; }
+
     private:
         uint32_t lastSampleMs_ = 0;
         bool headerPrinted_ = false;
         static void write(const char *data, size_t length);
         static LinkStats link_;
         static void (*sink_)(const char *line, size_t length);
+        static bool held_;
     };
 }

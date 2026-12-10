@@ -59,6 +59,7 @@ run_native() {
     native yaw_turn            -I src tests/native/yaw_turn_test.cpp
     native sd_log              -I src tests/native/sd_log_test.cpp
     native sd_logger           -I src tests/native/sd_logger_test.cpp
+    native bt_log              -I src tests/native/bt_log_test.cpp
     native telemetry           -I tests/native/telemetry_stubs -I src tests/native/telemetry_test.cpp \
                                src/telemetry/TelemetryFrame.cpp src/telemetry/Telemetry.cpp
     native lean_normalization  "${LEAN_INC[@]}" tests/native/lean_normalization_test.cpp \

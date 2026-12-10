@@ -99,6 +99,21 @@ static vescmon::Monitor vescMonitor;   // read-only GET_VALUES poll + fault watc
 static regen::Controller regenControl; // live battery regen limit test (regen_limit.h)
 static bool vescJobActive() { return vescApplier.active() || vescPatcher.active(); }
 static config::Status vescPatchCommand(uint8_t command, const uint8_t *body, size_t size, bool, config::Writer &out);
+// Config-protocol extension commands: 0x50-0x52 the Bluetooth ride log (bt_log.h,
+// sd_store.cpp; LOG ONLY, it decides for itself when a dump may run), the rest
+// the VESC commands as before.
+static config::Status extensionCommand(uint8_t command, const uint8_t *body, size_t size, bool disarmed,
+                                       config::Writer &out)
+{
+    if (command < btlog::CmdFirst || command > btlog::CmdLast)
+        return vescPatchCommand(command, body, size, disarmed, out);
+    uint8_t reply[btlog::ReplyMax];
+    const int n = sdstore::btCommand(command, body, size, reply, sizeof(reply));
+    if (n < 0)
+        return config::Status::Malformed;
+    out.bytes(reply, static_cast<size_t>(n));
+    return config::Status::Ok;
+}
 
 // Wheels-off bench test (bench_test.h), started by the RAM-only "Bench test"
 // setting. Buttons are logged into it, never acted on (see bench_test.h).
@@ -879,7 +894,7 @@ void setup()
     // From the first line on: events are kept in RAM until the card is open.
     if (SD_LOG_ENABLED)
         telemetry::Telemetry::setSink(sdstore::addLine);
-    settings::protocol.setExtension(vescPatchCommand);
+    settings::protocol.setExtension(extensionCommand);
     packetSerial.setStream(&Serial1);
     packetSerial.setPacketHandler(onBluetoothPacket);
 

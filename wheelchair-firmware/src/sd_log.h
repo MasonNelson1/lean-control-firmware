@@ -74,6 +74,9 @@
 // system is written only then, when the card is mounted (power-on, or again
 // after a failure), and by an SD RM from the laptop.
 //
+// No card at power-on (2026-12-09): the same sectors are kept in RAM instead and
+// fetched over Bluetooth by tools/bt_pull.py into the same file format; see bt_log.h.
+//
 // Pure logic, no Arduino. The card calls are in sd_store.cpp. Tests:
 // tests/native/sd_log_test.cpp and sd_logger_test.cpp. The laptop's decoder is
 // tools/sd_decode.py.
@@ -328,6 +331,26 @@ public:
         head_ = (head_ + size) % cap_;
         used_ += size;
         if (used_ > peak_)
+            peak_ = used_;
+        return true;
+    }
+
+    // From now on use only the first `capacity` bytes (bt_log.h: with no card,
+    // the rest holds sectors). Possible only while the records held sit in one
+    // piece inside them, i.e. before the buffer first wraps: false, unchanged,
+    // otherwise.
+    bool shrink(size_t capacity)
+    {
+        if (capacity > cap_ || capacity < RecordMax)
+            return false;
+        if (used_ == 0)
+            head_ = tail_ = 0;
+        else if (tail_ >= head_ || head_ > capacity)
+            return false; // wrapped, or reaching past the new end
+        cap_ = capacity;
+        if (head_ == cap_)
+            head_ = 0;
+        if (peak_ > cap_)
             peak_ = used_;
         return true;
     }

@@ -225,7 +225,7 @@ def main():
     current = os.path.join(LOG_DIR, "current.csv")
     print(f"Tapping {port} at {args.baud} -> {os.path.normpath(path)}", flush=True)
 
-    lines = skipped = 0
+    lines = skipped = btl = 0
     with open(path, "w", buffering=1, newline="", encoding="utf-8", errors="replace") as out, \
             open(current, "w", buffering=1, newline="", encoding="utf-8", errors="replace") as cur:
         for f in (out, cur):
@@ -272,13 +272,17 @@ def main():
                         if not text or any(ord(c) < 32 for c in text):
                             skipped += 1
                             continue
+                        if text.startswith("BTL ") and not text.startswith(("BTL END ", "BTL GONE ")):
+                            btl += 1  # a ride-log sector for bt_pull.py (src/bt_log.h): not telemetry
+                            continue
                         stamp = dt.datetime.now().strftime("%H:%M:%S.%f")[:-3]
                         for f in (out, cur):
                             f.write(f"{stamp},{text}\n")
                         lines += 1
                     if time.monotonic() - last_report > 10:
                         extra = f", bridge {len(bridge.clients)} client(s), {bridge.sent_to_chair} B sent to chair" if bridge else ""
-                        print(f"{lines} lines, {skipped} skipped{extra}", flush=True)
+                        pulled = f", {btl} ride-log sectors passed to bt_pull" if btl else ""
+                        print(f"{lines} lines, {skipped} skipped{pulled}{extra}", flush=True)
                         last_report = time.monotonic()
             except (serial.SerialException, OSError) as e:
                 note(f"link down ({e}); retrying")

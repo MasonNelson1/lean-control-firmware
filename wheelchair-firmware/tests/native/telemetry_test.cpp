@@ -100,6 +100,25 @@ int main()
     telemetry::Telemetry::logf("%s", std::string(400, 'x').c_str());
     assert(Serial.output.empty() && Serial1.output.empty());
 
+    // A Bluetooth ride-log dump holds lines off Bluetooth (bt_log.h): USB and the
+    // sink still get them, hasRoom() says yes, nothing counts as dropped.
+    {
+        static std::string sunk;
+        telemetry::Telemetry::setSink([](const char *line, size_t length) { sunk.assign(line, length); });
+        const auto before = telemetry::Telemetry::link();
+        Serial1.capacity = 0;
+        telemetry::Telemetry::holdBluetooth(true);
+        assert(telemetry::Telemetry::hasRoom(300));
+        telemetry::Telemetry::logf("Held %d\n", 1);
+        assert(Serial.output == "Held 1\n" && Serial1.output.empty() && sunk == "Held 1\n");
+        assert(telemetry::Telemetry::link().droppedLines == before.droppedLines);
+        telemetry::Telemetry::holdBluetooth(false);
+        assert(!telemetry::Telemetry::hasRoom(300));
+        telemetry::Telemetry::setSink(nullptr);
+        Serial1.capacity = 512;
+        Serial.output.clear();
+    }
+
     // Link accounting (DBG SYS): written and dropped Bluetooth bytes and lines.
     const auto sent = telemetry::Telemetry::link();
     telemetry::Telemetry::takeMinFree(); // start a fresh minimum

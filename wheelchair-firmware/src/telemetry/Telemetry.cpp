@@ -8,6 +8,7 @@ namespace telemetry
 {
     Telemetry::LinkStats Telemetry::link_;
     void (*Telemetry::sink_)(const char *line, size_t length) = nullptr;
+    bool Telemetry::held_ = false;
 
     bool Telemetry::due(uint32_t now)
     {
@@ -20,6 +21,8 @@ namespace telemetry
     void Telemetry::write(const char *data, size_t length)
     {
         Serial.write(reinterpret_cast<const uint8_t *>(data), length);
+        if (held_)
+            return; // a ride-log dump has the link (bt_log.h)
         // Drop a complete Bluetooth line if busy, instead of blocking control or
         // inserting a partial line into the shared CSV/configuration stream.
         const int free = Serial1.availableForWrite();
@@ -40,7 +43,7 @@ namespace telemetry
 
     bool Telemetry::hasRoom(size_t length)
     {
-        return Serial1.availableForWrite() >= static_cast<int>(length);
+        return held_ || Serial1.availableForWrite() >= static_cast<int>(length);
     }
 
     int Telemetry::takeMinFree()

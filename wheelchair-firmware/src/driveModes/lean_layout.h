@@ -192,6 +192,23 @@ namespace lean
             return -1.0f;
         return 1.0f - 2.0f * (-speedMS - ReverseSteerStartMS) / (ReverseSteerFullMS - ReverseSteerStartMS);
     }
+    // Side lean suppresses the forward reading at low speed (drive_constants.h
+    // SIDE_FWD_COUPLING_IN_PER_IN, 2026-12-09). Inches to take off the CoP's y.
+    // forwardBeyondIn: y past the neutral zone's forward edge (<= 0: nothing,
+    // a back lean is never touched). sideIn: x from the zone's x0; only the part
+    // past sideDeadzoneIn (SIDE_FWD_SIDE_START_IN) counts, so a straight
+    // forward lean that wanders a little sideways is untouched. Full at or below crawlRpm of rolling, none
+    // at 2 x crawlRpm and above; crawlRpm <= 0, coupling <= 0 or a NaN speed: 0.
+    // Never more than forwardBeyondIn.
+    inline float sideForwardSuppression(float forwardBeyondIn, float sideIn, float sideDeadzoneIn, float coupling,
+                                        float rollingRpm, float crawlRpm)
+    {
+        if (!(forwardBeyondIn > 0.0f) || !(coupling > 0.0f) || !(crawlRpm > 0.0f) || !(rollingRpm == rollingRpm))
+            return 0.0f;
+        const float w = std::fmin(1.0f, std::fmax(0.0f, 2.0f - std::fabs(rollingRpm) / crawlRpm));
+        const float side = std::fmax(0.0f, std::fabs(sideIn) - sideDeadzoneIn);
+        return std::fmin(forwardBeyondIn, coupling * side * w);
+    }
     constexpr float CornerReverseEngage = -0.15f;     // flip reverse turning below this speed
     constexpr float CornerReverseRelease = -0.02f;    // un-flip only above this speed...
     constexpr float CornerReverseReleaseTurn = 0.15f; // ...and with |turn| below this

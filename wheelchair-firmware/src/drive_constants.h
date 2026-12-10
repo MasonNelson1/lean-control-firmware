@@ -276,6 +276,26 @@ constexpr float PIVOT_DRIFT_GAIN_DEFAULT_RPM_IN = OPTION_A_RUNG >= 2 ? 10.0f : 2
 constexpr float PIVOT_LEAD_LIMIT_DEFAULT_RPM = OPTION_A_OFF ? 20.0f : OPTION_A_RUNG >= 2 ? 30.0f : 10.0f;
 constexpr float LEAN_PIVOT_RATE_DEFAULT_RPM_S = 300.0f;
 constexpr float LEAN_PIVOT_FADE_RPM = 25.0f;
+// Side lean eats the forward reading at low speed (lean_layout.h
+// sideForwardSuppression; LeanDriveMode.cpp). Ride 4 of 2026-12-09 (18:52-18:57):
+// 180s from standstill to the RIGHT swung wide, LEFT pivoted. Leaning right, Mason
+// (upper body only) read ~2.7 in forward of neutral vs 0.2 in left spins; speed
+// command 0.041-0.046 vs 0.009-0.027; the asked middle +19 RPM vs +10 at the
+// spin start, and balancePivot never holds a wheel below the asked middle, so
+// the pivot point moved forward. Per inch of |side| CoP offset past
+// SIDE_FWD_SIDE_START_IN this many inches come off the forward offset (never
+// below the neutral zone's forward edge; a back lean is untouched): a full side
+// lean (~2.25 in, 1.5 past the start) removes ~2.6 in, so the
+// side-lean artifact pivots at the centre while a deliberate big forward lean
+// still widens the arc. Full below the crawl pivot speed (setting 127), fading
+// to nothing at twice it, so rolling carves are unchanged. Symmetric on purpose:
+// we don't yet know if the right-side forward reading is the rider or the
+// sensors. 0 = off.
+constexpr float SIDE_FWD_COUPLING_IN_PER_IN = 1.75f;
+// Side lean (inches of CoP x from neutral) below which nothing is suppressed: a
+// straight forward lean wanders sideways too (the E9 forward hold in
+// tests/native/lean_intent_test.cpp moves x by 0.49 in), and must stay as it is.
+constexpr float SIDE_FWD_SIDE_START_IN = 0.75f;
 // Pivot lead limit without edges (lean_wheel_targets.h balancePivot, 2026-12-08).
 //  - BALANCE_FADE 10 RPM: the smaller of the two opposite wheel targets at which
 //    the lead limit is fully on. A real 180 asks 50-60 RPM each way, so it is

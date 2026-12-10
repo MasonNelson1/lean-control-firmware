@@ -245,6 +245,16 @@ MotorTargets LeanDriveMode::getTargetsFromSample()
         if (launchLeanShift > 0.0f)
             steerFrom.y += launchLeanShift;
         const auto zone = neutralZone();
+        // Side lean suppresses the forward reading at low speed
+        // (drive_constants.h SIDE_FWD_COUPLING_IN_PER_IN, 2026-12-09): a right
+        // lean dragged the CoP ~2.7 in forward and set the pivot point forward.
+        // Off until main.cpp has set the rolling speed. The pivot drift sees the
+        // suppressed lean too (forwardLeanIn below).
+        if (rollingFraction >= 0.0f)
+            steerFrom.y -= lean::sideForwardSuppression(steerFrom.y - zone.yForward, cop.at.x - zone.x0, common::SIDE_FWD_SIDE_START_IN,
+                                                        common::SIDE_FWD_COUPLING_IN_PER_IN,
+                                                        rollingFraction * common::MAX_SPEED * common::LINEAR_TO_RPM,
+                                                        settings::crawlPivotSpeed.get());
         forwardLeanIn = steerFrom.y - neutral.at.y;
         // Turn lean compensation: only toward the side the rider is leaning.
         steerFrom.x += brakecomp::lateralShiftApplied(lateralLeanShift, cop.at.x - zone.x0);

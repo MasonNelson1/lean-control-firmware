@@ -179,6 +179,9 @@ public:
     static lean::SensorLayout layout();
     const lean::CentreOfPressure &getCentreOfPressure() const { return cop; }
     const lean::CentreOfPressure &getNeutral() const { return neutral; }
+    // The centre of pressure is located and a corner-layout neutral has been
+    // calibrated, so its offset from neutral means something (as in DBG COP).
+    bool centreOfPressureOffsetKnown() const;
     const lean::CentreOfPressure &getPassive() const { return passive; }
     lean::NeutralZone neutralZone() const;
     lean::Counts emptyPlateInUse() const { return emptyPlate(); }

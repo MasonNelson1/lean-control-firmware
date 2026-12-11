@@ -2,6 +2,8 @@ r"""Ask questions of a chair telemetry log in SQL instead of reading raw rows.
 
     python -X utf8 tools\chair_sql.py "SELECT ..."                 # live tap (logs/live/current.csv)
     python -X utf8 tools\chair_sql.py --file logs/live/X.csv "SELECT ..."
+    python -X utf8 tools\chair_sql.py --file logs/sd/LEAN0007.BIN "SELECT ..."   # an SD card log (tools/sd_decode.py
+                                                                   # says which tables it fills; `t` is then 50 Hz)
     python -X utf8 tools\chair_sql.py --schema                     # tables and columns
     python -X utf8 tools\chair_sql.py --trend 5                    # 5-second buckets of the main signals
 
@@ -73,6 +75,12 @@ Tables (SQLite, in memory, rebuilt on every call):
          second = peak regen, A), vinMaxL/R (highest input voltage this second), vmin2s (trip
          reference: bus minimum over the last 2 s at rest or in regen, discharge sag excluded),
          trips (suspected protection trips since boot)
+  sd     1 Hz 'DBG SD' (the SD card ride log, src/sd_log.h): time_ms, st (ok, no-card, bad-format,
+         no-space, full, write-error, stalled, off), file (number, 0 none), kb (written to it), buf
+         (bytes waiting in RAM), peak (most this second), dropRecords/dropBytes (lost since boot: the RAM
+         buffer filled while the chair moved), wr (sectors written), maxUs (slowest sector write, us),
+         slow (writes over 2 ms), cmtUs (slowest commit, us; DISARM only), err (card error code), openMs
+         (time the card took at power-on)
 Output is capped at 80 rows; aggregate with GROUP BY CAST(s/N AS INT) for trends.
 """
 
@@ -135,6 +143,10 @@ KV = {
     "DBG BATT ": ("batt", 9, [
         ("lim", ["lim"]), ("rbL", ["rbL"]), ("rbR", ["rbR"]), ("iinMinL", ["iinMinL"]), ("iinMinR", ["iinMinR"]),
         ("vinMaxL", ["vinMaxL"]), ("vinMaxR", ["vinMaxR"]), ("vmin2s", ["vmin2s"]), ("trips", ["trips"])]),
+    "DBG SD ": ("sd", 12, [
+        ("st", ["st"]), ("file", ["file"]), ("kb", ["kb"]), ("buf", ["buf"]), ("peak", ["peak"]),
+        ("drop", ["dropRecords", "dropBytes"], slash(2)), ("wr", ["wr"]), ("maxUs", ["maxUs"]), ("slow", ["slow"]),
+        ("cmtUs", ["cmtUs"]), ("err", ["err"]), ("openMs", ["openMs"])]),
     "DBG IO ": ("io", 8, [
         ("spd", ["spdPos", "spdRaw", "spdState"], slash(3)), ("prof", ["profPos", "profRaw", "profState"], slash(3)),
         ("btn", ["btnLean", "btnRemote", "btnDisarm", "btnCal"], buttons), ("pend", ["pend"]), ("act", ["act"]),
@@ -150,7 +162,7 @@ KV = {
         ("vin", ["vin"])]),
 }
 # These lines carry the firmware ms as their first word: a time_ms column first.
-TIMED = {"DBG BTN "}
+TIMED = {"DBG BTN ", "DBG SD "}
 
 
 def kv_row(text, need, spec):
@@ -188,6 +200,9 @@ def num(x):
 
 
 def load(path):
+    if path.lower().endswith(".bin"):  # an SD card log: decoded into the same lines the tap writes
+        import sd_decode
+        return load_lines(sd_decode.tap_lines(sd_decode.read(path), os.path.basename(path)))
     with open(path, newline="", encoding="utf-8", errors="replace") as f:
         return load_lines(f)
 

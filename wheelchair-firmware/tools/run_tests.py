@@ -69,6 +69,7 @@ NATIVE = [  # (name, include dirs, sources)
     ("regen_limit", ["src", "tests/native"], ["tests/native/regen_limit_test.cpp"]),
     ("button_guard", ["src"], ["tests/native/button_guard_test.cpp", "src/ModeStateMachine.cpp"]),
     ("gyro_yaw", ["src"], ["tests/native/gyro_yaw_test.cpp"]),
+    ("sd_log", ["src"], ["tests/native/sd_log_test.cpp"]),
     ("telemetry", ["tests/native/telemetry_stubs", "src"],
      ["tests/native/telemetry_test.cpp", "src/telemetry/TelemetryFrame.cpp", "src/telemetry/Telemetry.cpp"]),
     ("lean_normalization", LEAN_INC, ["tests/native/lean_normalization_test.cpp", *LEAN_SRC, *SETTINGS_SRC]),
@@ -83,6 +84,8 @@ NATIVE = [  # (name, include dirs, sources)
 ]
 # tools/tests/test_bench_report.py compiles this against src/, so src changes reach the tools tests.
 BENCH_EMIT = (["src"], ["tools/tests/bench_emit.cpp"])
+# Likewise tools/tests/test_sd_log.py and the SD card log format (src/sd_log.h).
+SD_EMIT = (["src"], ["tools/tests/sd_emit.cpp"])
 # Editing the runner itself reruns everything under --changed.
 RUNNER_FILES = {"tools/run_tests.py", "run-tests.sh"}
 
@@ -395,7 +398,7 @@ def main(argv=None):
                     (f.startswith(("src/", "tests/native/")) and not os.path.exists(os.path.join(ROOT, f))) for f in changed):
                 native_hits.append((name, incdirs, sources))
         natives = native_hits
-        bench_deps = cache_key("", [], *BENCH_EMIT)[1]
+        bench_deps = cache_key("", [], *BENCH_EMIT)[1] | cache_key("", [], *SD_EMIT)[1]
         if any(f.startswith("tools/") for f in changed) or bench_deps & changed:
             affected.add("tools")
         if any(f.startswith("debugViewer/") for f in changed):

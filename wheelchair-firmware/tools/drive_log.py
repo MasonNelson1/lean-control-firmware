@@ -92,6 +92,9 @@ def kv_float(d, key):
 # --------------------------------------------------------------------------- file prep
 
 def _read_lines(path):
+    if path.lower().endswith(".bin"):  # an SD card log (tools/sd_decode.py), as tap lines
+        import sd_decode
+        return [line + "\n" for line in sd_decode.tap_lines(sd_decode.read(path), os.path.basename(path))]
     opener = gzip.open if path.endswith(".gz") else open
     with opener(path, "rt", encoding="utf-8", errors="replace", newline="") as f:
         return f.read().splitlines(keepends=True)
@@ -109,7 +112,7 @@ def _line_secs(line):
 def prepare(path, since=None, last=None):
     """A plain CSV chair_sql.load() can read: gunzipped and cut to --since/--last
     (whole lines dropped before the cut, nothing re-parsed). Returns (path, temp?)."""
-    if not path.endswith(".gz") and since is None and last is None:
+    if not path.lower().endswith((".gz", ".bin")) and since is None and last is None:
         return path, False
     lines = _read_lines(path)
     if since is not None or last is not None:

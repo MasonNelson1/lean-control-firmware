@@ -33,11 +33,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 TOOLS = os.path.dirname(HERE)
 if TOOLS not in sys.path:
     sys.path.insert(0, TOOLS)
-# Pit Wall runs from an untracked copy in the main checkout, whose tools/ lacks
-# options-branch modules such as sd_decode.py (read lazily by lean_comp_fit for
-# SD logs). Fall back to the options worktree's tools/ for anything missing here.
-_WORK_TOOLS = os.path.join(os.environ.get("PITWALL_WORK") or
-                           "C:/Users/CharlesFriley/Projects/LEAN-tuning/wheelchair-firmware", "tools")
+# With PITWALL_WORK set, fall back to that worktree's tools/ for anything missing here.
+_WORK_TOOLS = os.path.join(os.environ.get("PITWALL_WORK") or os.path.dirname(TOOLS), "tools")
 if os.path.isdir(_WORK_TOOLS) and _WORK_TOOLS not in sys.path:
     sys.path.append(_WORK_TOOLS)
 import lean_comp_fit as L  # noqa: E402

@@ -59,10 +59,9 @@ from autotune import engine as tune_engine, fits as tune_fits, gains as tune_gai
 from autotune import profiles as tune_profiles, remote as tune_remote  # noqa: E402
 PAGE = os.path.join(HERE, "page")
 PORT = 7788
-# The folder the option builds come from (branch charles/options-integrated, 2026-12-09).
-# Override with PITWALL_WORK if the worktree moves.
-WORK = os.environ.get("PITWALL_WORK") or (
-    "C:/Users/CharlesFriley/Projects/LEAN-tuning/wheelchair-firmware")
+# The folder option builds and flashes come from: this checkout (main is what the
+# chair runs, since 2026-12-11). PITWALL_WORK points it at another worktree.
+WORK = os.environ.get("PITWALL_WORK") or ROOT
 LIVE = os.environ.get("PITWALL_LIVE") or os.path.join(ROOT, "logs", "live", "current.csv")
 SD_DIR = os.path.join(ROOT, "logs", "sd")
 FLASH_TARGET = os.path.join(TOOLS, "flash_target.json")

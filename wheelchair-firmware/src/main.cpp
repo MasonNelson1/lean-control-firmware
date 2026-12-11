@@ -585,8 +585,31 @@ PacketSerial packetSerial;
 RemoteDriveMode remoteMode;
 DisarmDriveMode disarmMode;
 
+// Laptop stop (Charles, showcase 2026-12-10: "middle click sends a stop while a
+// visitor rides"). Five bytes 0x0E 'S' 'T' 'O' 'P', sent by Pit Wall through the
+// tap's bridge, a few times over half a second. In any mode it takes the same
+// path as an automatic disarm (rail, CoP jump): the safety brake latches (15 A
+// while moving, 5 A hold, DISARM LED blinks) and the chair goes to DISARM.
+// Pressing DISARM on the chair frees the wheels. A software stop: it needs the
+// Teensy running and the laptop on the HC-06. It is not the hardware e-stop.
+constexpr uint8_t BT_STOP_PACKET[] = {0x0E, 'S', 'T', 'O', 'P'};
+static uint32_t btStopLoggedAt = 0;
+
 static void onBluetoothPacket(const uint8_t *buffer, size_t size)
 {
+    if (size == sizeof(BT_STOP_PACKET) && memcmp(buffer, BT_STOP_PACKET, size) == 0)
+    {
+        const uint32_t now = millis();
+        if (now - btStopLoggedAt > 1000)
+        {
+            btStopLoggedAt = now;
+            telemetry::Telemetry::logf("DBG EVT %lu bt-stop mode=%s\n", static_cast<unsigned long>(now),
+                                       modeName(modeState.current()));
+        }
+        latchSafetyBrake("bt-stop");
+        modeState.requestDisarm();
+        return;
+    }
     // PacketSerial calls this with decoded bytes. Configuration packets enter
     // their own request slot, and ordinary remote packets keep their handler.
     if (!settings::protocol.queue(buffer, size))

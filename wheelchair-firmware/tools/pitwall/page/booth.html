@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>LEAN</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="/booth.css">
+</head>
+<body class="state-attract">
+<div class="ask-ride">Ask us for a ride</div>
+
+<!-- ATTRACT: highlight reel on the left, a recorded ride on the right -->
+<section id="attract" class="layer">
+  <div class="reel">
+    <img class="logo" src="/booth-logo.svg" alt="LEAN">
+    <div class="screen"><video id="vid" muted playsinline preload="auto"></video></div>
+    <p class="pitch">A basketball wheelchair you steer by leaning.</p>
+  </div>
+  <div class="recorded">
+    <div class="rec-tag"><span class="ring"></span><span id="recLabel">Recorded · Mason, practice</span></div>
+    <canvas id="recSeat"></canvas>
+    <canvas id="recPath"></canvas>
+    <p class="rec-note" id="recNote">Weight on the seat, and the path the wheels traced.</p>
+  </div>
+</section>
+
+<!-- LIVE: the visitor is riding -->
+<section id="live" class="layer">
+  <header class="live-head">
+    <h1>You're driving</h1>
+    <p>Lean forward to go. Lean to a side to turn.</p>
+    <img class="logo small" src="/booth-logo.svg" alt="LEAN">
+  </header>
+  <div class="live-seat"><canvas id="liveSeat"></canvas>
+    <div class="legend"><span class="sw amber"></span>Your weight <span class="sw ice"></span>Where the chair is going</div>
+  </div>
+  <div class="live-side">
+    <canvas id="livePath"></canvas>
+    <dl class="stats">
+      <div><dt>Riding</dt><dd id="lTime">0:00</dd></div>
+      <div><dt>Distance</dt><dd><span id="lDist">0.0</span><small>m</small></dd></div>
+      <div><dt>Turns</dt><dd id="lTurns">0</dd></div>
+    </dl>
+  </div>
+</section>
+
+<!-- YOUR RIDE: after LEAN -> DISARM -->
+<section id="recap" class="layer">
+  <div class="recap-path"><canvas id="recapPath"></canvas></div>
+  <div class="recap-card">
+    <h1>Your ride</h1>
+    <dl class="timing">
+      <div><dt>Time riding</dt><dd id="rTime">0:00</dd></div>
+      <div><dt>Distance</dt><dd><span id="rDist">0.0</span><small>m</small></dd></div>
+      <div><dt>Turns</dt><dd id="rTurns">0</dd></div>
+    </dl>
+    <p class="recap-note">The line is your path, traced from the wheels.</p>
+    <p class="recap-thanks">Thanks for riding LEAN.</p>
+    <img class="logo small" src="/booth-logo.svg" alt="LEAN">
+  </div>
+</section>
+
+<!-- How it works: cycles in between clips -->
+<div id="how" class="how" aria-hidden="true">
+  <h2>How it works</h2>
+  <ol>
+    <li>
+      <svg viewBox="0 0 200 200"><defs>
+        <radialGradient id="g1"><stop offset="0" stop-color="#FFB15E"/><stop offset="1" stop-color="#FF9A3C" stop-opacity="0"/></radialGradient></defs>
+        <rect x="50" y="50" width="100" height="100" rx="18" class="seat"/>
+        <circle cx="100" cy="72" r="40" fill="url(#g1)"/>
+        <path d="M100 128 V84 M86 98 L100 84 L114 98" class="lean-arrow"/>
+      </svg>
+      <p>Lean on the seat.</p>
+    </li>
+    <li>
+      <svg viewBox="0 0 200 200">
+        <rect x="50" y="50" width="100" height="100" rx="18" class="seat"/>
+        <circle cx="66" cy="66" r="11" class="pad hot"/><circle cx="134" cy="66" r="11" class="pad hot"/>
+        <circle cx="66" cy="134" r="11" class="pad"/><circle cx="134" cy="134" r="11" class="pad"/>
+      </svg>
+      <p>Four sensors under it feel where your weight is.</p>
+    </li>
+    <li>
+      <svg viewBox="0 0 200 200">
+        <rect x="34" y="70" width="14" height="80" rx="7" class="wheel"/><rect x="152" y="70" width="14" height="80" rx="7" class="wheel"/>
+        <rect x="58" y="80" width="84" height="64" rx="12" class="seat"/>
+        <path d="M100 76 C100 46 112 34 132 26" class="go"/><path d="M118 22 L134 25 L127 40" class="go"/>
+      </svg>
+      <p>The chair drives that way.</p>
+    </li>
+  </ol>
+</div>
+
+<div id="dot" class="dot" title="team: green = chair data, amber = page ok but no chair, red = server down"></div>
+<script src="/booth.js"></script>
+</body>
+</html>

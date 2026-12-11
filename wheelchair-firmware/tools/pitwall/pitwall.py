@@ -19,6 +19,7 @@ Run with Windows Python, standard library only (pyserial is optional, for the US
     python -X utf8 tools\pitwall\pitwall.py events [--last 40] [--json]
     python -X utf8 tools\pitwall\pitwall.py status | down
     python -X utf8 tools\pitwall\pitwall.py serve [--port 7788]   # the server itself, in the foreground
+    python -X utf8 tools\pitwall\pitwall.py up --booth [--no-pull]  # the public booth screen (/booth) + autopilot
 
 History: logs\pitwall\<date>\events.jsonl in the main checkout (local, never edited,
 only appended). Builds for the library: tools\pitwall\builds.json.
@@ -46,6 +47,7 @@ import sys
 import threading
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -292,7 +294,9 @@ def tail_live():
                 for k in LIVE_KEYS:
                     v = d.get(k, "")
                     try:
-                        row.append(float(v) if k != "mode" else v.strip())
+                        x = float(v) if k != "mode" else v.strip()
+                        # nan/inf would go out as NaN/Infinity, which the pages' JSON.parse rejects
+                        row.append(None if k != "mode" and (x != x or x in (float("inf"), float("-inf"))) else x)
                     except ValueError:
                         row.append(None)
                 # Bluetooth drops bytes and glues lines together ("LEANDBG R ..."): keep only clean rows.
@@ -495,6 +499,123 @@ def job_tap():
         if time.time() - W.live_at < 3:
             return "applied", "Bluetooth connected, data coming in"
     return "failed", "the tap started but no data after 20 s (chair on? HC-06 paired?)"
+
+
+# ===================================================================== booth (public showcase screen)
+# `serve --booth` / `up --booth` (or PITWALL_BOOTH=1): the page at /booth plus an autopilot that keeps the
+# Bluetooth tap running and, after each ride, quietly pulls that ride's RAM log. Nothing here writes settings
+# or drives the chair. With PITWALL_LIVE set (testing) the autopilot starts no tap and only logs the pulls it
+# would run. PITWALL_BOOTH_PULL=0 turns the auto-pull off.
+
+BOOTH = os.environ.get("PITWALL_BOOTH") == "1"
+BOOTH_PULL = os.environ.get("PITWALL_BOOTH_PULL", "1") != "0"
+BOOTH_MEDIA = os.path.join(HERE, "booth-media")
+BOOTH_VIDEO = {".mp4": "video/mp4", ".webm": "video/webm", ".m4v": "video/mp4", ".mov": "video/quicktime"}
+BOOTH_PULL_WAIT_S, BOOTH_PULL_CAP_MS, BOOTH_PULL_TIMEOUT_S = 3.0, 70000, 120
+
+
+def booth_tap_running():
+    """Is any chair_tap.py running (ours or someone else's)? A second tap would fight for the HC-06 and
+    truncate logs/live/current.csv, so the autopilot never starts one beside another."""
+    try:
+        r = subprocess.run(["powershell", "-NoProfile", "-Command",
+                            "@(Get-CimInstance Win32_Process -Filter \"Name like 'python%'\" | Where-Object "
+                            "{ $_.CommandLine -like '*chair_tap.py*' }).Count"],
+                           capture_output=True, text=True, timeout=20, creationflags=NO_WINDOW)
+        return int((r.stdout or "0").strip() or 0) > 0
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return True  # can't tell: don't risk a second tap
+
+
+def booth_pull(window):
+    """One ride's RAM log over Bluetooth (tools/bt_pull.py), best effort, killed after a timeout."""
+    a, b = window
+    if os.environ.get("PITWALL_LIVE"):
+        job_line(f"(test) would pull --window={a}:{b}")
+        return "applied", f"test mode: would pull chair time {a}..{b}"
+    if time.time() - W.live_at > 3:
+        return "failed", "no Bluetooth data"
+    p = subprocess.Popen([PY, "-X", "utf8", os.path.join(TOOLS, "bt_pull.py"), "--dir", SD_DIR,
+                          f"--window={a}:{b}"], cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                         text=True, encoding="utf-8", errors="replace", creationflags=NO_WINDOW)
+    killer = threading.Timer(BOOTH_PULL_TIMEOUT_S, p.kill)
+    killer.daemon = True
+    killer.start()
+    lines = []
+    try:
+        for line in p.stdout:
+            if line.strip():
+                lines.append(line.rstrip())
+                job_line(line.rstrip())
+        code = p.wait()
+    finally:
+        killer.cancel()
+    status = "applied" if code == 0 else "partial" if code == 3 else "failed"
+    return status, (lines[-1] if lines else "no output")
+
+
+def booth_loop():
+    """The booth autopilot: keep the tap alive; after a LEAN ride with motion, pull it (best effort)."""
+    tap, tap_tried = None, 0.0
+    ride = None          # {"t0": chair_ms, "t1": chair_ms, "moved": bool}
+    pending = None       # (due wall time, (from_ms, to_ms))
+    seen = 0             # rows of W.live already looked at (by identity of the last one)
+    last_row = None
+    default_live = not os.environ.get("PITWALL_LIVE")
+    while True:
+        time.sleep(0.5)
+        try:
+            # --- the tap: start it at launch, restart it if it dies; never beside another one
+            if default_live and time.time() - W.live_at > 3 and (tap is None or tap.poll() is not None) \
+                    and time.time() - tap_tried > 20:
+                tap_tried = time.time()
+                if not booth_tap_running():
+                    log = open(os.path.join(ROOT, "logs", "live", "tap-stdout.log"), "a", encoding="utf-8")
+                    tap = subprocess.Popen([PY, "-X", "utf8", os.path.join(TOOLS, "chair_tap.py")], cwd=ROOT,
+                                           stdout=log, stderr=log, creationflags=NO_WINDOW)
+                    print(now_iso(), "booth: started the tap, pid", tap.pid, flush=True)
+            # --- rides, from the rows the tail already parsed
+            with W.lock:
+                rows = list(W.live)[-200:]
+            if rows and rows[-1] is not last_row:
+                start = 0
+                if last_row is not None:
+                    for i in range(len(rows) - 1, -1, -1):
+                        if rows[i] is last_row:
+                            start = i + 1
+                            break
+                last_row = rows[-1]
+                for r in rows[start:]:
+                    t, mode = r[0], r[-1]
+                    if mode == "LEAN":
+                        if ride is None or t < ride["t1"] or t - ride["t1"] > 30000:
+                            ride = dict(t0=t, t1=t, moved=False)
+                        ride["t1"] = t
+                        la, ra = r[LIVE_KEYS.index("leftActualRPM")], r[LIVE_KEYS.index("rightActualRPM")]
+                        if (la is not None and abs(la) > 8) or (ra is not None and abs(ra) > 8):
+                            ride["moved"] = True
+                        pending = None
+                    elif ride is not None:
+                        if mode == "DISARM" and ride["moved"] and 0 <= t - ride["t1"] < 30000:
+                            pending = (time.time() + BOOTH_PULL_WAIT_S,
+                                       (int(max(ride["t0"], ride["t1"] - BOOTH_PULL_CAP_MS)), int(ride["t1"]) + 1000))
+                        ride = None
+            # --- the pull, once the chair has sat in DISARM a moment; skipped if a job is busy
+            if pending and time.time() >= pending[0]:
+                window, pending = pending[1], None
+                if BOOTH_PULL and W.mode == "DISARM" and not W.job:
+                    run_job("Pull ride (BT, booth)", lambda w=window: booth_pull(w))
+        except Exception as ex:  # the autopilot must never take the server down
+            print(now_iso(), "booth loop:", type(ex).__name__, ex, flush=True)
+            time.sleep(2)
+
+
+def booth_media_list():
+    try:
+        names = sorted(n for n in os.listdir(BOOTH_MEDIA) if os.path.splitext(n)[1].lower() in BOOTH_VIDEO)
+    except OSError:
+        names = []
+    return [dict(name=n, url="/booth/media/" + urllib.parse.quote(n)) for n in names]
 
 
 # ===================================================================== settings writes
@@ -863,8 +984,23 @@ class Handler(BaseHTTPRequestHandler):
             return self.file("index.html", "text/html")
         if path in ("/app.js", "/app.css", "/tune.js"):
             return self.file(path[1:], "text/javascript" if path.endswith("js") else "text/css")
+        if path in ("/booth", "/booth/"):
+            return self.file("booth.html", "text/html")
+        if path in ("/booth.js", "/booth.css", "/booth-logo.svg"):
+            return self.file(path[1:], {"js": "text/javascript", "css": "text/css", "svg": "image/svg+xml"}[
+                path.rsplit(".", 1)[1]])
+        if path == "/booth/replay.json":
+            return self.media(os.path.join(BOOTH_MEDIA, "replay.json"), "application/json")
+        if path == "/booth/media/":
+            return self.send_json(booth_media_list())
+        if path.startswith("/booth/media/"):
+            name = os.path.basename(urllib.parse.unquote(path[len("/booth/media/"):]))
+            ctype = BOOTH_VIDEO.get(os.path.splitext(name)[1].lower())
+            if not ctype:
+                return self.send_error(404)
+            return self.media(os.path.join(BOOTH_MEDIA, name), ctype)
         if path == "/api/ping":
-            return self.send_json(dict(ok=True, history=W.path))
+            return self.send_json(dict(ok=True, history=W.path, booth=BOOTH))
         if path == "/api/state":
             return self.send_json(W.snapshot())
         if path == "/api/stream":
@@ -888,6 +1024,49 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         self.wfile.write(body)
+
+    def media(self, full, ctype):
+        """A booth file with HTTP Range support (video needs it to seek and loop)."""
+        try:
+            size = os.path.getsize(full)
+            f = open(full, "rb")
+        except OSError:
+            return self.send_error(404)
+        with f:
+            a, b, code = 0, size - 1, 200
+            m = re.fullmatch(r"bytes=(\d*)-(\d*)", (self.headers.get("Range") or "").strip())
+            if m and size:
+                if m.group(1):
+                    a = int(m.group(1))
+                    b = min(int(m.group(2)), size - 1) if m.group(2) else size - 1
+                elif m.group(2):
+                    a = max(0, size - int(m.group(2)))
+                if a > b or a >= size:
+                    self.send_response(416)
+                    self.send_header("Content-Range", f"bytes */{size}")
+                    self.send_header("Content-Length", "0")
+                    self.end_headers()
+                    return
+                code = 206
+            self.send_response(code)
+            self.send_header("Content-Type", ctype)
+            self.send_header("Accept-Ranges", "bytes")
+            self.send_header("Cache-Control", "no-cache")
+            self.send_header("Content-Length", str(b - a + 1))
+            if code == 206:
+                self.send_header("Content-Range", f"bytes {a}-{b}/{size}")
+            self.end_headers()
+            f.seek(a)
+            left = b - a + 1
+            try:
+                while left > 0:
+                    chunk = f.read(min(256 * 1024, left))
+                    if not chunk:
+                        break
+                    self.wfile.write(chunk)
+                    left -= len(chunk)
+            except (ConnectionError, OSError):
+                pass  # the browser cancels ranges all the time while seeking
 
     def sse(self):
         self.send_response(200)
@@ -933,6 +1112,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_json(agent(body))
         if path == "/api/drive":
             return self.send_json(drive(body))
+        if path == "/api/stop":
+            return self.send_json(bt_stop(body.get("source", "page")))
         if path == "/api/agent/ack":
             with W.lock:
                 W.agent_seen = max(W.agent_seen, int(body["upto"]))
@@ -940,6 +1121,64 @@ class Handler(BaseHTTPRequestHandler):
             W.push("status", W.status())
             return self.send_json(dict(ok=True))
         self.send_error(404)
+
+
+# Laptop stop (showcase 2026-12-10): the firmware (main.cpp BT_STOP_PACKET, from build f0f38cf7) takes
+# 0x0E 'STOP' as an automatic disarm in any mode: safety brake latched, chair to DISARM. Sent 6 times over
+# ~0.3 s because the radio drops frames. Older builds ignore it (the remote handler drops unknown ids).
+BT_STOP = b"\x00" + tune_remote.cobs_encode(b"\x0eSTOP")
+BT_STOP_TIMES, BT_STOP_GAP_S = 6, 0.06
+
+
+_STOP_LOCK = threading.Lock()
+_last_stop = dict(at=0.0, result=None)
+
+
+def bt_stop(source):
+    # One middle-click can arrive twice (the booth page and stop_hotkey.py both see it): a second request within
+    # 0.8 s of the last gets that result instead of a second send and a second history line.
+    with _STOP_LOCK:
+        if _last_stop["result"] and time.time() - _last_stop["at"] < 0.8:
+            return dict(_last_stop["result"], duplicate=True)
+        r = _bt_stop(source)
+        _last_stop.update(at=time.time(), result=r)
+        return r
+
+
+def _bt_stop(source):
+    t0 = time.time()
+    mode0 = W.mode                                   # the mode when pressed (it is DISARM by the time we log)
+    link_age = t0 - W.live_at if W.live_at else None
+    sent, err = 0, ""
+    if FAKE:
+        sent = BT_STOP_TIMES
+    else:
+        link = None
+        try:
+            link = tune_remote.BridgeLink(timeout=1.0)
+            for i in range(BT_STOP_TIMES):
+                link.send(BT_STOP)
+                sent += 1
+                if i < BT_STOP_TIMES - 1:
+                    time.sleep(BT_STOP_GAP_S)
+        except (OSError, ConnectionError) as ex:
+            err = f"{type(ex).__name__}: {ex}"
+        finally:
+            if link:
+                link.close()
+    ms = int((time.time() - t0) * 1000)
+    # The bridge takes the bytes even when the radio link is down, so "sent" alone proves nothing: only call
+    # it a success if chair data was arriving when it was pressed (the same link carries the stop).
+    linked = link_age is not None and link_age < 2.5
+    if sent and not linked:
+        err = ("no data from the chair for " + (f"{link_age:.0f} s" if link_age else "this whole session") +
+               ": the Bluetooth link is down, the stop did not reach it")
+    ok = sent > 0 and linked
+    text = (f"STOP sent from the {source} ({sent}x in {ms} ms, chair was in {mode0})" if ok else
+            f"STOP NOT delivered from the {source}: {err or 'no bridge (is the tap running?)'}")
+    print(now_iso(), text, flush=True)
+    W.add("human", "stop", text=text, data=dict(sent=sent, ok=ok, error=err, mode=mode0))
+    return dict(ok=ok, sent=sent, error=err)
 
 
 def human(b):
@@ -1057,11 +1296,13 @@ def serve(port):
         log = open(os.path.join(ROOT, "logs", "pitwall", "server.log"), "a", encoding="utf-8", buffering=1)
         sys.stdout = sys.stderr = log
     W = Wall()
-    for fn in (tail_live, watch_usb, tune_loop):
+    loops = (tail_live, watch_usb, tune_loop) + ((booth_loop,) if BOOTH else ())
+    for fn in loops:
         threading.Thread(target=fn, daemon=True).start()
     srv = ThreadingHTTPServer(("127.0.0.1", port), Handler)
     srv.daemon_threads = True
-    print(now_iso(), f"Pit Wall on http://127.0.0.1:{port}  history {W.path}", flush=True)
+    print(now_iso(), f"Pit Wall on http://127.0.0.1:{port}  history {W.path}"
+          + (f"  booth autopilot on (auto-pull {'on' if BOOTH_PULL else 'off'})" if BOOTH else ""), flush=True)
     srv.serve_forever()
 
 
@@ -1075,15 +1316,18 @@ def call(path, body=None, timeout=10):
         return json.loads(r.read())
 
 
-def up(open_browser=True):
+def up(open_browser=True, booth=False, no_pull=False):
+    page = "/booth" if booth else ""
     try:
-        call("/api/ping", timeout=2)
-        print(f"Pit Wall is already running: http://127.0.0.1:{PORT}")
+        r = call("/api/ping", timeout=2)
+        print(f"Pit Wall is already running: http://127.0.0.1:{PORT}{page}")
+        if booth and not r.get("booth"):
+            print("  ...but without --booth (no autopilot). Run `pitwall.py down`, then `up --booth` again.")
     except (urllib.error.URLError, OSError):
         os.makedirs(os.path.join(ROOT, "logs", "pitwall"), exist_ok=True)
         pyw = os.path.join(os.path.dirname(PY), "pythonw.exe")
         exe = pyw if os.path.exists(pyw) else PY
-        cmdline = f'"{exe}" -X utf8 "{os.path.abspath(__file__)}" --port {PORT} serve'
+        cmdline = f'"{exe}" -X utf8 "{os.path.abspath(__file__)}" --port {PORT} serve' + (" --booth" if booth else "") + (" --no-pull" if no_pull else "")
         # Started through WMI so it is not a child of this shell: T3 stops an agent's own
         # processes when its turn ends (found 2026-12-09), and the page must outlive turns.
         ps = ("$r = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments "
@@ -1099,9 +1343,9 @@ def up(open_browser=True):
         else:
             print("Pit Wall did not start. See logs\\pitwall\\server.log")
             return 1
-        print(f"Pit Wall started: http://127.0.0.1:{PORT}")
+        print(f"Pit Wall started: http://127.0.0.1:{PORT}{page}")
     if open_browser:
-        os.startfile(f"http://127.0.0.1:{PORT}")
+        os.startfile(f"http://127.0.0.1:{PORT}{page}")
     print("Agent: now arm Monitor with `python -X utf8 tools\\pitwall\\pitwall.py watch` (re-arm when it expires).")
     return 0
 
@@ -1206,7 +1450,7 @@ def replay(src, out, start=None, end=None, speed=1.0, mode=None, loop=False):
             for l in body:
                 due = w0 + (clock(l) - t0) / speed
                 while time.time() < due:
-                    time.sleep(min(0.02, due - time.time()))
+                    time.sleep(max(0.0, min(0.02, due - time.time())))
                 rest = l.split(",", 1)[1]
                 if mode and rest.split(",", 1)[0].isdigit() and rest.rsplit(",", 1)[-1].strip() in \
                         ("LEAN", "DISARM", "REMOTE", "ASSIST"):
@@ -1225,14 +1469,18 @@ def parse_hms(text):
 
 
 def main():
-    global PORT
+    global PORT, BOOTH, BOOTH_PULL
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0], epilog=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--port", type=int, default=PORT)
     sub = ap.add_subparsers(dest="cmd", required=True)
-    sub.add_parser("serve")
+    p = sub.add_parser("serve")
+    p.add_argument("--booth", action="store_true", help="the public booth screen's autopilot (page: /booth)")
+    p.add_argument("--no-pull", action="store_true", help="booth: no automatic Bluetooth ride pull after rides")
     p = sub.add_parser("up")
     p.add_argument("--no-open", action="store_true")
+    p.add_argument("--booth", action="store_true", help="start with the booth autopilot and open /booth")
+    p.add_argument("--no-pull", action="store_true", help="booth: no automatic Bluetooth ride pull after rides")
     sub.add_parser("watch")
     sub.add_parser("status")
     sub.add_parser("down")
@@ -1270,9 +1518,11 @@ def main():
     if a.cmd == "replay":
         return replay(a.src, a.out, a.start, a.end, a.speed, a.mode, a.loop)
     if a.cmd == "serve":
+        BOOTH = BOOTH or a.booth
+        BOOTH_PULL = BOOTH_PULL and not a.no_pull
         return serve(PORT)
     if a.cmd == "up":
-        return up(not a.no_open)
+        return up(not a.no_open, a.booth, a.no_pull)
     if a.cmd == "watch":
         return watch()
     if a.cmd == "down":

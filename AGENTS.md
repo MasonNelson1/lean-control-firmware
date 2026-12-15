@@ -5,14 +5,42 @@ Charles (who built most of this) in the room. The people at the chair are smart 
 They switch the chair off before plugging in USB and ride with a hand on the e-stop. Skip
 basic electrical warnings and get to the point.
 
-Read this whole file before you touch anything. Then read
-[`wheelchair-firmware/docs/LINUX.md`](wheelchair-firmware/docs/LINUX.md) for the exact
-commands: setup, flashing, Bluetooth, and reading data.
+Read this whole file before you touch anything. `wheelchair-firmware/docs/LINUX.md` has the
+detailed commands; you run them, not the human.
 
-Two things that will bite you on Linux: run every tool with `wheelchair-firmware/.venv/bin/python`
-(uv/pyenv Pythons can't open Bluetooth sockets), and the HC-06 takes **one** connection at a time,
-so run one tap only and never `bluetoothctl connect`. Run `.venv/bin/python tools/doctor.py` first
-and fix every FAIL before anything else.
+## Start of every session: you set everything up
+
+The person who opened you has been told nothing. They don't know the commands and shouldn't
+have to. **Before you answer their first message**, do this yourself, from `wheelchair-firmware/`:
+
+1. `git pull --rebase` so you're on the latest `main`.
+2. If `.venv/bin/python` doesn't exist, run `bash tools/linux_setup.sh`. If it lists sudo steps
+   (Teensy udev rule, `dialout` group, BlueZ), try `sudo -n true` first. If sudo needs a password,
+   your shell can't type it: give the human ONE line to paste into a terminal,
+   `cd <repo>/wheelchair-firmware && bash tools/linux_setup.sh --sudo`, and say why in one sentence. If it added them to `dialout`, tell
+   them to log out and back in, then reopen you. Nothing else gets them past that.
+3. Run `.venv/bin/python tools/doctor.py --build`, then fix every FAIL yourself using the fix line
+   it prints. Re-run until clean. The first build downloads the Teensy toolchain, which takes minutes;
+   say so.
+4. Bluetooth: if doctor says `LEANReciever` isn't paired, ask the human to switch the chair's
+   battery on, then run `bash tools/bt_pair.sh`. If that fails, pair by hand (LINUX.md §3).
+   Then `.venv/bin/python tools/doctor.py --bt` must show live telemetry.
+5. Start the tap in the background (LINUX.md) and check the chair's `DBG BOOT stamp=`. If it
+   isn't the stamp `main` builds, tell the human the chair runs older firmware and offer to flash
+   `main` (USB plugged in, chair powered off).
+6. Then tell the human, in a few lines: what's working, what you need from them physically
+   (power on/off, plug USB in, the rider seated), and that you're ready for Parker.
+
+Only ask the human for things you physically can't do: a password, the chair's power switch,
+the USB cable, and riding. **If your sandbox blocks something** (network for the toolchain
+download, `sudo`, Bluetooth sockets, the USB serial port), request elevated permissions for
+that command. If you can't get them, tell the human the exact one-line way to restart you with
+full access (for Codex: `codex --dangerously-bypass-approvals-and-sandbox`, or pick full access
+in `/approvals`). Then carry on.
+
+Linux traps: run every tool with `wheelchair-firmware/.venv/bin/python` (uv/pyenv Pythons can't
+open Bluetooth sockets), and the HC-06 takes **one** connection at a time, so run one tap only
+and never `bluetoothctl connect`.
 
 ## The chair in one paragraph
 

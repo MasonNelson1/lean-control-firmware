@@ -9,6 +9,11 @@ Read this whole file before you touch anything. Then read
 [`wheelchair-firmware/docs/LINUX.md`](wheelchair-firmware/docs/LINUX.md) for the exact
 commands: setup, flashing, Bluetooth, and reading data.
 
+Two things that will bite you on Linux: run every tool with `wheelchair-firmware/.venv/bin/python`
+(uv/pyenv Pythons can't open Bluetooth sockets), and the HC-06 takes **one** connection at a time,
+so run one tap only and never `bluetoothctl connect`. Run `.venv/bin/python tools/doctor.py` first
+and fix every FAIL before anything else.
+
 ## The chair in one paragraph
 
 A Teensy 4.1 (`wheelchair-firmware/`, PlatformIO) reads four load cells under the seat plate

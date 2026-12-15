@@ -40,7 +40,7 @@ Charles runs the sessions.
 - The main checkout has one uncommitted change, to `tools/flash.py`. It adds `flash_target.json`, `logs/flash.log`, and an SD pull before each upload.
 - `logs/sd/` is untracked there.
 
-**Everything from 12/08 is on unmerged branches.** Merging needs Charles's say-so.
+**Everything from 12/08 was on branches then** (merged into main on 12/11). Commit and push main freely.
 
 Stamps marked "computed" were never booted. They come from the same hash as `tools/build_stamp.py`, which matches every stamp the chair reported on 12/05 and 12/08.
 
@@ -139,7 +139,6 @@ There were four rounds of three changes, each followed by saves to both the bank
 Tonight, other agents are writing four option documents and an overall plan in `docs/tuning-options/`. Start there. The targets they work to are E18's hand-against-chair table.
 
 Open housekeeping:
-- Merging the 12/08 branches into `main` needs Charles's say-so. That includes deciding whether `tools/flash.py` in the main checkout gets committed.
 - Fix Known issue 1 (the one-line `refreshDirty()`). Until then, every "set once by a flash" value and every reach calibration is lost at power-off.
 - Issue #21 still wants: the motor and gearbox labels, the masses, and hard stops on a full pack before the 7.5 A regen limit is trusted.
 - Pull `LEAN0027` onwards off the card.

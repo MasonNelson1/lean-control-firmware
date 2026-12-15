@@ -10,7 +10,12 @@ file it builds this working tree, as it always did.
 Every click adds one line to logs\flash.log: time, stamp expected, stamp built,
 stamp the chair reported, and the result.
 
-    python -X utf8 wheelchair-firmware\tools\flash.py
+    python -X utf8 wheelchair-firmware\tools\flash.py       (Windows)
+    python3 tools/flash.py                                (Linux, from wheelchair-firmware/)
+
+flash_target.json is laptop-specific (an absolute path). If the folder it names
+does not exist here (another laptop, a fresh clone), this checkout is built
+instead and its expected stamp is ignored.
 
 Chair off (battery switch), USB plugged in. Prints one clear line at the end:
 FLASH OK with the build stamp the chair itself reports, or FLASH FAILED with why.
@@ -24,14 +29,15 @@ through. That is why this tries up to three times.
 import json
 import os
 import re
-import shutil
 import subprocess
 import sys
 import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
-TEENSY_VID = "16C0"
+sys.path.insert(0, HERE)
+import chair_link  # noqa: E402
+
 TARGET = os.path.join(HERE, "flash_target.json")
 LOG = os.path.join(ROOT, "logs", "flash.log")
 
@@ -40,9 +46,13 @@ def target():
     """(folder to build in, stamp it must have or None, what it is)."""
     try:
         t = json.load(open(TARGET, encoding="utf-8"))
-        return t["dir"], (t.get("expect") or "").lower() or None, t.get("what", "")
+        folder, expect, what = t["dir"], (t.get("expect") or "").lower() or None, t.get("what", "")
     except (OSError, ValueError, KeyError):
         return ROOT, None, "this working tree (no flash_target.json)"
+    if not os.path.isdir(folder):
+        # Written on another laptop (e.g. a Windows path on Linux): this checkout is what's here.
+        return ROOT, None, f"this working tree (flash_target.json names {folder}, which is not on this laptop)"
+    return folder, expect, what
 
 
 def record(result, expect, built, chair, what):
@@ -60,37 +70,16 @@ def say(text):
 
 
 def teensy_port():
-    try:
-        from serial.tools import list_ports
-    except ImportError:
-        return None
-    for p in list_ports.comports():
-        if TEENSY_VID in (p.hwid or "").upper():
-            return p.device
-    return None
+    return chair_link.teensy_serial_port()
 
 
 def plugged():
-    """True if Windows sees a Teensy, as a serial port or in its bootloader."""
-    if teensy_port():
-        return True
-    try:
-        out = subprocess.run(
-            ["powershell", "-NoProfile", "-Command",
-             "(Get-PnpDevice -PresentOnly -ErrorAction SilentlyContinue | "
-             "Where-Object { $_.InstanceId -match 'VID_16C0' } | Measure-Object).Count"],
-            capture_output=True, text=True, timeout=20).stdout.strip()
-        return out.isdigit() and int(out) > 0
-    except Exception:
-        return False
+    """True if this laptop sees a Teensy, as a serial port or in its bootloader."""
+    return chair_link.teensy_plugged()
 
 
 def pio():
-    found = shutil.which("pio")
-    if found:
-        return found
-    guess = os.path.join(os.path.expanduser("~"), ".local", "bin", "pio.exe")
-    return guess if os.path.exists(guess) else "pio"
+    return chair_link.find_pio()
 
 
 def build_stamp(root=ROOT):
@@ -160,7 +149,8 @@ def main():
         return 1
     os.chdir(src)
     if not plugged():
-        say("FLASH FAILED: no Teensy on USB. Chair off, cable in, then click again.")
+        say("FLASH FAILED: no Teensy on USB. Chair off, cable in, then click again."
+            + (" (Linux: lsusb should list 16c0.)" if chair_link.LINUX else ""))
         record("FAILED-no-teensy", expect, None, None, what)
         return 2
 
@@ -190,7 +180,10 @@ def main():
         say(f"  upload attempt {attempt} did not take, trying again...")
         time.sleep(3)
     if not ok:
-        say("FLASH FAILED: three upload attempts failed. Unplug and replug the cable, then click again.")
+        print("\n".join((up.stdout + up.stderr).splitlines()[-12:]))
+        hint = (" On Linux a permissions error means the Teensy udev rule is missing: bash tools/linux_setup.sh."
+                if chair_link.LINUX else "")
+        say("FLASH FAILED: three upload attempts failed. Unplug and replug the cable, then click again." + hint)
         record("FAILED-upload", expect, want, None, what)
         return 1
 

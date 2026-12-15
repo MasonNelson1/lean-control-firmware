@@ -1,6 +1,6 @@
 r"""Read and change the chair's firmware settings live, through the tap's bridge.
 
-Run with Windows Python (the bridge listens on Windows localhost):
+Windows: python -X utf8 tools\chair_config.py ...; Linux: .venv/bin/python tools/chair_config.py ...
     python -X utf8 tools\chair_config.py list [--json]
     python -X utf8 tools\chair_config.py get "turn reach"
     python -X utf8 tools\chair_config.py set "braking current" -20 "max rpm" 3000
@@ -399,7 +399,7 @@ class Link:
             self.sock = socket.create_connection((host, port), timeout=timeout)
         except OSError as e:
             raise BridgeError(f"can't reach the tap's bridge at ws://{host}:{port} ({e}). "
-                              "Is `python -X utf8 tools\\chair_tap.py` running (without --no-bridge)?") from None
+                              "Is tools/chair_tap.py running (without --no-bridge)?") from None
         key = base64.b64encode(os.urandom(16)).decode()
         self.sock.sendall((f"GET / HTTP/1.1\r\nHost: {host}:{port}\r\nUpgrade: websocket\r\n"
                            f"Connection: Upgrade\r\nSec-WebSocket-Key: {key}\r\n"

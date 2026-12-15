@@ -54,7 +54,9 @@ def ensure_windows_tools():
             os.chmod(os.path.join(TOOLS_DIR, name), 0o755)
 
 
-if running_under_wsl() and env.subst("$UPLOAD_PROTOCOL") == "teensy-cli":
+# Only when uploading: a plain `pio run` under WSL needs no Windows tools (nor the download).
+uploading = any("upload" in str(t) for t in COMMAND_LINE_TARGETS)  # noqa: F821  (SCons global)
+if running_under_wsl() and uploading and env.subst("$UPLOAD_PROTOCOL") == "teensy-cli":
     ensure_windows_tools()
     env.Replace(
         REBOOTER=os.path.join(TOOLS_DIR, "teensy_reboot.exe"),

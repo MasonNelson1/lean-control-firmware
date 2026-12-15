@@ -2,6 +2,7 @@ r"""One-click "Get data": make sure the chair's Bluetooth log is being captured,
 and say how much of the last few minutes actually arrived.
 
     python -X utf8 wheelchair-firmware\tools\get_data.py [minutes]
+    .venv/bin/python tools/get_data.py [minutes]          (Linux, from wheelchair-firmware/)
 
 Click it after a ride, before telling Claude to look. It:
   1. starts the Bluetooth tap (tools\chair_tap.py) in its own window if no tap is
@@ -38,8 +39,15 @@ def tap_alive(seconds=8):
 
 
 def start_tap():
-    flags = getattr(subprocess, "CREATE_NEW_CONSOLE", 0)
-    subprocess.Popen([sys.executable, "-X", "utf8", os.path.join(HERE, "chair_tap.py")], cwd=ROOT, creationflags=flags)
+    cmd = [sys.executable, "-X", "utf8", os.path.join(HERE, "chair_tap.py")]
+    if os.name == "nt":
+        subprocess.Popen(cmd, cwd=ROOT, creationflags=subprocess.CREATE_NEW_CONSOLE)
+        return
+    # Linux: detached, so it outlives this script and the terminal; its console goes to logs/live/tap.out.
+    os.makedirs(os.path.dirname(CURRENT), exist_ok=True)
+    out = open(os.path.join(os.path.dirname(CURRENT), "tap.out"), "ab")
+    subprocess.Popen(cmd, cwd=ROOT, stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT,
+                     start_new_session=True)
 
 
 def tail_rows(minutes):
@@ -74,7 +82,8 @@ def number(text):
 def main():
     minutes = float(sys.argv[1]) if len(sys.argv) > 1 else 6.0
     if not tap_alive():
-        say("The Bluetooth tap is not writing. Starting it in its own window...")
+        say("The Bluetooth tap is not writing. Starting it " +
+            ("in its own window..." if os.name == "nt" else "in the background (console: logs/live/tap.out)..."))
         start_tap()
         for _ in range(20):
             time.sleep(1)

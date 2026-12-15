@@ -15,6 +15,7 @@ node_modules/
 .DS_Store
 wheelchair-firmware/logs/live/
 wheelchair-firmware/logs/sd/
+wheelchair-firmware/logs/flash.log
 wheelchair-firmware/src/build_stamp.h
 
 # Large team files (CDR, poster drafts, templates). Only the catalog is tracked.

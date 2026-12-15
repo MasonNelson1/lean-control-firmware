@@ -1,11 +1,16 @@
 r"""Read-only tap on the chair's telemetry, so Claude (or anyone) can tail it live.
 
-Run with Windows Python, always with -X utf8 (Windows defaults to cp1252):
+Windows Python, always with -X utf8 (Windows defaults to cp1252):
     python -X utf8 tools\chair_tap.py            # auto-picks the paired HC-06's outgoing COM port
     python -X utf8 tools\chair_tap.py --port COM7
     python -X utf8 tools\chair_tap.py --list     # show serial ports
     python -X utf8 tools\chair_tap.py --bt       # straight RFCOMM to the HC-06, no COM port
                                                  # (also the fallback when no BT COM port exists)
+Linux (pair the HC-06 once with tools/bt_pair.sh; use the distro Python or the
+.venv tools/linux_setup.sh makes, since uv's Pythons lack Bluetooth sockets):
+    .venv/bin/python tools/chair_tap.py               # RFCOMM to "LEANReciever", MAC found via bluetoothctl
+    .venv/bin/python tools/chair_tap.py --bt 98:DA:60:0A:41:3C
+    .venv/bin/python tools/chair_tap.py --port /dev/rfcomm0   # after: sudo rfcomm bind 0 <MAC> 1
 Not from WSL: it can't see Bluetooth or USB serial.
 
 Reconnects by itself after an e-stop or power cycle.
@@ -33,6 +38,9 @@ import time
 import serial
 from serial.tools import list_ports
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import chair_link  # noqa: E402
+
 # Same columns the dashboard's app.py parses; the last column is the drive mode.
 HEADER = ("host_time,time_ms,F,B,L,R,total,userWeight,speed,turn,leftTargetRPM,rightTargetRPM,"
           "leftSmoothedRPM,rightSmoothedRPM,stopped,leftActualRPM,rightActualRPM,"
@@ -40,7 +48,7 @@ HEADER = ("host_time,time_ms,F,B,L,R,total,userWeight,speed,turn,leftTargetRPM,r
 LOG_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "logs", "live")
 
 
-CHAIR_MAC = "98:DA:60:0A:41:3C"  # the HC-06 "LEANReciever"
+CHAIR_MAC = chair_link.CHAIR_MAC  # the HC-06 "LEANReciever"
 
 
 class RfcommLink:
@@ -49,13 +57,10 @@ class RfcommLink:
     the module's BLE pairing (which gets no COM port)."""
 
     def __init__(self, mac):
-        self.sock = socket.socket(socket.AF_BLUETOOTH, socket.SOCK_STREAM, socket.BTPROTO_RFCOMM)
-        self.sock.settimeout(15)
         try:
-            self.sock.connect((mac, 1))
+            self.sock = chair_link.open_rfcomm(mac, timeout=15)
         except OSError as e:
-            self.sock.close()
-            raise serial.SerialException(f"RFCOMM connect to {mac}: {e}")
+            raise serial.SerialException(str(e))
         self.sock.settimeout(1)
 
     in_waiting = 0
@@ -196,8 +201,9 @@ def main():
     ap.add_argument("--list", action="store_true")
     ap.add_argument("--bridge-port", type=int, default=8766)
     ap.add_argument("--no-bridge", action="store_true")
-    ap.add_argument("--bt", nargs="?", const=CHAIR_MAC, metavar="MAC",
-                    help=f"connect straight over Bluetooth RFCOMM, no COM port (default {CHAIR_MAC})")
+    ap.add_argument("--bt", nargs="?", const="auto", metavar="MAC",
+                    help=f"connect straight over Bluetooth RFCOMM, no COM port (default: the device named "
+                         f"{chair_link.CHAIR_NAME} per bluetoothctl, else {CHAIR_MAC})")
     args = ap.parse_args()
 
     if args.list:
@@ -211,13 +217,19 @@ def main():
         if len(candidates) == 1:
             port = candidates[0].device
         elif not candidates:
-            args.bt = CHAIR_MAC  # no classic pairing: go straight to the module
+            args.bt = "auto"  # no classic COM port (or not Windows): go straight to the module
         else:
             print("Several Bluetooth ports; pass --port or --bt. Ports:", file=sys.stderr)
             for p in list_ports.comports():
                 print(f"  {p.device:8} {p.description}  [{p.hwid}]", file=sys.stderr)
             sys.exit(2)
     if args.bt:
+        args.bt = chair_link.chair_mac(None if args.bt == "auto" else args.bt)
+        if not chair_link.has_rfcomm():
+            print(f"This Python ({sys.executable}) has no Bluetooth RFCOMM sockets. Use the distro Python "
+                  "(/usr/bin/python3) or the .venv from tools/linux_setup.sh, or bind a port "
+                  f"(sudo rfcomm bind 0 {args.bt} 1) and pass --port /dev/rfcomm0.", file=sys.stderr)
+            sys.exit(2)
         port = f"bt:{args.bt}"
 
     os.makedirs(LOG_DIR, exist_ok=True)
@@ -242,12 +254,18 @@ def main():
         if bridge:
             print(f"Bridge for the dashboard on ws://127.0.0.1:{args.bridge_port}", flush=True)
         last_report = time.monotonic()
+        last_fail, last_fail_at = None, 0.0
         while True:  # reconnect forever: the chair gets e-stopped and power-cycled
             try:
                 ser = RfcommLink(args.bt) if args.bt else serial.Serial(port, args.baud, timeout=1)
-            except (serial.SerialException, OSError):
+            except (serial.SerialException, OSError) as e:
+                # Say why on the console (not the log), once per reason or every minute.
+                if str(e) != last_fail or time.monotonic() - last_fail_at > 60:
+                    print(f"{dt.datetime.now():%H:%M:%S} waiting for the chair: {e}", flush=True)
+                    last_fail, last_fail_at = str(e), time.monotonic()
                 time.sleep(3)
                 continue
+            last_fail = None
             note(f"link up on {port}")
             if bridge:
                 with bridge.ser_lock:

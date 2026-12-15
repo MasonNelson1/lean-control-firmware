@@ -23,9 +23,17 @@
 //   - a likely protection trip (TripDetector): DBG EVT <ms> regen-trip ...
 //   - a VESC goes silent (it may be rebooting, and comes back at -3 A)
 //   - a read-back disagrees with what was sent (a VESC rebooted, or ignored us)
-// Raises are sent only in DISARM, with both VESCs reporting, after the one-shot
-// settings write (vesc_apply.h) has finished: that routine writes a whole mcconf
-// read from the VESC, and must never be the thing that stores a raised limit.
+// Raises are sent only with both VESCs reporting and both limits read back (never
+// blind: the frame also sets l_in_current_max, which is sent as read), and never
+// while a VESC settings write runs (vesc_apply.h retired, vesc_patch.h): those
+// write a whole mcconf read from the VESC, and must never be the thing that
+// stores a raised limit.
+// Up to the 7.5 A baseline a raise goes in ANY mode (Charles, 2026-12-15: regen
+// is 7.5 A from power-on, armed or not; before this a rider who armed in the
+// first seconds rode at 3 A). Above the baseline (the trip test, up to 10 A) a
+// raise still needs DISARM, and so does the soft fall-back's recovery climb.
+// The frame is the one a fall-back already sends mid-ride: it doesn't stop the
+// motor (above).
 //
 // Pure logic, no Arduino: main.cpp feeds Inputs every loop, sends the frames and
 // reads asked for in Output, and passes every GET_MCCONF reply to onMcconf().
@@ -53,6 +61,7 @@ constexpr uint16_t MCCONF_IN_MAX_AT = 17;
 constexpr uint16_t MCCONF_IN_MIN_AT = 21;
 
 constexpr float DefaultA = common::REGEN_LIMIT_DEFAULT_A;
+constexpr float BaselineA = common::REGEN_LIMIT_BASELINE_A;
 constexpr float MatchA = 0.01f;          // the VESC stores what it got: int32 mA / 1e3, exact to 1 mA
 constexpr uint32_t VerifyDelayMs = 250;  // read back only after any GET asked before the send has answered (monitor waits 150 ms)
 constexpr uint32_t ReadTimeoutMs = 500;  // GET_MCCONF reply ≈ 20 ms on the bus, plus one VALUES poll ahead of it
@@ -244,6 +253,13 @@ struct Output
 class Controller
 {
 public:
+  // startA: the target before anything is known. main.cpp starts at the 7.5 A
+  // baseline (Charles, 2026-12-15: "always 7.5 unless a designed fall-back"), so
+  // each VESC's first read is answered with 7.5 A directly: one frame, no dip to
+  // 3 A on the way. The tests' default rig starts at the 3 A fall-back value.
+  Controller() = default;
+  explicit Controller(float startA) : target_(startA) {}
+
   Output update(const Inputs &in)
   {
     Output out;
@@ -308,7 +324,7 @@ public:
       else
       {
         const char *why = !in.applyDone      ? "vesc-apply-pending"
-                          : !in.disarmed     ? "not-disarmed"
+                          : !in.disarmed && in.requestedA > BaselineA + MatchA ? "not-disarmed"
                           : !in.fresh[0] || !in.fresh[1] ? "vesc-silent"
                           : nullptr;
         if (!why && !readyToRaise())
@@ -368,7 +384,15 @@ public:
     {
       Side &s = s_[i];
       const bool differs = s.sentKnown && fabsf(s.sentA - target_) > MatchA;
-      const bool send = s.maxKnown && (force || (in.fresh[i] && differs && s.failures < MaxVerifyFailures));
+      // A frame that RAISES a VESC (its read is below the target: the power-on
+      // send when the controller starts at the baseline) waits until both VESCs
+      // are talking and read and no VESC settings write runs, like any raise.
+      // Lowering never waits.
+      const bool raising = target_ > s.sentA + MatchA;
+      const bool raiseOk = in.applyDone && in.fresh[0] && in.fresh[1] && s_[0].sentKnown && s_[1].sentKnown &&
+                           s_[0].maxKnown && s_[1].maxKnown;
+      const bool send = s.maxKnown && (force || (in.fresh[i] && differs && (!raising || raiseOk) &&
+                                                 s.failures < MaxVerifyFailures));
       if (!send)
         continue;
       out.send[i] = {true, -target_, s.maxA};
@@ -526,6 +550,17 @@ public:
   // known and no read-back is outstanding. main.cpp holds a raise back until
   // then, so the boot value is never refused (and reset) for being early.
   bool ready() const { return readyToRaise(); }
+
+  // True when a raise to `askedA` would be taken now (main.cpp updateRegen;
+  // until then it passes the limit in force, so the 7.5 A power-on value is
+  // held, not refused). No VESC write running, both VESCs talking, both limits
+  // read and no read-back outstanding; DISARM only above the baseline. Not
+  // DISARM up to it: the chair is at the baseline from power-on in every mode.
+  bool raiseAllowed(const Inputs &in, float askedA) const
+  {
+    return in.applyDone && in.fresh[0] && in.fresh[1] && readyToRaise() &&
+           (in.disarmed || askedA <= BaselineA + MatchA);
+  }
 
   // Queued log lines (main.cpp writes them when Bluetooth has room).
   bool hasLine() const { return count_ != 0; }

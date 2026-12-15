@@ -98,7 +98,7 @@ static vescprobe::Reply probeReply;
 static vescapply::Applier vescApplier; // one-shot approved VESC settings write (vesc_apply.h; retired)
 static vescapply::Patcher vescPatcher; // VESC settings writes/reads over Bluetooth (tools/vesc_set.py)
 static vescmon::Monitor vescMonitor;   // read-only GET_VALUES poll + fault watch (vesc_monitor.h)
-static regen::Controller regenControl; // live battery regen limit test (regen_limit.h)
+static regen::Controller regenControl(regen::BaselineA); // battery regen limit (regen_limit.h): 7.5 A from power-on
 static bool vescJobActive() { return vescApplier.active() || vescPatcher.active(); }
 static config::Status vescPatchCommand(uint8_t command, const uint8_t *body, size_t size, bool, config::Writer &out);
 // Config-protocol extension commands: 0x50-0x52 the Bluetooth ride log (bt_log.h,
@@ -1312,24 +1312,10 @@ static void updateModeInputs()
     input.leanHeld = rawLow[btnguard::Lean];
     input.profileSettled = profileKnob.settled();
     input.pendingProfile = pendingProfile;
-    // Power-on (game of 2026-12-08): the regen limit starts at 3 A and is raised
-    // to the 7.5 A baseline only in DISARM, about 10-15 s after the battery comes
-    // on. After a restart at 18:37 the rider pressed LEAN first and rode 16 minutes
-    // at 3 A; his stops chattered five times as much. So for the first
-    // REGEN_BOOT_HOLD_MS, while that raise is still owed, presses in DISARM are
-    // discarded like during a calibration. Never while armed, and never for
-    // longer: a VESC that does not answer must not lock the chair.
-    constexpr uint32_t REGEN_BOOT_HOLD_MS = 20000;
-    const bool regenOwed = millis() < REGEN_BOOT_HOLD_MS && modeState.current() == DISARM &&
-                           settings::regenLimit.get() > regenControl.target() + regen::MatchA;
-    static bool regenHoldLogged = false;
-    if (regenOwed && !regenHoldLogged &&
-        (input.lean.edge || input.remote.edge))
-    {
-        regenHoldLogged = true;
-        telemetry::Telemetry::logf("DBG EVT %lu press-ignored why=regen-not-raised\n", static_cast<unsigned long>(millis()));
-    }
-    input.calibrationActive = leanMode.calibrationActive() || regenOwed;
+    // No power-on button hold for the regen limit any more (2026-12-15): it is
+    // raised to the 7.5 A baseline in any mode as soon as both VESCs have been
+    // read (updateRegen), so arming early no longer leaves the rider at 3 A.
+    input.calibrationActive = leanMode.calibrationActive();
     const mode selectedBefore = modeState.selected();
     // Refresh only the seat reading, leaving the control/telemetry sample intact.
     if (modeState.needsSeatSample(input))
@@ -1834,11 +1820,12 @@ static void updateRegen(uint32_t now)
     // The setting starts at the 7.5 A baseline at power-on (drive_constants.h),
     // before either VESC has been heard from, and the controller refuses a raise
     // it can't make yet and resets the setting to 3 A. So a raise is only passed
-    // on once it would be accepted (DISARM, no VESC write running, both VESCs
-    // talking, their limits known and no read-back outstanding); until then the
-    // controller is asked for what is already in force. Logged once per raise.
+    // on once it would be accepted (regen::Controller::raiseAllowed: no VESC
+    // write running, both VESCs talking, their limits known and no read-back
+    // outstanding, in any mode up to the baseline, DISARM above it); until then
+    // the controller is asked for what is already in force. Logged once per raise.
     const float asked = settings::regenLimit.get();
-    const bool raiseAllowed = in.disarmed && in.applyDone && in.fresh[0] && in.fresh[1] && regenControl.ready();
+    const bool raiseAllowed = regenControl.raiseAllowed(in, asked);
     const bool raise = asked > regenControl.target() + regen::MatchA;
     in.requestedA = (raise && !raiseAllowed) ? regenControl.target() : asked;
     if (raise && raiseAllowed)

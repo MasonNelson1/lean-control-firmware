@@ -1,5 +1,5 @@
-// LEAN booth screen: attract (reel + recorded ride), live ride, ride recap. Read-only: this page never sends
-// anything to the server beyond GETs, and nothing at all to the chair.
+// LEAN booth screen: attract (reel + recorded ride), live ride, ride recap.
+// The only command this page sends is STOP on a middle-click inside the focused page.
 "use strict";
 const RPM_MS = 0.0319, TRACK = 0.94, SQUARE = 4.572;   // wheel RPM -> m/s (24" wheels), track width, 15 ft
 const K = { t: 0, F: 1, B: 2, L: 3, R: 4, speed: 6, turn: 7, la: 12, ra: 13, mode: 17 };  // LIVE_KEYS indexes
@@ -276,7 +276,7 @@ function connect() {
     try { const d = parse(e.data); if (d.status && d.status.live) onRows(d.live.slice(-60)); } catch (_) {}
   });
   es.addEventListener("live", (e) => { try { onRows(parse(e.data)); } catch (_) {} });
-  // every STOP the server records (this page, or stop_hotkey.py's middle-click anywhere) flashes the edge
+  // Every STOP the server records flashes the edge.
   es.addEventListener("event", (e) => {
     try { const ev = parse(e.data); if (ev.kind === "stop") flashStop(!!(ev.data && ev.data.ok)); } catch (_) {}
   });
@@ -435,8 +435,12 @@ function flashStop(ok) {
   clearTimeout(stopFlashT);
   stopFlashT = setTimeout(() => document.body.classList.remove("stop-ok", "stop-fail"), 2500);
 }
-document.addEventListener("mousedown", (e) => { if (e.button === 1) { e.preventDefault(); sendStop(); } });
-document.addEventListener("auxclick", (e) => { if (e.button === 1) e.preventDefault(); });
+document.addEventListener("mousedown", (e) => {
+  if (e.button !== 1 || !document.hasFocus()) return;
+  e.preventDefault();
+  sendStop();
+});
+document.addEventListener("auxclick", (e) => { if (e.button === 1 && document.hasFocus()) e.preventDefault(); });
 
 // fullscreen: F11, or the f key
 document.addEventListener("keydown", (e) => {

@@ -8,9 +8,4 @@ $cmd = "`"$brave`" --remote-debugging-port=9334 --user-data-dir=`"$prof`" --no-f
 Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{CommandLine = $cmd } | Out-Null
 Write-Output "Booth Brave started (debug port 9334): http://127.0.0.1:7788/booth  -- press F11 for full screen"
 
-# Middle mouse button anywhere = STOP to the chair (stop_hotkey.py; one copy only, it checks itself).
-# The real interpreter, not the WindowsApps alias (WMI cannot start the alias).
-$pyw = (python -c "import sys; print(sys.executable)") -replace 'python\.exe$', 'pythonw.exe'
-$hk = "`"$pyw`" `"$PSScriptRoot\stop_hotkey.py`""
-Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{CommandLine = $hk } | Out-Null
-Write-Output "Middle-click STOP armed everywhere (one high beep = delivered, two low beeps = NOT delivered)"
+Write-Output "Middle-click inside the focused booth page to send STOP."

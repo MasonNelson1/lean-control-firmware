@@ -1134,8 +1134,7 @@ _last_stop = dict(at=0.0, result=None)
 
 
 def bt_stop(source):
-    # One middle-click can arrive twice (the booth page and stop_hotkey.py both see it): a second request within
-    # 0.8 s of the last gets that result instead of a second send and a second history line.
+    # Reuse the last result for 0.8 s to avoid duplicate sends and history entries.
     with _STOP_LOCK:
         if _last_stop["result"] and time.time() - _last_stop["at"] < 0.8:
             return dict(_last_stop["result"], duplicate=True)

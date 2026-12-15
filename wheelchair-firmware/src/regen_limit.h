@@ -253,6 +253,13 @@ struct Output
 class Controller
 {
 public:
+  // startA: the target before anything is known. main.cpp starts at the 7.5 A
+  // baseline (Charles, 2026-12-15: "always 7.5 unless a designed fall-back"), so
+  // each VESC's first read is answered with 7.5 A directly: one frame, no dip to
+  // 3 A on the way. The tests' default rig starts at the 3 A fall-back value.
+  Controller() = default;
+  explicit Controller(float startA) : target_(startA) {}
+
   Output update(const Inputs &in)
   {
     Output out;
@@ -377,7 +384,15 @@ public:
     {
       Side &s = s_[i];
       const bool differs = s.sentKnown && fabsf(s.sentA - target_) > MatchA;
-      const bool send = s.maxKnown && (force || (in.fresh[i] && differs && s.failures < MaxVerifyFailures));
+      // A frame that RAISES a VESC (its read is below the target: the power-on
+      // send when the controller starts at the baseline) waits until both VESCs
+      // are talking and read and no VESC settings write runs, like any raise.
+      // Lowering never waits.
+      const bool raising = target_ > s.sentA + MatchA;
+      const bool raiseOk = in.applyDone && in.fresh[0] && in.fresh[1] && s_[0].sentKnown && s_[1].sentKnown &&
+                           s_[0].maxKnown && s_[1].maxKnown;
+      const bool send = s.maxKnown && (force || (in.fresh[i] && differs && (!raising || raiseOk) &&
+                                                 s.failures < MaxVerifyFailures));
       if (!send)
         continue;
       out.send[i] = {true, -target_, s.maxA};

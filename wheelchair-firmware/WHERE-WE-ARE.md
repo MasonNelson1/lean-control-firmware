@@ -77,7 +77,7 @@ Checked against `3c19b6b`. "Kept where" has three answers:
 
 | Setting (id) | Value at power-on | Kept where | Note |
 |---|---|---|---|
-| Regen limit per side (111) | 3 A, then 7.5 A about 6 s after the Teensy starts (`regen-raise` at 5.9 s in every SD file), in any mode since 2026-12-15 | RAM | The 20 s power-on button hold (`34ff218`) is gone with it: arming early no longer leaves the rider at 3 A. After a regen trip, a silent VESC or a read-back mismatch it stays at 3 A. |
+| Regen limit per side (111) | 7.5 A, sent to each VESC at its first read (about 6 s after the Teensy starts, when the VESCs first answer), in any mode, since 2026-12-15. Before that each VESC runs at what it stored (−8.5 A today) | RAM | The 20 s power-on button hold (`34ff218`) is gone with it: arming early no longer leaves the rider at 3 A. After a regen trip, a silent VESC or a read-back mismatch it stays at 3 A. |
 | Forward curve (30) | 0.5, 0.25 | Saved; also the code default | A square law. |
 | Turn curve (31) | 0.35, 0.2 | Saved; also the default | |
 | Forward smoothing near standstill (70) | most likely 0.15 s (the code default) | Saved | Fixes 3 seeded 0.08, which was not saved (Known issue 1). Not printed anywhere; unverified. |

@@ -454,10 +454,12 @@ constexpr float REGEN_LIMIT_MAX_RAISE_A = 2.5f;
 //  - Both VESCs hold -8.5 A in their own flash (stored by a Bluetooth settings
 //    write made while the chair held 8.5 A; in every snapshot from 2026-12-02
 //    19:34 on), so each VESC powers up at 8.5 A, above the baseline. The Teensy
-//    reads that, sends 3 A in the same loop and then 7.5 A once both have
-//    confirmed, armed or not (regen_limit.h; the "-8.5 A" and "power-on armed"
-//    tests in tests/native/regen_limit_test.cpp). A VESC the Teensy cannot read
-//    stays at what it stored, and the other one stays at 3 A until it can.
+//    reads that and sends 7.5 A in the same loop, armed or not: main.cpp builds
+//    the controller at the baseline (2026-12-15), so there is no dip to 3 A on
+//    the way (the "main start" tests in tests/native/regen_limit_test.cpp). A
+//    VESC holding less (the old -3 A) is raised to 7.5 A once both VESCs are
+//    read. A VESC the Teensy cannot read stays at what it stored, and the other
+//    one is lowered to 7.5 A if it holds more, but not raised, until it can.
 //  - A Bluetooth VESC settings write stores the whole live motor config of the
 //    one VESC it is sent to, so from this build on it stores -7.5 A there (or
 //    the lower limit in force after a fall-back). That is intended: the write

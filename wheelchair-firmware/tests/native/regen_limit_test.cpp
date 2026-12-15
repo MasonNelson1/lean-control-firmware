@@ -226,7 +226,7 @@ struct Rig
     // held at the limit in force, so the boot value is never refused.
     bool likeMain = false;
 
-    Rig()
+    explicit Rig(float startA = DefaultA) : c(startA)
     {
         in.ids[0] = 2;
         in.ids[1] = 26;
@@ -372,6 +372,71 @@ static void controller()
     // 2026-12-15 (Charles): 7.5 A from power-on in every mode. Before this the
     // raise waited for DISARM, and a rider who armed in the first seconds rode at
     // 3 A (the 12/08 game: 16 minutes, "braking seems really slow").
+    // main.cpp builds the controller at the baseline (2026-12-15, Charles: always
+    // 7.5 A). These rigs start where main.cpp does.
+    test("main start, armed, VESCs holding -8.5 A: one frame each, straight to 7.5 A, never 3 A", [] {
+        Rig r(common::REGEN_LIMIT_BASELINE_A);
+        r.likeMain = true;
+        r.in.disarmed = false;
+        r.vMin[0] = r.vMin[1] = -8.5f;
+        r.field = common::REGEN_LIMIT_BASELINE_A;
+        while (r.now < 3000)
+        {
+            r.tick();
+            for (int i = 0; i < 2; ++i)
+                if (r.sends[i] >= 1)
+                    CHECK(r.vMin[i] == -7.5f); // spoken to: exactly the baseline
+        }
+        CHECK(r.sends[0] == 1 && r.sends[1] == 1 && !has(r.lines, "set=3.0") && r.resets == 0);
+        CHECK(has(r.lines, "DBG REGEN set=7.5 id=2 readback=7.5 ok=1") && has(r.lines, "DBG REGEN set=7.5 id=26 readback=7.5 ok=1"));
+        CHECK(r.c.target() == 7.5f && r.field == 7.5f && r.c.ready() && r.c.atOrBelow(7.5f));
+    });
+    test("main start, armed, VESCs holding the old -3 A: raised to 7.5 A once both are read, one frame each", [] {
+        Rig r(common::REGEN_LIMIT_BASELINE_A);
+        r.likeMain = true;
+        r.in.disarmed = false;
+        r.field = common::REGEN_LIMIT_BASELINE_A;
+        r.run(2000);
+        CHECK(r.vMin[0] == -7.5f && r.vMin[1] == -7.5f && r.sends[0] == 1 && r.sends[1] == 1);
+        CHECK(r.resets == 0 && !has(r.lines, "refused"));
+    });
+    test("main start, one VESC silent: the other is never raised above what it holds; 7.5 A on both once it talks", [] {
+        Rig r(common::REGEN_LIMIT_BASELINE_A);
+        r.likeMain = true;
+        r.in.disarmed = false;
+        r.silent[1] = true;
+        r.field = common::REGEN_LIMIT_BASELINE_A;
+        r.run(4000);
+        CHECK(r.vMin[0] == -3.0f && r.sends[0] == 0 && r.sends[1] == 0 && !r.c.atOrBelow(7.5f));
+        r.silent[1] = false;
+        r.run(2000);
+        CHECK(r.vMin[0] == -7.5f && r.vMin[1] == -7.5f && r.resets == 0);
+    });
+    test("main start, a VESC settings write running at power-on: no raise frame until it ends", [] {
+        Rig r(common::REGEN_LIMIT_BASELINE_A);
+        r.likeMain = true;
+        r.in.applyDone = false;
+        r.field = common::REGEN_LIMIT_BASELINE_A;
+        r.run(3000);
+        CHECK(r.sends[0] == 0 && r.sends[1] == 0 && r.vMin[0] == -3.0f && r.vMin[1] == -3.0f);
+        r.in.applyDone = true;
+        r.run(2000);
+        CHECK(r.vMin[0] == -7.5f && r.vMin[1] == -7.5f);
+    });
+    test("main start, then a VESC goes silent while riding: 3 A on both and it stays", [] {
+        Rig r(common::REGEN_LIMIT_BASELINE_A);
+        r.likeMain = true;
+        r.in.disarmed = false;
+        r.field = common::REGEN_LIMIT_BASELINE_A;
+        r.run(2000);
+        CHECK(r.vMin[0] == -7.5f && r.vMin[1] == -7.5f);
+        r.silent[1] = true;
+        r.run(500);
+        r.silent[1] = false;
+        r.vMin[1] = -3.0f; // rebooted
+        r.run(30000);
+        CHECK(r.c.target() == 3.0f && r.vMin[0] == -3.0f && r.vMin[1] == -3.0f && r.field == 3.0f);
+    });
     test("power-on armed (LEAN), VESCs holding -8.5 A: lowered to 3 A, then 7.5 A on both without DISARM", [] {
         Rig r;
         r.likeMain = true;

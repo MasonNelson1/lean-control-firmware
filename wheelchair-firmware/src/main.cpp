@@ -98,7 +98,7 @@ static vescprobe::Reply probeReply;
 static vescapply::Applier vescApplier; // one-shot approved VESC settings write (vesc_apply.h; retired)
 static vescapply::Patcher vescPatcher; // VESC settings writes/reads over Bluetooth (tools/vesc_set.py)
 static vescmon::Monitor vescMonitor;   // read-only GET_VALUES poll + fault watch (vesc_monitor.h)
-static regen::Controller regenControl; // live battery regen limit test (regen_limit.h)
+static regen::Controller regenControl(regen::BaselineA); // battery regen limit (regen_limit.h): 7.5 A from power-on
 static bool vescJobActive() { return vescApplier.active() || vescPatcher.active(); }
 static config::Status vescPatchCommand(uint8_t command, const uint8_t *body, size_t size, bool, config::Writer &out);
 // Config-protocol extension commands: 0x50-0x52 the Bluetooth ride log (bt_log.h,

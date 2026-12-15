@@ -14,15 +14,15 @@ node_modules/
 !.vscode/extensions.json
 .DS_Store
 wheelchair-firmware/logs/live/
-wheelchair-firmware/logs/sd/
-wheelchair-firmware/logs/flash.log
 wheelchair-firmware/src/build_stamp.h
 
 # Large team files (CDR, poster drafts, templates). Only the catalog is tracked.
 files/*
 !files/CATALOG.md
 
-# Ride logs pulled off the SD card and the booth reel videos stay local (big; ride data; the reel lives in OneDrive LEAN\Media)
-wheelchair-firmware/logs/sd/
+# Booth reel videos stay local (the reel lives in OneDrive LEAN\Media). Live Bluetooth logs (logs/live, ~600 MB) are zipped to the team Drive.
 wheelchair-firmware/tools/pitwall/booth-media/
 __pycache__/
+
+# Charles's machine-specific memory (his GitHub accounts); the rest of ai-context/memory is shared
+ai-context/memory/lean-github-account.md

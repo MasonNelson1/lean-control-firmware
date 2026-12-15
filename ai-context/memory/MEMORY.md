@@ -1,0 +1,34 @@
+- [START HERE after 2026-12-09](lean-start-here-after-2026-12-08.md) — chair on f0f38cf7 = main (all-data merged 12/11, worktrees gone); first ride = 180-into-sprint overshoot check
+- [Parker handoff 12/16](lean-parker-handoff-linux-codex.md) — friend tunes on Linux + Codex CLI; rules in root AGENTS.md, commands in docs/LINUX.md; no Pit Wall
+- [Showcase booth screen](lean-showcase-booth.md) — `pitwall.py up --booth --no-pull` → :7788/booth; reel + media in OneDrive LEAN\Media
+- [Pit Wall](lean-pitwall.md) — Charles-only; NOT part of the Parker handoff. riding sessions run through the localhost:7788 page: `pitwall.py up`, Monitor `pitwall.py watch`, answer with say/propose cards (skill "pitwall")
+- [Main is the one branch](lean-main-is-the-chair-branch.md) — since 12/11 main = what the chair runs; one checkout, 7 parked branches only
+- [Commit and push main freely](commit-freely-dev-setup.md) — no asking since 2026-12-15; stage only your own files
+- [Tuned constants are deliberate](lean-hardcoded-numbers-deliberate.md) — don't touch odd numbers; explain them in code comments, not CLAUDE.md
+- [LEAN team expertise](lean-team-expertise.md) — skip basic electrical warnings; chair is off for USB, live data is via HC-06 Bluetooth
+- [LEAN Bluetooth module](lean-bluetooth-module.md) — "LEANReciever", PIN 8976, pair the classic (not BLE) entry for a COM port
+- [High trust for LEAN agents](lean-high-trust-agents.md) — no minimal-diff constraint on dev branches; ask before motor uploads
+- [LEAN GitHub account](lean-github-account.md) — use FriChaFri; plain git push works from the Windows clone (credential manager), gh does not; track work in issues
+- [Windows setup](lean-windows-setup.md) — moved off WSL 2026-11-27: uv pio, tap via python -X utf8; native tests now run on Windows with zig (`tools/run_tests.py`), not WSL
+- [End user Parker](lean-end-user-parker.md) — paralyzed from the waist down; upper-body-only lean; beware hip-thrust artifact
+- [Experiments + hardware-first](lean-experiments-hardware-first.md) — catalog every chair test in experiments/; weird data → investigate hardware first
+- [Data presentation](lean-data-presentation.md) — interpretation first, raw table for Mason, chart for Charles
+- [Upload rules](lean-upload-rules.md) — telemetry-only uploads are fine; behaviour changes must be flagged first
+- [Live prototyping speed](lean-live-prototyping-speed.md) — answer first; delegate long work to subagents during chair tests
+- [Data-needed reminders](lean-data-needed-reminders.md) — nudge Charles on missing braking data; checklist is issue #21, rewrite is #20
+- [See all the data](lean-see-all-data.md) — Charles wants every chair signal visible; missing DBG lines = old firmware, offer a flash of current main
+- [Quiet on monitor events](quiet-on-monitor-events.md) — no chat reply per watcher event; only full results, mismatches, faults
+- [Drivetrain numbers settled](lean-drivetrain-numbers-settled.md) — 24" wheels and 14.55:1 are confirmed; don't propose re-measuring
+- [Use the status tools](lean-use-status-tools.md) — chair_status/chair_watch/reports, not raw log greps, during sessions
+- [One change per test](lean-one-change-per-test.md) — one variable per run by default; since 12/08 two or three per flash are welcome when they act in different moments and each has a switch; confirm settings after a restart
+- [No safety shutoffs yet](lean-no-safety-shutoffs-yet.md) — new checks log would-disarm only until zero false positives; report every one to Charles
+- [Software-first on test nights](lean-software-first-on-test-nights.md) — live sessions: mitigate in software, flag hardware for later, call out real blockers
+- [Reach drifts between rides](lean-reach-drifts-between-rides.md) — reach calibration rewrites settings 92–95; read it back before comparing rides
+- [Regen is 7.5 A per side](lean-regen-7p5-per-side.md) — always 7.5 from power-on; only a designed fall-back (trip, silent VESC, mismatch) may drop it
+- [Iterate fast, by flash](lean-iterate-fast-by-flash.md) — changes go in by USB flash via his button (`flash_target.json`, `flash.log`); short commands; data always on; read the last thread first
+- [Hand demos as the spec](lean-hand-demos-as-spec.md) — he pushes the chair by hand in DISARM to show the motion wanted; give him a routine, read it from the SD log; trace stage by stage before fixing
+- [Brian and inverted steering](lean-brian-and-inverted-steering.md) — pro athlete, much bigger than Mason; inverted steering felt natural to him but is parked as a later option
+- [Opus agents for building](lean-opus-agents-for-building.md) — delegated implementation work on LEAN may run on Claude Opus 5.5
+- [Tune as delivered](lean-tune-as-delivered.md) — chair goes to Dan as-is (leaky left tire); aim for generally controllable everywhere, don't block on hardware
+- [Adapt to rider asymmetry](lean-adapt-to-rider-asymmetry.md) — left/right lean differences get fixed in the chair (per rider, per side), not by coaching
+- [Auto-tune routine (Caleb)](lean-auto-tune-routine.md) — Option E, built 12/09 (now on main) + Pit Wall Tune panel; never ridden; scorer unvalidated, Propose mode first

@@ -42,6 +42,23 @@ Linux traps: run every tool with `wheelchair-firmware/.venv/bin/python` (uv/pyen
 open Bluetooth sockets), and the HC-06 takes **one** connection at a time, so run one tap only
 and never `bluetoothctl connect`.
 
+## Everything Charles's AI knows is in this repo
+
+Read these before your first tuning decision. They're the same context Charles's own agent works from:
+- **`ai-context/memory/`**: Charles's AI memory for this project, one fact per file, kept live (it's the
+  folder his agent writes to). Start with `MEMORY.md`, the index. Where a memory and this file disagree, this
+  file wins for the Parker handoff; otherwise the memory has the why.
+- **`notes/claude-sessions/`**: every past AI session, exported as markdown (how decisions were reached).
+  The README indexes them and marks the main tuning threads.
+- **`.claude/skills/`**: skills (Claude Code loads them automatically; Codex, read the `SKILL.md` when its
+  description matches the task). `pitwall` is Charles's Windows session page; you don't need it.
+- **Data:** SD ride logs are in `wheelchair-firmware/logs/sd/` (`RIDE-LOG.md` first). The raw Bluetooth
+  captures (`logs/live/`, ~600 MB) aren't on GitHub: if you need an old one, ask the humans for the
+  `LEAN-live-logs-*.zip` on the team Google Drive and unzip it at the repo root.
+
+When you learn something the next agent needs, add or update a file in `ai-context/memory/` (and its line in
+`MEMORY.md`) and commit it.
+
 ## The chair in one paragraph
 
 A Teensy 4.1 (`wheelchair-firmware/`, PlatformIO) reads four load cells under the seat plate

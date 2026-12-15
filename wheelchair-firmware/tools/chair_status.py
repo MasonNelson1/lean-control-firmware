@@ -741,7 +741,7 @@ def main(argv=None):
     ap.add_argument("--timing", action="store_true", help="print how long it took")
     args = ap.parse_args(argv)
     if not os.path.exists(args.file):
-        print(f"No tap log at {args.file}. Start the tap: python -X utf8 tools\\chair_tap.py")
+        print(f"No tap log at {args.file}. Start the tap: tools/chair_tap.py (see docs/LINUX.md on Linux)")
         return 1
     S = build(args)
     if args.json:

@@ -2,6 +2,8 @@
 
 Full reference for the control system as it stands: [docs/CONTROL-SYSTEM.md](docs/CONTROL-SYSTEM.md).
 
+Tuning from a Linux laptop (setup, doctor, pairing, flash, live data, settings): [docs/LINUX.md](docs/LINUX.md).
+
 See [RPM setpoint PID documentation](docs/RPM_SETPOINT_PID.md) for the controller API, equations, tuning, limits and current firmware integration.
 
 ## Mode and telemetry components

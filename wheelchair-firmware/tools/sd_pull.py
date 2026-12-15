@@ -4,6 +4,7 @@ r"""Pull the chair's SD card ride logs over the USB cable.
     python -X utf8 tools\sd_pull.py --list          # only show what is on the card
     python -X utf8 tools\sd_pull.py --delete        # ...and delete each from the card once it is safely here
     python -X utf8 tools\sd_pull.py --port COM3 --dir D:\rides --all --no-decode
+    python3 tools/sd_pull.py --port /dev/ttyACM0  # Linux (found by itself when left out)
 
 USB cable in, chair in DISARM and standing still (battery on or off): the
 firmware refuses otherwise, and gives up a transfer the moment that changes.

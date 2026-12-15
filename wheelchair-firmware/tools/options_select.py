@@ -117,12 +117,9 @@ def flash_target(name, st):
 
 
 def pio():
-    import shutil
-    found = shutil.which("pio")
-    if found:
-        return found
-    guess = os.path.join(os.path.expanduser("~"), ".local", "bin", "pio.exe")
-    return guess if os.path.exists(guess) else "pio"
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import chair_link
+    return chair_link.find_pio()
 
 
 def built_stamp():

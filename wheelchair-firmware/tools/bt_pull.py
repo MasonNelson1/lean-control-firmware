@@ -6,6 +6,8 @@ r"""Pull the chair's ride log over Bluetooth: the SD card's record, without the 
     python -X utf8 tools\bt_pull.py               # the last 30 s (--last N for another length)
     python -X utf8 tools\bt_pull.py --all         # everything the chair still holds (minutes over the radio)
     python -X utf8 tools\bt_pull.py --port COM7   # straight to the HC-06's COM port (nothing else may hold it)
+    python3 tools/bt_pull.py --bt                 # Linux, tap NOT running: straight RFCOMM to "LEANReciever"
+    python3 tools/bt_pull.py --port /dev/rfcomm0  # Linux, a bound rfcomm port (tap not running)
 
 Chair in DISARM, battery on, no USB needed (the wheels may be pushed). The
 firmware refuses otherwise and stops the moment it leaves DISARM. By default it
@@ -45,6 +47,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 sys.path.insert(0, HERE)
 import chair_config as cc  # noqa: E402
+import chair_link  # noqa: E402
 import sd_decode  # noqa: E402
 
 DEFAULT_DIR = os.path.join(ROOT, "logs", "sd")
@@ -75,7 +78,7 @@ class WsTransport:
             self.sock = socket.create_connection((host, port), timeout=timeout)
         except OSError as e:
             raise PullError(f"can't reach the tap's bridge at ws://{host}:{port} ({e}): press Connect Bluetooth in "
-                            "Pit Wall, or run tools\\chair_tap.py, or pass --port") from None
+                            "Pit Wall, or run tools/chair_tap.py, or pass --bt / --port") from None
         key = base64.b64encode(os.urandom(16)).decode()
         self.sock.sendall((f"GET / HTTP/1.1\r\nHost: {host}:{port}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
                            f"Sec-WebSocket-Key: {key}\r\nSec-WebSocket-Version: 13\r\n\r\n").encode())
@@ -149,6 +152,34 @@ class SerialTransport:
 
     def close(self):
         self.ser.close()
+
+
+class RfcommTransport:
+    """Straight to the HC-06 over a Bluetooth RFCOMM socket (Linux; Windows Python too)."""
+
+    def __init__(self, mac):
+        try:
+            self.sock = chair_link.open_rfcomm(mac)
+        except OSError as e:
+            raise PullError(f"{e}. If chair_tap.py is running, leave out --bt to go through it.") from None
+
+    def send(self, data):
+        self.sock.sendall(data)
+
+    def recv(self, timeout):
+        ready, _, _ = select.select([self.sock], [], [], max(timeout, 0))
+        if not ready:
+            return b""
+        data = self.sock.recv(65536)
+        if not data:
+            raise PullError("the Bluetooth link closed")
+        return data
+
+    def close(self):
+        try:
+            self.sock.close()
+        except OSError:
+            pass
 
 
 # ---------------------------------------------------------------- the byte stream
@@ -533,7 +564,11 @@ def window_arg(text):
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description="Pull the chair's ride log over Bluetooth (no SD card, no USB).")
-    ap.add_argument("--port", help="the HC-06's COM port, straight (default: through the tap's bridge)")
+    ap.add_argument("--port", help="the HC-06's serial port (COM7, /dev/rfcomm0), straight "
+                    "(default: through the tap's bridge)")
+    ap.add_argument("--bt", nargs="?", const="auto", metavar="MAC",
+                    help="straight RFCOMM to the HC-06, no tap (default MAC: the device named "
+                         f"{chair_link.CHAIR_NAME} per bluetoothctl, else {chair_link.CHAIR_MAC})")
     ap.add_argument("--bridge-port", type=int, default=8766)
     ap.add_argument("--dir", default=DEFAULT_DIR, help="where the log goes (default: logs\\sd)")
     ap.add_argument("--window", type=window_arg, action="append", metavar="FROM_MS:TO_MS",
@@ -544,7 +579,12 @@ def main(argv=None):
     a = ap.parse_args(argv)
     transport = None
     try:
-        transport = SerialTransport(a.port) if a.port else WsTransport(port=a.bridge_port)
+        if a.bt:
+            transport = RfcommTransport(chair_link.chair_mac(None if a.bt == "auto" else a.bt))
+        elif a.port:
+            transport = SerialTransport(a.port)
+        else:
+            transport = WsTransport(port=a.bridge_port)
         chair = Chair(transport)
         path, text, complete = pull(chair, a.dir, a.window, a.last, a.all, not a.no_decode)
         if path and not complete:

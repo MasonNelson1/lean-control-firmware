@@ -1,0 +1,801 @@
+host_time,time_ms,F,B,L,R,total,userWeight,speed,turn,leftTargetRPM,rightTargetRPM,leftSmoothedRPM,rightSmoothedRPM,stopped,leftActualRPM,rightActualRPM,leftBoostCurrent,rightBoostCurrent,mode
+00:00:00.000,SD FILE name=LEAN0017.BIN stamp=a69129e3 file=17 boot=17 part=0
+00:00:01.349,DBG EVT 1349 tuning-loaded n=15
+00:00:01.349,Knobs: speed 3/4 (3.69 m/s, raw 2012), profile 1/4 (raw 712)
+00:00:01.558,Mode: DISARM
+00:00:01.558,Setup successful, ready to drive.
+00:00:01.558,DBG R 1558 521 739 708 503
+00:00:01.558,DBG COP 1558 -0.727 -2.239 nan nan nan
+00:00:01.558,DBG M 1558 0.00 0.00 0.0000 0.0000 0.00 0.00 nan nan nan nan nan nan nan nan nan 0.00 0.00
+00:00:01.558,1558,nan,nan,nan,nan,nan,nan,0.0000,0.0000,nan,nan,nan,nan,1,nan,0.00,nan,nan,DISARM
+00:00:01.583,DBG R 1583 521 739 708 503
+00:00:01.583,DBG COP 1583 -0.727 -2.239 nan nan nan
+00:00:01.583,DBG M 1583 0.00 0.00 0.0000 -0.0010 0.00 0.00 nan nan nan nan nan nan nan nan nan 0.00 4.90
+00:00:01.583,1583,nan,nan,nan,nan,nan,nan,0.0000,0.0000,nan,nan,nan,nan,1,nan,0.00,nan,nan,DISARM
+00:00:01.584,DBG REGEN read id=26 readback=3.0 max=30.0
+00:00:01.608,DBG R 1608 518 743 711 501
+00:00:01.608,DBG COP 1608 -0.726 -2.286 nan nan nan
+00:00:01.608,DBG M 1608 0.00 0.00 0.0000 -0.0020 0.00 0.00 nan nan nan nan nan nan nan nan nan 0.00 4.90
+00:00:01.608,1608,nan,nan,nan,nan,nan,nan,0.0000,0.0000,nan,nan,nan,nan,1,nan,0.00,nan,nan,DISARM
+00:00:01.633,DBG R 1633 518 743 711 501
+00:00:01.633,DBG COP 1633 -0.726 -2.286 nan nan nan
+00:00:01.633,DBG M 1633 0.00 0.00 0.0000 -0.0010 0.00 0.00 nan nan nan nan nan nan nan nan nan 0.00 4.80
+00:00:01.633,1633,nan,nan,nan,nan,nan,nan,0.0000,0.0000,nan,nan,nan,nan,1,nan,0.00,nan,nan,DISARM
+00:00:01.658,DBG R 1658 521 742 711 503
+00:00:01.658,DBG COP 1658 -0.723 -2.253 nan nan nan
+00:00:01.658,DBG M 1658 0.00 0.00 0.0000 -0.0010 0.00 0.00 nan nan nan nan nan nan nan nan nan 0.00 4.90
+00:00:01.658,1658,nan,nan,nan,nan,nan,nan,0.0000,0.0000,nan,nan,nan,nan,1,nan,0.00,nan,nan,DISARM
+00:00:01.683,DBG R 1683 521 742 711 503
+00:00:01.683,DBG COP 1683 -0.723 -2.253 nan nan nan
+00:00:01.683,DBG M 1683 0.00 0.00 0.0000 -0.0020 0.00 0.00 nan nan nan nan nan nan nan nan nan 0.00 4.90
+00:00:01.683,1683,nan,nan,nan,nan,nan,nan,0.0000,0.0000,nan,nan,nan,nan,1,nan,0.00,nan,nan,DISARM
+00:00:01.708,DBG R 1708 523 742 711 505
+00:00:01.708,DBG COP 1708 -0.721 -2.228 nan nan nan
+00:00:01.708,DBG M 1708 0.00 0.00 0.0000 -0.0010 0.00 0.00 nan nan nan nan nan nan nan nan nan 0.00 4.90
+00:00:01.708,1708,nan,nan,nan,nan,nan,nan,0.0000,0.0000,nan,nan,nan,nan,1,nan,0.00,nan,nan,DISARM
+00:00:01.733,DBG R 1733 523 742 711 505
+00:00:01.733,DBG COP 1733 -0.721 -2.228 nan nan nan
+00:00:01.733,DBG M 1733 0.00 0.00 0.0000 -0.0010 0.00 0.00 nan nan nan nan nan nan nan nan nan 0.00 4.90
+00:00:01.733,1733,nan,nan,nan,nan,nan,nan,0.0000,0.0000,nan,nan,nan,nan,1,nan,0.00,nan,nan,DISARM
+00:00:01.737,DBG VFAULT id=26 code=3 name=DRV ms=1737 imot=0.00 iin=0.00 erpm=0 duty=-0.001 vin=4.9 fetC=30.7 n=1 side=R
+00:00:01.758,DBG SYS up=1 loops=28826 loopMax=373 ctrl=5/1558 cpuC=43.6 canRx=140 canTxFail=0 tec=0 rec=0 bt=1779/29 drop=0/0 btFree=746 cfg=0
+00:00:01.758,DBG R 1758 523 740 711 505
+00:00:01.758,DBG COP 1758 -0.709 -2.224 nan nan nan
+00:00:01.758,DBG M 1758 0.00 0.00 0.0000 0.0000 0.00 0.00 nan nan nan nan nan nan nan nan nan 0.00 4.90
+00:00:01.758,1758,nan,nan,nan,nan,nan,nan,0.0000,0.0000,nan,nan,nan,nan,1,nan,0.00,nan,nan,DISARM
+00:00:01.783,DBG R 1783 523 740 711 505
+00:00:01.783,DBG COP 1783 -0.709 -2.224 nan nan nan
+00:00:01.783,DBG M 1783 0.00 0.00 0.0000 -0.0010 0.00 0.00 nan nan nan nan nan nan nan nan nan 0.00 4.90
+00:00:01.783,1783,nan,nan,nan,nan,nan,nan,0.0000,0.0000,nan,nan,nan,nan,1,nan,0.00,nan,nan,DISARM
+00:00:01.808,DBG R 1808 526 740 709 504
+00:00:01.808,DBG COP 1808 -0.748 -2.207 nan nan nan
+00:00:01.808,DBG M 1808 0.00 0.00 0.0000 -0.0010 0.00 0.00 nan nan nan nan nan nan nan nan nan 0.00 4.90
+00:00:01.808,1808,nan,nan,nan,nan,nan,nan,0.0000,0.0000,nan,nan,nan,nan,1,nan,0.00,nan,nan,DISARM
+00:00:01.833,DBG R 1833 526 740 709 504
+00:00:01.833,DBG COP 1833 -0.748 -2.207 nan nan nan
+00:00:01.833,DBG M 1833 0.00 0.00 0.0000 -0.0010 0.00 0.00 nan nan nan nan nan nan nan nan nan 0.00 4.90
+00:00:01.833,1833,nan,nan,nan,nan,nan,nan,0.0000,0.0000,nan,nan,nan,nan,1,nan,0.00,nan,nan,DISARM
+00:00:01.858,DBG R 1858 526 740 709 504
+00:00:01.858,DBG COP 1858 -0.748 -2.207 nan nan nan
+00:00:01.858,DBG M 1858 0.00 0.00 0.0000 -0.0010 0.00 0.00 nan nan nan nan nan nan nan nan nan 0.00 4.90
+00:00:01.858,1858,nan,nan,nan,nan,nan,nan,0.0000,0.0000,nan,nan,nan,nan,1,nan,0.00,nan,nan,DISARM
+00:00:01.883,DBG R 1883 526 740 709 504
+00:00:01.883,DBG COP 1883 -0.748 -2.207 nan nan nan
+00:00:01.883,DBG M 1883 0.00 0.00 0.0000 0.0000 0.00 0.00 nan nan nan nan nan nan nan nan nan 0.00 4.90
+00:00:01.883,1883,nan,nan,nan,nan,nan,nan,0.0000,0.0000,nan,nan,nan,nan,1,nan,0.00,nan,nan,DISARM
+00:00:01.908,DBG R 1908 526 741 709 504
+00:00:01.908,DBG COP 1908 -0.754 -2.209 nan nan nan
+00:00:01.908,DBG M 1908 0.00 0.00 0.0000 -0.0010 0.00 0.00 nan nan nan nan nan nan nan nan nan 0.00 4.90
+00:00:01.908,1908,nan,nan,nan,nan,nan,nan,0.0000,0.0000,nan,nan,nan,nan,1,nan,0.00,nan,nan,DISARM
+00:00:01.918,DBG EVT 1918 sd-open st=ok file=17 stamp=a69129e3 took=552 err=0 del=0
+00:00:01.933,DBG R 1933 526 741 709 504
+00:00:01.933,DBG COP 1933 -0.754 -2.209 nan nan nan
+00:00:01.933,DBG M 1933 0.00 0.00 0.0000 -0.0010 0.00 0.00 nan nan nan nan nan nan nan nan nan 0.00 4.90
+00:00:01.933,1933,nan,nan,nan,nan,nan,nan,0.0000,0.0000,nan,nan,nan,nan,1,nan,0.00,nan,nan,DISARM
+00:00:01.958,DBG R 1958 524 741 709 505
+00:00:01.958,DBG COP 1958 -0.735 -2.215 nan nan nan
+00:00:01.958,DBG M 1958 0.00 0.00 0.0000 -0.0010 0.00 0.00 nan nan nan nan nan nan nan nan nan 0.00 4.90
+00:00:01.958,1958,nan,nan,nan,nan,nan,nan,0.0000,0.0000,nan,nan,nan,nan,1,nan,0.00,nan,nan,DISARM
+00:00:01.983,DBG R 1983 524 741 709 505
+00:00:01.983,DBG COP 1983 -0.735 -2.215 nan nan nan
+00:00:01.983,DBG M 1983 0.00 0.00 0.0000 -0.0010 0.00 0.00 nan nan nan nan nan nan nan nan nan 0.00 4.90
+00:00:01.983,1983,nan,nan,nan,nan,nan,nan,0.0000,0.0000,nan,nan,nan,nan,1,nan,0.00,nan,nan,DISARM
+00:00:02.008,DBG R 2008 524 741 709 505
+00:00:02.008,DBG COP 2008 -0.735 -2.215 nan nan nan
+00:00:02.008,DBG M 2008 0.00 0.00 0.0000 -0.0010 0.00 0.00 nan nan nan nan nan nan nan nan nan 0.00 4.90
+00:00:02.008,2008,nan,nan,nan,nan,nan,nan,0.0000,0.0000,nan,nan,nan,nan,1,nan,0.00,nan,nan,DISARM
+00:00:02.033,DBG R 2033 524 741 709 505
+00:00:02.033,DBG COP 2033 -0.735 -2.215 nan nan nan
+00:00:02.033,DBG M 2033 0.00 0.00 0.0000 -0.0010 0.00 0.00 nan nan nan nan nan nan nan nan nan 0.00 4.90
+00:00:02.033,2033,nan,nan,nan,nan,nan,nan,0.0000,0.0000,nan,nan,nan,nan,1,nan,0.00,nan,nan,DISARM
+00:00:02.058,DBG R 2058 524 741 709 505
+00:00:02.058,DBG COP 2058 -0.735 -2.215 nan nan nan
+00:00:02.058,DBG M 2058 0.00 0.00 0.0000 -0.0010 0.00 0.00 nan nan nan nan nan nan nan nan nan 0.00 4.90
+00:00:02.058,2058,nan,nan,nan,nan,nan,nan,0.0000,0.0000,nan,nan,nan,nan,1,nan,0.00,nan,nan,DISARM
+00:00:02.083,DBG R 2083 524 741 709 505
+00:00:02.083,DBG COP 2083 -0.735 -2.215 nan nan nan
+00:00:02.083,DBG M 2083 0.00 0.00 0.0000 -0.0010 0.00 0.00 nan nan nan nan nan nan nan nan nan 0.00 4.90
+00:00:02.083,2083,nan,nan,nan,nan,nan,nan,0.0000,0.0000,nan,nan,nan,nan,1,nan,0.00,nan,nan,DISARM
+00:00:02.108,DBG R 2108 523 741 710 505
+00:00:02.108,DBG COP 2108 -0.722 -2.224 nan nan nan
+00:00:02.108,DBG M 2108 0.00 0.00 0.0000 0.0000 0.00 0.00 nan nan nan nan nan nan nan nan nan 0.00 4.90
+00:00:02.108,2108,nan,nan,nan,nan,nan,nan,0.0000,0.0000,nan,nan,nan,nan,1,nan,0.00,nan,nan,DISARM
+00:00:02.133,DBG R 2133 523 741 710 505
+00:00:02.133,DBG COP 2133 -0.722 -2.224 nan nan nan
+00:00:02.133,DBG M 2133 0.00 0.00 0.0000 -0.0010 0.00 0.00 nan nan nan nan nan nan nan nan nan 0.00 4.90
+00:00:02.133,2133,nan,nan,nan,nan,nan,nan,0.0000,0.0000,nan,nan,nan,nan,1,nan,0.00,nan,nan,DISARM
+00:00:02.158,DBG R 2158 523 741 710 504
+00:00:02.158,DBG COP 2158 -0.729 -2.230 nan nan nan
+00:00:02.158,DBG M 2158 0.00 0.00 0.0000 -0.0010 0.00 0.00 nan nan nan nan nan nan nan nan nan 0.00 4.90
+00:00:02.158,2158,nan,nan,nan,nan,nan,nan,0.0000,0.0000,nan,nan,nan,nan,1,nan,0.00,nan,nan,DISARM
+00:00:02.183,DBG R 2183 523 741 710 504
+00:00:02.183,DBG COP 2183 -0.729 -2.230 nan nan nan
+00:00:02.183,DBG M 2183 0.00 0.00 0.0000 -0.0010 0.00 0.00 nan nan nan nan nan nan nan nan nan 0.00 4.90
+00:00:02.183,2183,nan,nan,nan,nan,nan,nan,0.0000,0.0000,nan,nan,nan,nan,1,nan,0.00,nan,nan,DISARM
+00:00:02.208,DBG R 2208 523 741 710 504
+00:00:02.208,DBG COP 2208 -0.729 -2.230 nan nan nan
+00:00:02.208,DBG M 2208 0.00 0.00 0.0000 -0.0020 0.00 0.00 nan nan nan nan nan nan nan nan nan 0.00 4.80
+00:00:02.208,2208,nan,nan,nan,nan,nan,nan,0.0000,0.0000,nan,nan,nan,nan,1,nan,0.00,nan,nan,DISARM
+00:00:02.233,DBG R 2233 523 741 710 504
+00:00:02.233,DBG COP 2233 -0.729 -2.230 nan nan nan
+00:00:02.233,DBG M 2233 0.00 0.00 0.0000 0.0000 0.00 0.00 nan nan nan nan nan nan nan nan nan 0.00 4.90
+00:00:02.233,2233,nan,nan,nan,nan,nan,nan,0.0000,0.0000,nan,nan,nan,nan,1,nan,0.00,nan,nan,DISARM
+00:00:02.258,DBG R 2258 523 742 709 504
+00:00:02.258,DBG COP 2258 -0.742 -2.230 nan nan nan
+00:00:02.258,DBG M 2258 0.00 0.00 0.0000 -0.0010 0.00 0.00 nan nan nan nan nan nan nan nan nan 0.00 4.90
+00:00:02.258,2258,nan,nan,nan,nan,nan,nan,0.0000,0.0000,nan,nan,nan,nan,1,nan,0.00,nan,nan,DISARM
+00:00:02.283,DBG R 2283 523 742 709 504
+00:00:02.283,DBG COP 2283 -0.742 -2.230 nan nan nan
+00:00:02.283,DBG M 2283 0.00 0.00 0.0000 -0.0020 0.00 0.00 nan nan nan nan nan nan nan nan nan 0.00 4.90
+00:00:02.283,2283,nan,nan,nan,nan,nan,nan,0.0000,0.0000,nan,nan,nan,nan,1,nan,0.00,nan,nan,DISARM
+00:00:02.308,DBG R 2308 523 742 709 504
+00:00:02.308,DBG COP 2308 -0.742 -2.230 nan nan nan
+00:00:02.308,DBG M 2308 0.00 0.00 0.0000 -0.0010 0.00 0.00 nan nan nan nan nan nan nan nan nan 0.00 4.90
+00:00:02.308,2308,nan,nan,nan,nan,nan,nan,0.0000,0.0000,nan,nan,nan,nan,1,nan,0.00,nan,nan,DISARM
+00:00:02.333,DBG R 2333 523 742 709 504
+00:00:02.333,DBG COP 2333 -0.742 -2.230 nan nan nan
+00:00:02.333,DBG M 2333 0.00 0.00 0.0000 -0.0010 0.00 0.00 nan nan nan nan nan nan nan nan nan 0.00 4.90
+00:00:02.333,2333,nan,nan,nan,nan,nan,nan,0.0000,0.0000,nan,nan,nan,nan,1,nan,0.00,nan,nan,DISARM
+00:00:02.358,DBG BATT 2358 lim=3.0 rbL=-1.0 rbR=3.0 iinMinL=0.0 iinMinR=0.0 vinMaxL=0.0 vinMaxR=4.9 vmin2s=0.0 trips=0
+00:00:02.358,DBG R 2358 522 741 707 505
+00:00:02.358,DBG COP 2358 -0.738 -2.223 nan nan nan
+00:00:02.358,DBG M 2358 0.00 0.00 0.0000 -0.0010 0.00 0.00 nan nan nan nan nan nan nan nan nan 0.00 4.90
+00:00:02.358,2358,nan,nan,nan,nan,nan,nan,0.0000,0.0000,nan,nan,nan,nan,1,nan,0.00,nan,nan,DISARM
+00:00:02.383,DBG R 2383 522 741 707 505
+00:00:02.383,DBG COP 2383 -0.738 -2.223 nan nan nan
+00:00:02.383,DBG M 2383 0.00 0.00 0.0000 -0.0010 0.00 0.00 nan nan nan nan nan nan nan nan nan 0.00 4.90
+00:00:02.383,2383,nan,nan,nan,nan,nan,nan,0.0000,0.0000,nan,nan,nan,nan,1,nan,0.00,nan,nan,DISARM
+00:00:02.408,DBG R 2408 522 741 707 505
+00:00:02.408,DBG COP 2408 -0.738 -2.223 nan nan nan
+00:00:02.408,DBG M 2408 0.00 0.00 0.0000 -0.0020 0.00 0.00 nan nan nan nan nan nan nan nan nan 0.00 4.90
+00:00:02.408,2408,nan,nan,nan,nan,nan,nan,0.0000,0.0000,nan,nan,nan,nan,1,nan,0.00,nan,nan,DISARM
+00:00:02.433,DBG R 2433 522 741 707 505
+00:00:02.433,DBG COP 2433 -0.738 -2.223 nan nan nan
+00:00:02.433,DBG M 2433 0.00 0.00 0.0000 0.0000 0.00 0.00 nan nan nan nan nan nan nan nan nan 0.00 4.90
+00:00:02.433,2433,nan,nan,nan,nan,nan,nan,0.0000,0.0000,nan,nan,nan,nan,1,nan,0.00,nan,nan,DISARM
+00:00:02.458,DBG SD 2458 st=ok file=17 kb=3 buf=256 peak=1416 drop=0/0 wr=6 maxUs=10 slow=0 cmtUs=1100 err=0 openMs=552 age=100 cmt=48 totKb=3 stall=0 errs=0 last=ok mounts=1 del=0 rew=0 hung=0
+00:00:02.458,DBG R 2458 524 741 710 505
+00:00:02.458,DBG COP 2458 -0.728 -2.217 nan nan nan
+00:00:02.458,DBG M 2458 0.00 0.00 0.0000 -0.0010 0.00 0.00 nan nan nan nan nan nan nan nan nan 0.00 4.90
+00:00:02.458,2458,nan,nan,nan,nan,nan,nan,0.0000,0.0000,nan,nan,nan,nan,1,nan,0.00,nan,nan,DISARM
+00:00:02.483,DBG R 2483 524 741 710 505
+00:00:02.483,DBG COP 2483 -0.728 -2.217 nan nan nan
+00:00:02.483,DBG M 2483 0.00 0.00 0.0000 -0.0010 0.00 0.00 nan nan nan nan nan nan nan nan nan 0.00 4.90
+00:00:02.483,2483,nan,nan,nan,nan,nan,nan,0.0000,0.0000,nan,nan,nan,nan,1,nan,0.00,nan,nan,DISARM
+00:00:02.508,DBG R 2508 524 741 711 505
+00:00:02.508,DBG COP 2508 -0.721 -2.220 nan nan nan
+00:00:02.508,DBG M 2508 0.00 0.00 0.0000 -0.0010 0.00 0.00 nan nan nan nan nan nan nan nan nan 0.00 4.90
+00:00:02.508,2508,nan,nan,nan,nan,nan,nan,0.0000,0.0000,nan,nan,nan,nan,1,nan,0.00,nan,nan,DISARM
+00:00:02.533,DBG R 2533 524 741 711 505
+00:00:02.533,DBG COP 2533 -0.721 -2.220 nan nan nan
+00:00:02.533,DBG M 2533 0.00 0.00 0.0000 -0.0020 0.00 0.00 nan nan nan nan nan nan nan nan nan 0.00 4.90
+00:00:02.533,2533,nan,nan,nan,nan,nan,nan,0.0000,0.0000,nan,nan,nan,nan,1,nan,0.00,nan,nan,DISARM
+00:00:02.558,DBG R 2558 524 741 711 505
+00:00:02.558,DBG COP 2558 -0.721 -2.220 nan nan nan
+00:00:02.558,DBG M 2558 0.00 0.00 0.0000 -0.0010 0.00 0.00 nan nan nan nan nan nan nan nan nan 0.00 4.90
+00:00:02.558,2558,nan,nan,nan,nan,nan,nan,0.0000,0.0000,nan,nan,nan,nan,1,nan,0.00,nan,nan,DISARM
+00:00:02.583,DBG R 2583 523 741 711 505
+00:00:02.583,DBG COP 2583 -0.715 -2.226 nan nan nan
+00:00:02.583,DBG M 2583 0.00 0.00 0.0000 -0.0010 0.00 0.00 nan nan nan nan nan nan nan nan nan 0.00 4.90
+00:00:02.583,2583,nan,nan,nan,nan,nan,nan,0.0000,0.0000,nan,nan,nan,nan,1,nan,0.00,nan,nan,DISARM
+00:00:02.608,DBG R 2608 523 741 709 505
+00:00:02.608,DBG COP 2608 -0.729 -2.221 nan nan nan
+00:00:02.608,DBG M 2608 0.00 0.00 0.0000 -0.0020 0.00 0.00 nan nan nan nan nan nan nan nan nan 0.00 4.90
+00:00:02.608,2608,nan,nan,nan,nan,nan,nan,0.0000,0.0000,nan,nan,nan,nan,1,nan,0.00,nan,nan,DISARM
+00:00:02.633,DBG R 2633 523 741 709 505
+00:00:02.633,DBG COP 2633 -0.729 -2.221 nan nan nan
+00:00:02.633,DBG M 2633 0.00 0.00 0.0000 -0.0010 0.00 0.00 nan nan nan nan nan nan nan nan nan 0.00 4.90
+00:00:02.633,2633,nan,nan,nan,nan,nan,nan,0.0000,0.0000,nan,nan,nan,nan,1,nan,0.00,nan,nan,DISARM
+00:00:02.658,DBG R 2658 523 742 709 505
+00:00:02.658,DBG COP 2658 -0.735 -2.223 nan nan nan
+00:00:02.658,DBG M 2658 0.00 0.00 0.0000 0.0010 0.00 0.00 nan nan nan nan nan nan nan nan nan 0.00 4.90
+00:00:02.658,2658,nan,nan,nan,nan,nan,nan,0.0000,0.0000,nan,nan,nan,nan,1,nan,0.00,nan,nan,DISARM
+00:00:02.683,DBG R 2683 523 742 709 505
+00:00:02.683,DBG COP 2683 -0.735 -2.223 nan nan nan
+00:00:02.683,DBG M 2683 0.00 0.00 0.0000 -0.0010 0.00 0.00 nan nan nan nan nan nan nan nan nan 0.00 4.90
+00:00:02.683,2683,nan,nan,nan,nan,nan,nan,0.0000,0.0000,nan,nan,nan,nan,1,nan,0.00,nan,nan,DISARM
+00:00:02.708,DBG R 2708 523 742 709 505
+00:00:02.708,DBG COP 2708 -0.735 -2.223 nan nan nan
+00:00:02.708,DBG M 2708 0.00 0.00 0.0000 -0.0010 0.00 0.00 nan nan nan nan nan nan nan nan nan 0.00 4.90
+00:00:02.708,2708,nan,nan,nan,nan,nan,nan,0.0000,0.0000,nan,nan,nan,nan,1,nan,0.00,nan,nan,DISARM
+00:00:02.733,DBG R 2733 523 742 709 505
+00:00:02.733,DBG COP 2733 -0.735 -2.223 nan nan nan
+00:00:02.733,DBG M 2733 0.00 0.00 0.0000 -0.0010 0.00 0.00 nan nan nan nan nan nan nan nan nan 0.00 4.90
+00:00:02.733,2733,nan,nan,nan,nan,nan,nan,0.0000,0.0000,nan,nan,nan,nan,1,nan,0.00,nan,nan,DISARM
+00:00:02.758,DBG SYS up=2 loops=155697 loopMax=290 ctrl=5/5 cpuC=43.0 canRx=458 canTxFail=0 tec=0 rec=0 bt=8972/132 drop=0/0 btFree=712 cfg=0
+00:00:02.758,DBG R 2758 523 741 709 504
+00:00:02.758,DBG COP 2758 -0.736 -2.227 nan nan nan
+00:00:02.758,DBG M 2758 0.00 0.00 0.0000 -0.0020 0.00 0.00 nan nan nan nan nan nan nan nan nan 0.00 4.90
+00:00:02.758,2758,nan,nan,nan,nan,nan,nan,0.0000,0.0000,nan,nan,nan,nan,1,nan,0.00,nan,nan,DISARM
+00:00:02.783,DBG R 2783 523 741 709 504
+00:00:02.783,DBG COP 2783 -0.736 -2.227 nan nan nan
+00:00:02.783,DBG M 2783 0.00 0.00 0.0000 0.0000 0.00 0.00 nan nan nan nan nan nan nan nan nan 0.00 4.90
+00:00:02.783,2783,nan,nan,nan,nan,nan,nan,0.0000,0.0000,nan,nan,nan,nan,1,nan,0.00,nan,nan,DISARM
+00:00:02.808,DBG R 2808 523 741 709 504
+00:00:02.808,DBG COP 2808 -0.736 -2.227 nan nan nan
+00:00:02.808,DBG M 2808 0.00 0.00 0.0000 -0.0020 0.00 0.00 nan nan nan nan nan nan nan nan nan 0.00 4.90
+00:00:02.808,2808,nan,nan,nan,nan,nan,nan,0.0000,0.0000,nan,nan,nan,nan,1,nan,0.00,nan,nan,DISARM
+00:00:02.833,DBG R 2833 523 741 709 504
+00:00:02.833,DBG COP 2833 -0.736 -2.227 nan nan nan
+00:00:02.833,DBG M 2833 0.00 0.00 0.0000 -0.0010 0.00 0.00 nan nan nan nan nan nan nan nan nan 0.00 4.90
+00:00:02.833,2833,nan,nan,nan,nan,nan,nan,0.0000,0.0000,nan,nan,nan,nan,1,nan,0.00,nan,nan,DISARM
+00:00:02.858,DBG R 2858 522 741 710 504
+00:00:02.858,DBG COP 2858 -0.723 -2.236 nan nan nan
+00:00:02.858,DBG M 2858 0.00 0.00 0.0000 -0.0010 0.00 0.00 nan nan nan nan nan nan nan nan nan 0.00 4.90
+00:00:02.858,2858,nan,nan,nan,nan,nan,nan,0.0000,0.0000,nan,nan,nan,nan,1,nan,0.00,nan,nan,DISARM
+00:00:02.883,DBG R 2883 522 741 710 504
+00:00:02.883,DBG COP 2883 -0.723 -2.236 nan nan nan
+00:00:02.883,DBG M 2883 0.00 0.00 0.0000 -0.0010 0.00 0.00 nan nan nan nan nan nan nan nan nan 0.00 4.90
+00:00:02.883,2883,nan,nan,nan,nan,nan,nan,0.0000,0.0000,nan,nan,nan,nan,1,nan,0.00,nan,nan,DISARM
+00:00:02.908,DBG R 2908 521 741 710 502
+00:00:02.908,DBG COP 2908 -0.732 -2.254 nan nan nan
+00:00:02.908,DBG M 2908 0.00 0.00 0.0000 -0.0010 0.00 0.00 nan nan nan nan nan nan nan nan nan 0.00 4.90
+00:00:02.908,2908,nan,nan,nan,nan,nan,nan,0.0000,0.0000,nan,nan,nan,nan,1,nan,0.00,nan,nan,DISARM
+00:00:02.933,DBG R 2933 521 741 710 502
+00:00:02.933,DBG COP 2933 -0.732 -2.254 nan nan nan
+00:00:02.933,DBG M 2933 0.00 0.00 0.0000 -0.0020 0.00 0.00 nan nan nan nan nan nan nan nan nan 0.00 4.90
+00:00:02.933,2933,nan,nan,nan,nan,nan,nan,0.0000,0.0000,nan,nan,nan,nan,1,nan,0.00,nan,nan,DISARM
+00:00:02.958,DBG R 2958 521 742 708 502
+00:00:02.958,DBG COP 2958 -0.752 -2.252 nan nan nan
+00:00:02.958,DBG M 2958 0.00 0.00 0.0000 -0.0010 0.00 0.00 nan nan nan nan nan nan nan nan nan 0.00 4.90
+00:00:02.958,2958,nan,nan,nan,nan,nan,nan,0.0000,0.0000,nan,nan,nan,nan,1,nan,0.00,nan,nan,DISARM
+00:00:02.983,DBG R 2983 521 742 708 502
+00:00:02.983,DBG COP 2983 -0.752 -2.252 nan nan nan
+00:00:02.983,DBG M 2983 0.00 0.00 0.0000 -0.0010 0.00 0.00 nan nan nan nan nan nan nan nan nan 0.00 4.90
+00:00:02.983,2983,nan,nan,nan,nan,nan,nan,0.0000,0.0000,nan,nan,nan,nan,1,nan,0.00,nan,nan,DISARM
+00:00:03.008,DBG R 3008 521 742 708 502
+00:00:03.008,DBG COP 3008 -0.752 -2.252 nan nan nan
+00:00:03.008,DBG M 3008 0.00 0.00 0.0000 0.0000 0.00 0.00 nan nan nan nan nan nan nan nan nan 0.00 4.90
+00:00:03.008,3008,nan,nan,nan,nan,nan,nan,0.0000,0.0000,nan,nan,nan,nan,1,nan,0.00,nan,nan,DISARM
+00:00:03.033,DBG R 3033 521 742 708 502
+00:00:03.033,DBG COP 3033 -0.752 -2.252 nan nan nan
+00:00:03.033,DBG M 3033 0.00 0.00 0.0000 -0.0010 0.00 0.00 nan nan nan nan nan nan nan nan nan 0.00 4.90
+00:00:03.033,3033,nan,nan,nan,nan,nan,nan,0.0000,0.0000,nan,nan,nan,nan,1,nan,0.00,nan,nan,DISARM
+00:00:03.058,DBG R 3058 521 743 710 503
+00:00:03.058,DBG COP 3058 -0.736 -2.252 nan nan nan
+00:00:03.058,DBG M 3058 0.00 0.00 0.0000 -0.0010 0.00 0.00 nan nan nan nan nan nan nan nan nan 0.00 4.90
+00:00:03.058,3058,nan,nan,nan,nan,nan,nan,0.0000,0.0000,nan,nan,nan,nan,1,nan,0.00,nan,nan,DISARM
+00:00:03.083,DBG R 3083 521 743 710 503
+00:00:03.083,DBG COP 3083 -0.736 -2.252 nan nan nan
+00:00:03.083,DBG M 3083 0.00 0.00 0.0000 0.0000 0.00 0.00 nan nan nan nan nan nan nan nan nan 0.00 4.90
+00:00:03.083,3083,nan,nan,nan,nan,nan,nan,0.0000,0.0000,nan,nan,nan,nan,1,nan,0.00,nan,nan,DISARM
+00:00:03.108,DBG R 3108 521 743 710 502
+00:00:03.108,DBG COP 3108 -0.744 -2.259 nan nan nan
+00:00:03.108,DBG M 3108 0.00 0.00 0.0000 0.0000 0.00 0.00 nan nan nan nan nan nan nan nan nan 0.00 4.90
+00:00:03.108,3108,nan,nan,nan,nan,nan,nan,0.0000,0.0000,nan,nan,nan,nan,1,nan,0.00,nan,nan,DISARM
+00:00:03.133,DBG R 3133 521 743 710 502
+00:00:03.133,DBG COP 3133 -0.744 -2.259 nan nan nan
+00:00:03.133,DBG M 3133 0.00 0.00 0.0000 0.0000 0.00 0.00 nan nan nan nan nan nan nan nan nan 0.00 4.90
+00:00:03.133,3133,nan,nan,nan,nan,nan,nan,0.0000,0.0000,nan,nan,nan,nan,1,nan,0.00,nan,nan,DISARM
+00:00:03.158,DBG R 3158 521 742 709 503
+00:00:03.158,DBG COP 3158 -0.738 -2.248 nan nan nan
+00:00:03.158,DBG M 3158 0.00 0.00 0.0000 0.0000 0.00 0.00 nan nan nan nan nan nan nan nan nan 0.00 4.90
+00:00:03.158,3158,nan,nan,nan,nan,nan,nan,0.0000,0.0000,nan,nan,nan,nan,1,nan,0.00,nan,nan,DISARM
+00:00:03.183,DBG R 3183 521 742 709 503
+00:00:03.183,DBG COP 3183 -0.738 -2.248 nan nan nan
+00:00:03.183,DBG M 3183 0.00 0.00 0.0000 -0.0010 0.00 0.00 nan nan nan nan nan nan nan nan nan 0.00 4.90
+00:00:03.183,3183,nan,nan,nan,nan,nan,nan,0.0000,0.0000,nan,nan,nan,nan,1,nan,0.00,nan,nan,DISARM
+00:00:03.208,DBG R 3208 521 742 709 503
+00:00:03.208,DBG COP 3208 -0.738 -2.248 nan nan nan
+00:00:03.208,DBG M 3208 0.00 0.00 0.0000 0.0000 0.00 0.00 nan nan nan nan nan nan nan nan nan 0.00 4.90
+00:00:03.208,3208,nan,nan,nan,nan,nan,nan,0.0000,0.0000,nan,nan,nan,nan,1,nan,0.00,nan,nan,DISARM
+00:00:03.233,DBG R 3233 521 742 709 503
+00:00:03.233,DBG COP 3233 -0.738 -2.248 nan nan nan
+00:00:03.233,DBG M 3233 0.00 0.00 0.0000 -0.0010 0.00 0.00 nan nan nan nan nan nan nan nan nan 0.00 4.90
+00:00:03.233,3233,nan,nan,nan,nan,nan,nan,0.0000,0.0000,nan,nan,nan,nan,1,nan,0.00,nan,nan,DISARM
+00:00:03.258,DBG R 3258 521 743 708 503
+00:00:03.258,DBG COP 3258 -0.751 -2.248 nan nan nan
+00:00:03.258,DBG M 3258 0.00 0.00 0.0000 -0.0010 0.00 0.00 nan nan nan nan nan nan nan nan nan 0.00 4.90
+00:00:03.258,3258,nan,nan,nan,nan,nan,nan,0.0000,0.0000,nan,nan,nan,nan,1,nan,0.00,nan,nan,DISARM
+00:00:03.283,DBG R 3283 521 743 708 503
+00:00:03.283,DBG COP 3283 -0.751 -2.248 nan nan nan
+00:00:03.283,DBG M 3283 0.00 0.00 0.0000 0.0000 0.00 0.00 nan nan nan nan nan nan nan nan nan 0.00 4.90
+00:00:03.283,3283,nan,nan,nan,nan,nan,nan,0.0000,0.0000,nan,nan,nan,nan,1,nan,0.00,nan,nan,DISARM
+00:00:03.308,DBG R 3308 522 743 709 503
+00:00:03.308,DBG COP 3308 -0.749 -2.244 nan nan nan
+00:00:03.308,DBG M 3308 0.00 0.00 0.0000 -0.0010 0.00 0.00 nan nan nan nan nan nan nan nan nan 0.00 4.90
+00:00:03.308,3308,nan,nan,nan,nan,nan,nan,0.0000,0.0000,nan,nan,nan,nan,1,nan,0.00,nan,nan,DISARM
+00:00:03.333,DBG R 3333 522 743 709 503
+00:00:03.333,DBG COP 3333 -0.749 -2.244 nan nan nan
+00:00:03.333,DBG M 3333 0.00 0.00 0.0000 -0.0010 0.00 0.00 nan nan nan nan nan nan nan nan nan 0.00 4.90
+00:00:03.333,3333,nan,nan,nan,nan,nan,nan,0.0000,0.0000,nan,nan,nan,nan,1,nan,0.00,nan,nan,DISARM
+00:00:03.358,DBG BATT 3358 lim=3.0 rbL=-1.0 rbR=3.0 iinMinL=0.0 iinMinR=0.0 vinMaxL=0.0 vinMaxR=4.9 vmin2s=0.0 trips=0
+00:00:03.358,DBG R 3358 522 743 708 503
+00:00:03.358,DBG COP 3358 -0.757 -2.242 nan nan nan
+00:00:03.358,DBG M 3358 0.00 0.00 0.0000 0.0000 0.00 0.00 nan nan nan nan nan nan nan nan nan 0.00 4.90
+00:00:03.358,3358,nan,nan,nan,nan,nan,nan,0.0000,0.0000,nan,nan,nan,nan,1,nan,0.00,nan,nan,DISARM
+00:00:03.383,DBG R 3383 522 743 708 503
+00:00:03.383,DBG COP 3383 -0.757 -2.242 nan nan nan
+00:00:03.383,DBG M 3383 0.00 0.00 0.0000 -0.0020 0.00 0.00 nan nan nan nan nan nan nan nan nan 0.00 4.80
+00:00:03.383,3383,nan,nan,nan,nan,nan,nan,0.0000,0.0000,nan,nan,nan,nan,1,nan,0.00,nan,nan,DISARM
+00:00:03.408,DBG R 3408 522 743 709 503
+00:00:03.408,DBG COP 3408 -0.749 -2.244 nan nan nan
+00:00:03.408,DBG M 3408 0.00 0.00 0.0000 -0.0010 0.00 0.00 nan nan nan nan nan nan nan nan nan 0.00 4.90
+00:00:03.408,3408,nan,nan,nan,nan,nan,nan,0.0000,0.0000,nan,nan,nan,nan,1,nan,0.00,nan,nan,DISARM
+00:00:03.433,DBG R 3433 522 743 709 503
+00:00:03.433,DBG COP 3433 -0.749 -2.244 nan nan nan
+00:00:03.433,DBG M 3433 0.00 0.00 0.0000 -0.0010 0.00 0.00 nan nan nan nan nan nan nan nan nan 0.00 4.90
+00:00:03.433,3433,nan,nan,nan,nan,nan,nan,0.0000,0.0000,nan,nan,nan,nan,1,nan,0.00,nan,nan,DISARM
+00:00:03.458,DBG SD 3458 st=ok file=17 kb=7 buf=64 peak=559 drop=0/0 wr=13 maxUs=11 slow=0 cmtUs=1100 err=0 openMs=552 age=25 cmt=500 totKb=6 stall=0 errs=0 last=ok mounts=1 del=0 rew=0 hung=0
+00:00:03.458,DBG R 3458 522 743 709 503
+00:00:03.458,DBG COP 3458 -0.749 -2.244 nan nan nan
+00:00:03.458,DBG M 3458 0.00 0.00 0.0000 -0.0010 0.00 0.00 nan nan nan nan nan nan nan nan nan 0.00 4.90
+00:00:03.458,3458,nan,nan,nan,nan,nan,nan,0.0000,0.0000,nan,nan,nan,nan,1,nan,0.00,nan,nan,DISARM
+00:00:03.483,DBG R 3483 522 743 709 503
+00:00:03.483,DBG COP 3483 -0.749 -2.244 nan nan nan
+00:00:03.483,DBG M 3483 0.00 0.00 0.0000 -0.0010 0.00 0.00 nan nan nan nan nan nan nan nan nan 0.00 4.90
+00:00:03.483,3483,nan,nan,nan,nan,nan,nan,0.0000,0.0000,nan,nan,nan,nan,1,nan,0.00,nan,nan,DISARM
+00:00:03.508,DBG R 3508 523 743 709 504
+00:00:03.508,DBG COP 3508 -0.748 -2.232 nan nan nan
+00:00:03.508,DBG M 3508 0.00 0.00 0.0000 -0.0020 0.00 0.00 nan nan nan nan nan nan nan nan nan 0.00 4.90
+00:00:03.508,3508,nan,nan,nan,nan,nan,nan,0.0000,0.0000,nan,nan,nan,nan,1,nan,0.00,nan,nan,DISARM
+00:00:03.533,DBG R 3533 523 743 709 504
+00:00:03.533,DBG COP 3533 -0.748 -2.232 nan nan nan
+00:00:03.533,DBG M 3533 0.00 0.00 0.0000 -0.0020 0.00 0.00 nan nan nan nan nan nan nan nan nan 0.00 4.90
+00:00:03.533,3533,nan,nan,nan,nan,nan,nan,0.0000,0.0000,nan,nan,nan,nan,1,nan,0.00,nan,nan,DISARM
+00:00:03.558,DBG R 3558 524 743 709 504
+00:00:03.558,DBG COP 3558 -0.754 -2.226 nan nan nan
+00:00:03.558,DBG M 3558 0.00 0.00 0.0000 -0.0010 0.00 0.00 nan nan nan nan nan nan nan nan nan 0.00 4.90
+00:00:03.558,3558,nan,nan,nan,nan,nan,nan,0.0000,0.0000,nan,nan,nan,nan,1,nan,0.00,nan,nan,DISARM
+00:00:03.583,DBG R 3583 524 743 709 504
+00:00:03.583,DBG COP 3583 -0.754 -2.226 nan nan nan
+00:00:03.583,DBG M 3583 0.00 0.00 0.0000 -0.0020 0.00 0.00 nan nan nan nan nan nan nan nan nan 0.00 4.90
+00:00:03.583,3583,nan,nan,nan,nan,nan,nan,0.0000,0.0000,nan,nan,nan,nan,1,nan,0.00,nan,nan,DISARM
+00:00:03.608,DBG R 3608 523 743 709 504
+00:00:03.608,DBG COP 3608 -0.748 -2.232 nan nan nan
+00:00:03.608,DBG M 3608 0.00 0.00 0.0000 -0.0010 0.00 0.00 nan nan nan nan nan nan nan nan nan 0.00 4.90
+00:00:03.608,3608,nan,nan,nan,nan,nan,nan,0.0000,0.0000,nan,nan,nan,nan,1,nan,0.00,nan,nan,DISARM
+00:00:03.633,DBG R 3633 523 743 709 504
+00:00:03.633,DBG COP 3633 -0.748 -2.232 nan nan nan
+00:00:03.633,DBG M 3633 0.00 0.00 0.0000 0.0000 0.00 0.00 nan nan nan nan nan nan nan nan nan 0.00 4.90
+00:00:03.633,3633,nan,nan,nan,nan,nan,nan,0.0000,0.0000,nan,nan,nan,nan,1,nan,0.00,nan,nan,DISARM
+00:00:03.658,DBG R 3658 523 744 709 504
+00:00:03.658,DBG COP 3658 -0.754 -2.234 nan nan nan
+00:00:03.658,DBG M 3658 0.00 0.00 0.0000 -0.0010 0.00 0.00 nan nan nan nan nan nan nan nan nan 0.00 4.90
+00:00:03.658,3658,nan,nan,nan,nan,nan,nan,0.0000,0.0000,nan,nan,nan,nan,1,nan,0.00,nan,nan,DISARM
+00:00:03.683,DBG R 3683 523 744 709 504
+00:00:03.683,DBG COP 3683 -0.754 -2.234 nan nan nan
+00:00:03.683,DBG M 3683 0.00 0.00 0.0000 -0.0010 0.00 0.00 nan nan nan nan nan nan nan nan nan 0.00 4.90
+00:00:03.683,3683,nan,nan,nan,nan,nan,nan,0.0000,0.0000,nan,nan,nan,nan,1,nan,0.00,nan,nan,DISARM
+00:00:03.708,DBG R 3708 523 744 709 504
+00:00:03.708,DBG COP 3708 -0.754 -2.234 nan nan nan
+00:00:03.708,DBG M 3708 0.00 0.00 0.0000 -0.0010 0.00 0.00 nan nan nan nan nan nan nan nan nan 0.00 4.90
+00:00:03.708,3708,nan,nan,nan,nan,nan,nan,0.0000,0.0000,nan,nan,nan,nan,1,nan,0.00,nan,nan,DISARM
+00:00:03.733,DBG R 3733 523 744 709 504
+00:00:03.733,DBG COP 3733 -0.754 -2.234 nan nan nan
+00:00:03.733,DBG M 3733 0.00 0.00 0.0000 -0.0010 0.00 0.00 nan nan nan nan nan nan nan nan nan 0.00 4.90
+00:00:03.733,3733,nan,nan,nan,nan,nan,nan,0.0000,0.0000,nan,nan,nan,nan,1,nan,0.00,nan,nan,DISARM
+00:00:03.758,DBG SYS up=3 loops=157566 loopMax=262 ctrl=5/5 cpuC=43.0 canRx=776 canTxFail=0 tec=0 rec=0 bt=15965/233 drop=0/0 btFree=713 cfg=0
+00:00:03.758,DBG R 3758 523 744 709 504
+00:00:03.758,DBG COP 3758 -0.754 -2.234 nan nan nan
+00:00:03.758,DBG M 3758 0.00 0.00 0.0000 0.0000 0.00 0.00 nan nan nan nan nan nan nan nan nan 0.00 4.90
+00:00:03.758,3758,nan,nan,nan,nan,nan,nan,0.0000,0.0000,nan,nan,nan,nan,1,nan,0.00,nan,nan,DISARM
+00:00:03.783,DBG R 3783 523 744 709 504
+00:00:03.783,DBG COP 3783 -0.754 -2.234 nan nan nan
+00:00:03.783,DBG M 3783 0.00 0.00 0.0000 -0.0010 0.00 0.00 nan nan nan nan nan nan nan nan nan 0.00 4.90
+00:00:03.783,3783,nan,nan,nan,nan,nan,nan,0.0000,0.0000,nan,nan,nan,nan,1,nan,0.00,nan,nan,DISARM
+00:00:03.808,DBG R 3808 523 744 709 504
+00:00:03.808,DBG COP 3808 -0.754 -2.234 nan nan nan
+00:00:03.808,DBG M 3808 0.00 0.00 0.0000 -0.0010 0.00 0.00 nan nan nan nan nan nan nan nan nan 0.00 4.90
+00:00:03.808,3808,nan,nan,nan,nan,nan,nan,0.0000,0.0000,nan,nan,nan,nan,1,nan,0.00,nan,nan,DISARM
+00:00:03.833,DBG R 3833 523 742 709 504
+00:00:03.833,DBG COP 3833 -0.742 -2.230 nan nan nan
+00:00:03.833,DBG M 3833 0.00 0.00 0.0000 -0.0020 0.00 0.00 nan nan nan nan nan nan nan nan nan 0.00 4.90
+00:00:03.833,3833,nan,nan,nan,nan,nan,nan,0.0000,0.0000,nan,nan,nan,nan,1,nan,0.00,nan,nan,DISARM
+00:00:03.858,DBG R 3858 524 742 708 504
+00:00:03.858,DBG COP 3858 -0.755 -2.221 nan nan nan
+00:00:03.858,DBG M 3858 0.00 0.00 0.0000 -0.0010 0.00 0.00 nan nan nan nan nan nan nan nan nan 0.00 4.90
+00:00:03.858,3858,nan,nan,nan,nan,nan,nan,0.0000,0.0000,nan,nan,nan,nan,1,nan,0.00,nan,nan,DISARM
+00:00:03.883,DBG R 3883 524 742 708 504
+00:00:03.883,DBG COP 3883 -0.755 -2.221 nan nan nan
+00:00:03.883,DBG M 3883 0.00 0.00 0.0000 -0.0010 0.00 0.00 nan nan nan nan nan nan nan nan nan 0.00 4.90
+00:00:03.883,3883,nan,nan,nan,nan,nan,nan,0.0000,0.0000,nan,nan,nan,nan,1,nan,0.00,nan,nan,DISARM
+00:00:03.908,DBG R 3908 524 742 708 504
+00:00:03.908,DBG COP 3908 -0.755 -2.221 nan nan nan
+00:00:03.908,DBG M 3908 0.00 0.00 0.0000 0.0000 0.00 0.00 nan nan nan nan nan nan nan nan nan 0.00 4.90
+00:00:03.908,3908,nan,nan,nan,nan,nan,nan,0.0000,0.0000,nan,nan,nan,nan,1,nan,0.00,nan,nan,DISARM
+00:00:03.933,DBG R 3933 524 742 708 504
+00:00:03.933,DBG COP 3933 -0.755 -2.221 nan nan nan
+00:00:03.933,DBG M 3933 0.00 0.00 0.0000 -0.0020 0.00 0.00 nan nan nan nan nan nan nan nan nan 0.00 4.90
+00:00:03.933,3933,nan,nan,nan,nan,nan,nan,0.0000,0.0000,nan,nan,nan,nan,1,nan,0.00,nan,nan,DISARM
+00:00:03.958,DBG R 3958 523 742 707 504
+00:00:03.958,DBG COP 3958 -0.756 -2.225 nan nan nan
+00:00:03.958,DBG M 3958 0.00 0.00 0.0000 -0.0020 0.00 0.00 nan nan nan nan nan nan nan nan nan 0.00 4.90
+00:00:03.958,3958,nan,nan,nan,nan,nan,nan,0.0000,0.0000,nan,nan,nan,nan,1,nan,0.00,nan,nan,DISARM
+00:00:03.983,DBG R 3983 523 742 707 504
+00:00:03.983,DBG COP 3983 -0.756 -2.225 nan nan nan
+00:00:03.983,DBG M 3983 0.00 0.00 0.0000 -0.0020 0.00 0.00 nan nan nan nan nan nan nan nan nan 0.00 4.90
+00:00:03.983,3983,nan,nan,nan,nan,nan,nan,0.0000,0.0000,nan,nan,nan,nan,1,nan,0.00,nan,nan,DISARM
+00:00:04.008,DBG R 4008 523 742 707 504
+00:00:04.008,DBG COP 4008 -0.756 -2.225 nan nan nan
+00:00:04.008,DBG M 4008 0.00 0.00 0.0000 0.0000 0.00 0.00 nan nan nan nan nan nan nan nan nan 0.00 4.90
+00:00:04.008,4008,nan,nan,nan,nan,nan,nan,0.0000,0.0000,nan,nan,nan,nan,1,nan,0.00,nan,nan,DISARM
+00:00:04.033,DBG R 4033 523 742 708 503
+00:00:04.033,DBG COP 4033 -0.757 -2.233 nan nan nan
+00:00:04.033,DBG M 4033 0.00 0.00 0.0000 -0.0010 0.00 0.00 nan nan nan nan nan nan nan nan nan 0.00 4.90
+00:00:04.033,4033,nan,nan,nan,nan,nan,nan,0.0000,0.0000,nan,nan,nan,nan,1,nan,0.00,nan,nan,DISARM
+00:00:04.058,DBG R 4058 523 742 708 503
+00:00:04.058,DBG COP 4058 -0.757 -2.233 nan nan nan
+00:00:04.058,DBG M 4058 0.00 0.00 0.0000 -0.0020 0.00 0.00 nan nan nan nan nan nan nan nan nan 0.00 4.90
+00:00:04.058,4058,nan,nan,nan,nan,nan,nan,0.0000,0.0000,nan,nan,nan,nan,1,nan,0.00,nan,nan,DISARM
+00:00:04.083,DBG R 4083 523 742 708 503
+00:00:04.083,DBG COP 4083 -0.757 -2.233 nan nan nan
+00:00:04.083,DBG M 4083 0.00 0.00 0.0000 -0.0010 0.00 0.00 nan nan nan nan nan nan nan nan nan 0.00 4.90
+00:00:04.083,4083,nan,nan,nan,nan,nan,nan,0.0000,0.0000,nan,nan,nan,nan,1,nan,0.00,nan,nan,DISARM
+00:00:04.108,DBG R 4108 523 743 708 503
+00:00:04.108,DBG COP 4108 -0.762 -2.235 nan nan nan
+00:00:04.108,DBG M 4108 0.00 0.00 0.0000 -0.0020 0.00 0.00 nan nan nan nan nan nan nan nan nan 0.00 4.90
+00:00:04.108,4108,nan,nan,nan,nan,nan,nan,0.0000,0.0000,nan,nan,nan,nan,1,nan,0.00,nan,nan,DISARM
+00:00:04.133,DBG R 4133 523 743 708 503
+00:00:04.133,DBG COP 4133 -0.762 -2.235 nan nan nan
+00:00:04.133,DBG M 4133 0.00 0.00 0.0000 -0.0010 0.00 0.00 nan nan nan nan nan nan nan nan nan 0.00 4.90
+00:00:04.133,4133,nan,nan,nan,nan,nan,nan,0.0000,0.0000,nan,nan,nan,nan,1,nan,0.00,nan,nan,DISARM
+00:00:04.158,DBG R 4158 523 743 708 503
+00:00:04.158,DBG COP 4158 -0.762 -2.235 nan nan nan
+00:00:04.158,DBG M 4158 0.00 0.00 0.0000 -0.0010 0.00 0.00 nan nan nan nan nan nan nan nan nan 0.00 4.90
+00:00:04.158,4158,nan,nan,nan,nan,nan,nan,0.0000,0.0000,nan,nan,nan,nan,1,nan,0.00,nan,nan,DISARM
+00:00:04.183,DBG R 4183 523 743 708 503
+00:00:04.183,DBG COP 4183 -0.762 -2.235 nan nan nan
+00:00:04.183,DBG M 4183 0.00 0.00 0.0000 -0.0020 0.00 0.00 nan nan nan nan nan nan nan nan nan 0.00 4.90
+00:00:04.183,4183,nan,nan,nan,nan,nan,nan,0.0000,0.0000,nan,nan,nan,nan,1,nan,0.00,nan,nan,DISARM
+00:00:04.208,DBG R 4208 523 743 708 503
+00:00:04.208,DBG COP 4208 -0.762 -2.235 nan nan nan
+00:00:04.208,DBG M 4208 0.00 0.00 0.0000 -0.0010 0.00 0.00 nan nan nan nan nan nan nan nan nan 0.00 4.90
+00:00:04.208,4208,nan,nan,nan,nan,nan,nan,0.0000,0.0000,nan,nan,nan,nan,1,nan,0.00,nan,nan,DISARM
+00:00:04.233,DBG R 4233 523 743 708 503
+00:00:04.233,DBG COP 4233 -0.762 -2.235 nan nan nan
+00:00:04.233,DBG M 4233 0.00 0.00 0.0000 -0.0010 0.00 0.00 nan nan nan nan nan nan nan nan nan 0.00 4.90
+00:00:04.233,4233,nan,nan,nan,nan,nan,nan,0.0000,0.0000,nan,nan,nan,nan,1,nan,0.00,nan,nan,DISARM
+00:00:04.258,DBG R 4258 524 743 707 503
+00:00:04.258,DBG COP 4258 -0.775 -2.227 nan nan nan
+00:00:04.258,DBG M 4258 0.00 0.00 0.0000 -0.0020 0.00 0.00 nan nan nan nan nan nan nan nan nan 0.00 4.90
+00:00:04.258,4258,nan,nan,nan,nan,nan,nan,0.0000,0.0000,nan,nan,nan,nan,1,nan,0.00,nan,nan,DISARM
+00:00:04.283,DBG R 4283 524 743 707 503
+00:00:04.283,DBG COP 4283 -0.775 -2.227 nan nan nan
+00:00:04.283,DBG M 4283 0.00 0.00 0.0000 -0.0020 0.00 0.00 nan nan nan nan nan nan nan nan nan 0.00 4.90
+00:00:04.283,4283,nan,nan,nan,nan,nan,nan,0.0000,0.0000,nan,nan,nan,nan,1,nan,0.00,nan,nan,DISARM
+00:00:04.308,DBG R 4308 524 743 708 503
+00:00:04.308,DBG COP 4308 -0.768 -2.229 nan nan nan
+00:00:04.308,DBG M 4308 0.00 0.00 0.0000 -0.0020 0.00 0.00 nan nan nan nan nan nan nan nan nan 0.00 4.90
+00:00:04.308,4308,nan,nan,nan,nan,nan,nan,0.0000,0.0000,nan,nan,nan,nan,1,nan,0.00,nan,nan,DISARM
+00:00:04.333,DBG R 4333 524 743 708 503
+00:00:04.333,DBG COP 4333 -0.768 -2.229 nan nan nan
+00:00:04.333,DBG M 4333 0.00 0.00 0.0000 -0.0010 0.00 0.00 nan nan nan nan nan nan nan nan nan 0.00 4.90
+00:00:04.333,4333,nan,nan,nan,nan,nan,nan,0.0000,0.0000,nan,nan,nan,nan,1,nan,0.00,nan,nan,DISARM
+00:00:04.358,DBG BATT 4358 lim=3.0 rbL=-1.0 rbR=3.0 iinMinL=0.0 iinMinR=0.0 vinMaxL=0.0 vinMaxR=4.9 vmin2s=0.0 trips=0
+00:00:04.358,DBG R 4358 524 743 707 503
+00:00:04.358,DBG COP 4358 -0.775 -2.227 nan nan nan
+00:00:04.358,DBG M 4358 0.00 0.00 0.0000 -0.0010 0.00 0.00 nan nan nan nan nan nan nan nan nan 0.00 4.90
+00:00:04.358,4358,nan,nan,nan,nan,nan,nan,0.0000,0.0000,nan,nan,nan,nan,1,nan,0.00,nan,nan,DISARM
+00:00:04.383,DBG R 4383 524 743 707 503
+00:00:04.383,DBG COP 4383 -0.775 -2.227 nan nan nan
+00:00:04.383,DBG M 4383 0.00 0.00 0.0000 0.0000 0.00 0.00 nan nan nan nan nan nan nan nan nan 0.00 4.90
+00:00:04.383,4383,nan,nan,nan,nan,nan,nan,0.0000,0.0000,nan,nan,nan,nan,1,nan,0.00,nan,nan,DISARM
+00:00:04.408,DBG R 4408 523 743 708 502
+00:00:04.408,DBG COP 4408 -0.770 -2.242 nan nan nan
+00:00:04.408,DBG M 4408 0.00 0.00 0.0000 0.0000 0.00 0.00 nan nan nan nan nan nan nan nan nan 0.00 4.90
+00:00:04.408,4408,nan,nan,nan,nan,nan,nan,0.0000,0.0000,nan,nan,nan,nan,1,nan,0.00,nan,nan,DISARM
+00:00:04.433,DBG R 4433 523 743 708 502
+00:00:04.433,DBG COP 4433 -0.770 -2.242 nan nan nan
+00:00:04.433,DBG M 4433 0.00 0.00 0.0000 -0.0020 0.00 0.00 nan nan nan nan nan nan nan nan nan 0.00 4.90
+00:00:04.433,4433,nan,nan,nan,nan,nan,nan,0.0000,0.0000,nan,nan,nan,nan,1,nan,0.00,nan,nan,DISARM
+00:00:04.458,DBG SD 4458 st=ok file=17 kb=10 buf=367 peak=559 drop=0/0 wr=19 maxUs=11 slow=0 cmtUs=1100 err=0 openMs=552 age=100 cmt=250 totKb=9 stall=0 errs=0 last=ok mounts=1 del=0 rew=0 hung=0
+00:00:04.458,DBG R 4458 523 743 706 502
+00:00:04.458,DBG COP 4458 -0.784 -2.237 nan nan nan
+00:00:04.458,DBG M 4458 0.00 0.00 0.0000 -0.0010 0.00 0.00 nan nan nan nan nan nan nan nan nan 0.00 4.90
+00:00:04.458,4458,nan,nan,nan,nan,nan,nan,0.0000,0.0000,nan,nan,nan,nan,1,nan,0.00,nan,nan,DISARM
+00:00:04.483,DBG R 4483 523 743 706 502
+00:00:04.483,DBG COP 4483 -0.784 -2.237 nan nan nan
+00:00:04.483,DBG M 4483 0.00 0.00 0.0000 -0.0010 0.00 0.00 nan nan nan nan nan nan nan nan nan 0.00 4.90
+00:00:04.483,4483,nan,nan,nan,nan,nan,nan,0.0000,0.0000,nan,nan,nan,nan,1,nan,0.00,nan,nan,DISARM
+00:00:04.508,DBG R 4508 523 743 707 502
+00:00:04.508,DBG COP 4508 -0.777 -2.239 nan nan nan
+00:00:04.508,DBG M 4508 0.00 0.00 0.0000 -0.0010 0.00 0.00 nan nan nan nan nan nan nan nan nan 0.00 4.90
+00:00:04.508,4508,nan,nan,nan,nan,nan,nan,0.0000,0.0000,nan,nan,nan,nan,1,nan,0.00,nan,nan,DISARM
+00:00:04.533,DBG R 4533 523 743 707 502
+00:00:04.533,DBG COP 4533 -0.777 -2.239 nan nan nan
+00:00:04.533,DBG M 4533 0.00 0.00 0.0000 -0.0020 0.00 0.00 nan nan nan nan nan nan nan nan nan 0.00 4.90
+00:00:04.533,4533,nan,nan,nan,nan,nan,nan,0.0000,0.0000,nan,nan,nan,nan,1,nan,0.00,nan,nan,DISARM
+00:00:04.558,DBG R 4558 523 743 707 502
+00:00:04.558,DBG COP 4558 -0.777 -2.239 nan nan nan
+00:00:04.558,DBG M 4558 0.00 0.00 0.0000 -0.0010 0.00 0.00 nan nan nan nan nan nan nan nan nan 0.00 4.90
+00:00:04.558,4558,nan,nan,nan,nan,nan,nan,0.0000,0.0000,nan,nan,nan,nan,1,nan,0.00,nan,nan,DISARM
+00:00:04.583,DBG R 4583 523 743 707 502
+00:00:04.583,DBG COP 4583 -0.777 -2.239 nan nan nan
+00:00:04.583,DBG M 4583 0.00 0.00 0.0000 0.0000 0.00 0.00 nan nan nan nan nan nan nan nan nan 0.00 4.90
+00:00:04.583,4583,nan,nan,nan,nan,nan,nan,0.0000,0.0000,nan,nan,nan,nan,1,nan,0.00,nan,nan,DISARM
+00:00:04.608,DBG R 4608 522 742 707 502
+00:00:04.608,DBG COP 4608 -0.765 -2.243 nan nan nan
+00:00:04.608,DBG M 4608 0.00 0.00 0.0000 -0.0010 0.00 0.00 nan nan nan nan nan nan nan nan nan 0.00 4.90
+00:00:04.608,4608,nan,nan,nan,nan,nan,nan,0.0000,0.0000,nan,nan,nan,nan,1,nan,0.00,nan,nan,DISARM
+00:00:04.633,DBG R 4633 522 742 707 502
+00:00:04.633,DBG COP 4633 -0.765 -2.243 nan nan nan
+00:00:04.633,DBG M 4633 0.00 0.00 0.0000 -0.0010 0.00 0.00 nan nan nan nan nan nan nan nan nan 0.00 4.90
+00:00:04.633,4633,nan,nan,nan,nan,nan,nan,0.0000,0.0000,nan,nan,nan,nan,1,nan,0.00,nan,nan,DISARM
+00:00:04.658,DBG R 4658 522 742 707 503
+00:00:04.658,DBG COP 4658 -0.758 -2.237 nan nan nan
+00:00:04.658,DBG M 4658 0.00 0.00 0.0000 -0.0010 0.00 0.00 nan nan nan nan nan nan nan nan nan 0.00 4.90
+00:00:04.658,4658,nan,nan,nan,nan,nan,nan,0.0000,0.0000,nan,nan,nan,nan,1,nan,0.00,nan,nan,DISARM
+00:00:04.683,DBG R 4683 522 742 707 503
+00:00:04.683,DBG COP 4683 -0.758 -2.237 nan nan nan
+00:00:04.683,DBG M 4683 0.00 0.00 0.0000 -0.0010 0.00 0.00 nan nan nan nan nan nan nan nan nan 0.00 4.90
+00:00:04.683,4683,nan,nan,nan,nan,nan,nan,0.0000,0.0000,nan,nan,nan,nan,1,nan,0.00,nan,nan,DISARM
+00:00:04.708,DBG R 4708 522 742 708 503
+00:00:04.708,DBG COP 4708 -0.751 -2.239 nan nan nan
+00:00:04.708,DBG M 4708 0.00 0.00 0.0000 -0.0010 0.00 0.00 nan nan nan nan nan nan nan nan nan 0.00 4.90
+00:00:04.708,4708,nan,nan,nan,nan,nan,nan,0.0000,0.0000,nan,nan,nan,nan,1,nan,0.00,nan,nan,DISARM
+00:00:04.733,DBG R 4733 522 742 708 503
+00:00:04.733,DBG COP 4733 -0.751 -2.239 nan nan nan
+00:00:04.733,DBG M 4733 0.00 0.00 0.0000 -0.0010 0.00 0.00 nan nan nan nan nan nan nan nan nan 0.00 4.90
+00:00:04.733,4733,nan,nan,nan,nan,nan,nan,0.0000,0.0000,nan,nan,nan,nan,1,nan,0.00,nan,nan,DISARM
+00:00:04.758,DBG SYS up=4 loops=157804 loopMax=263 ctrl=5/5 cpuC=43.6 canRx=1094 canTxFail=0 tec=0 rec=0 bt=22215/325 drop=0/0 btFree=710 cfg=0
+00:00:04.758,DBG R 4758 522 743 707 503
+00:00:04.758,DBG COP 4758 -0.764 -2.239 nan nan nan
+00:00:04.758,DBG M 4758 0.00 0.00 0.0000 -0.0010 0.00 0.00 nan nan nan nan nan nan nan nan nan 0.00 4.90
+00:00:04.758,4758,nan,nan,nan,nan,nan,nan,0.0000,0.0000,nan,nan,nan,nan,1,nan,0.00,nan,nan,DISARM
+00:00:04.783,DBG R 4783 522 743 707 503
+00:00:04.783,DBG COP 4783 -0.764 -2.239 nan nan nan
+00:00:04.783,DBG M 4783 0.00 0.00 0.0000 -0.0010 0.00 0.00 nan nan nan nan nan nan nan nan nan 0.00 4.90
+00:00:04.783,4783,nan,nan,nan,nan,nan,nan,0.0000,0.0000,nan,nan,nan,nan,1,nan,0.00,nan,nan,DISARM
+00:00:04.808,DBG R 4808 522 743 708 503
+00:00:04.808,DBG COP 4808 -0.757 -2.242 nan nan nan
+00:00:04.808,DBG M 4808 0.00 0.00 0.0000 -0.0020 0.00 0.00 nan nan nan nan nan nan nan nan nan 0.00 4.90
+00:00:04.808,4808,nan,nan,nan,nan,nan,nan,0.0000,0.0000,nan,nan,nan,nan,1,nan,0.00,nan,nan,DISARM
+00:00:04.833,DBG R 4833 522 743 708 503
+00:00:04.833,DBG COP 4833 -0.757 -2.242 nan nan nan
+00:00:04.833,DBG M 4833 0.00 0.00 0.0000 -0.0010 0.00 0.00 nan nan nan nan nan nan nan nan nan 0.00 4.90
+00:00:04.833,4833,nan,nan,nan,nan,nan,nan,0.0000,0.0000,nan,nan,nan,nan,1,nan,0.00,nan,nan,DISARM
+00:00:04.858,DBG R 4858 523 743 707 503
+00:00:04.858,DBG COP 4858 -0.770 -2.233 nan nan nan
+00:00:04.858,DBG M 4858 0.00 0.00 0.0000 -0.0020 0.00 0.00 nan nan nan nan nan nan nan nan nan 0.00 4.90
+00:00:04.858,4858,nan,nan,nan,nan,nan,nan,0.0000,0.0000,nan,nan,nan,nan,1,nan,0.00,nan,nan,DISARM
+00:00:04.883,DBG R 4883 523 743 707 503
+00:00:04.883,DBG COP 4883 -0.770 -2.233 nan nan nan
+00:00:04.883,DBG M 4883 0.00 0.00 0.0000 -0.0020 0.00 0.00 nan nan nan nan nan nan nan nan nan 0.00 4.90
+00:00:04.883,4883,nan,nan,nan,nan,nan,nan,0.0000,0.0000,nan,nan,nan,nan,1,nan,0.00,nan,nan,DISARM
+00:00:04.908,DBG R 4908 523 743 708 503
+00:00:04.908,DBG COP 4908 -0.762 -2.235 nan nan nan
+00:00:04.908,DBG M 4908 0.00 0.00 0.0000 -0.0010 0.00 0.00 nan nan nan nan nan nan nan nan nan 0.00 4.90
+00:00:04.908,4908,nan,nan,nan,nan,nan,nan,0.0000,0.0000,nan,nan,nan,nan,1,nan,0.00,nan,nan,DISARM
+00:00:04.933,DBG R 4933 523 743 708 503
+00:00:04.933,DBG COP 4933 -0.762 -2.235 nan nan nan
+00:00:04.933,DBG M 4933 0.00 0.00 0.0000 -0.0010 0.00 0.00 nan nan nan nan nan nan nan nan nan 0.00 4.90
+00:00:04.933,4933,nan,nan,nan,nan,nan,nan,0.0000,0.0000,nan,nan,nan,nan,1,nan,0.00,nan,nan,DISARM
+00:00:04.958,DBG R 4958 523 743 707 503
+00:00:04.958,DBG COP 4958 -0.770 -2.233 nan nan nan
+00:00:04.958,DBG M 4958 0.00 0.00 0.0000 -0.0010 0.00 0.00 nan nan nan nan nan nan nan nan nan 0.00 4.90
+00:00:04.958,4958,nan,nan,nan,nan,nan,nan,0.0000,0.0000,nan,nan,nan,nan,1,nan,0.00,nan,nan,DISARM
+00:00:04.983,DBG R 4983 523 743 707 503
+00:00:04.983,DBG COP 4983 -0.770 -2.233 nan nan nan
+00:00:04.983,DBG M 4983 0.00 0.00 0.0000 -0.0020 0.00 0.00 nan nan nan nan nan nan nan nan nan 0.00 4.90
+00:00:04.983,4983,nan,nan,nan,nan,nan,nan,0.0000,0.0000,nan,nan,nan,nan,1,nan,0.00,nan,nan,DISARM
+00:00:05.000,DBG BOOT stamp=a69129e3 new=1 up=5
+00:00:05.008,DBG R 5008 522 743 709 503
+00:00:05.008,DBG COP 5008 -0.749 -2.244 nan nan nan
+00:00:05.008,DBG M 5008 0.00 0.00 0.0000 -0.0010 0.00 0.00 nan nan nan nan nan nan nan nan nan 0.00 4.90
+00:00:05.008,5008,nan,nan,nan,nan,nan,nan,0.0000,0.0000,nan,nan,nan,nan,1,nan,0.00,nan,nan,DISARM
+00:00:05.033,DBG R 5033 522 743 709 503
+00:00:05.033,DBG COP 5033 -0.749 -2.244 nan nan nan
+00:00:05.033,DBG M 5033 0.00 0.00 0.0000 -0.0010 0.00 0.00 nan nan nan nan nan nan nan nan nan 0.00 4.90
+00:00:05.033,5033,nan,nan,nan,nan,nan,nan,0.0000,0.0000,nan,nan,nan,nan,1,nan,0.00,nan,nan,DISARM
+00:00:05.058,DBG R 5058 523 743 709 503
+00:00:05.058,DBG COP 5058 -0.755 -2.238 nan nan nan
+00:00:05.058,DBG M 5058 0.00 0.00 0.0000 -0.0010 0.00 0.00 nan nan nan nan nan nan nan nan nan 0.00 4.90
+00:00:05.058,5058,nan,nan,nan,nan,nan,nan,0.0000,0.0000,nan,nan,nan,nan,1,nan,0.00,nan,nan,DISARM
+00:00:05.083,DBG R 5083 523 743 709 503
+00:00:05.083,DBG COP 5083 -0.755 -2.238 nan nan nan
+00:00:05.083,DBG M 5083 0.00 0.00 0.0000 -0.0010 0.00 0.00 nan nan nan nan nan nan nan nan nan 0.00 4.90
+00:00:05.083,5083,nan,nan,nan,nan,nan,nan,0.0000,0.0000,nan,nan,nan,nan,1,nan,0.00,nan,nan,DISARM
+00:00:05.108,DBG R 5108 522 742 709 503
+00:00:05.108,DBG COP 5108 -0.744 -2.242 nan nan nan
+00:00:05.108,DBG M 5108 0.00 0.00 0.0000 -0.0010 0.00 0.00 nan nan nan nan nan nan nan nan nan 0.00 4.90
+00:00:05.108,5108,nan,nan,nan,nan,nan,nan,0.0000,0.0000,nan,nan,nan,nan,1,nan,0.00,nan,nan,DISARM
+00:00:05.133,DBG R 5133 522 742 709 503
+00:00:05.133,DBG COP 5133 -0.744 -2.242 nan nan nan
+00:00:05.133,DBG M 5133 0.00 0.00 0.0000 -0.0020 0.00 0.00 nan nan nan nan nan nan nan nan nan 0.00 4.90
+00:00:05.133,5133,nan,nan,nan,nan,nan,nan,0.0000,0.0000,nan,nan,nan,nan,1,nan,0.00,nan,nan,DISARM
+00:00:05.158,DBG R 5158 522 742 708 502
+00:00:05.158,DBG COP 5158 -0.758 -2.245 nan nan nan
+00:00:05.158,DBG M 5158 0.00 0.00 0.0000 -0.0010 0.00 0.00 nan nan nan nan nan nan nan nan nan 0.00 4.90
+00:00:05.158,5158,nan,nan,nan,nan,nan,nan,0.0000,0.0000,nan,nan,nan,nan,1,nan,0.00,nan,nan,DISARM
+00:00:05.183,DBG R 5183 522 742 708 502
+00:00:05.183,DBG COP 5183 -0.758 -2.245 nan nan nan
+00:00:05.183,DBG M 5183 0.00 0.00 0.0000 0.0000 0.00 0.00 nan nan nan nan nan nan nan nan nan 0.00 4.90
+00:00:05.183,5183,nan,nan,nan,nan,nan,nan,0.0000,0.0000,nan,nan,nan,nan,1,nan,0.00,nan,nan,DISARM
+00:00:05.208,DBG R 5208 521 742 708 500
+00:00:05.208,DBG COP 5208 -0.766 -2.264 nan nan nan
+00:00:05.208,DBG M 5208 0.00 0.00 0.0000 -0.0010 0.00 0.00 nan nan nan nan nan nan nan nan nan 0.00 4.90
+00:00:05.208,5208,nan,nan,nan,nan,nan,nan,0.0000,0.0000,nan,nan,nan,nan,1,nan,0.00,nan,nan,DISARM
+00:00:05.233,DBG R 5233 521 742 708 500
+00:00:05.233,DBG COP 5233 -0.766 -2.264 nan nan nan
+00:00:05.233,DBG M 5233 0.00 0.00 0.0000 -0.0010 0.00 0.00 nan nan nan nan nan nan nan nan nan 0.00 4.90
+00:00:05.233,5233,nan,nan,nan,nan,nan,nan,0.0000,0.0000,nan,nan,nan,nan,1,nan,0.00,nan,nan,DISARM
+00:00:05.379,DBG R 5379 521 742 708 500
+00:00:05.379,DBG COP 5379 -0.766 -2.264 nan nan nan
+00:00:05.379,DBG M 5379 0.00 0.00 0.0000 0.0000 0.00 0.00 nan nan nan nan nan nan nan nan nan 0.00 4.90
+00:00:05.379,5379,nan,nan,nan,nan,nan,nan,0.0000,0.0000,nan,nan,nan,nan,1,nan,0.00,nan,nan,DISARM
+00:00:05.404,DBG R 5404 522 742 709 503
+00:00:05.404,DBG COP 5404 -0.744 -2.242 nan nan nan
+00:00:05.404,DBG M 5404 0.00 0.00 0.0000 -0.0010 0.00 0.00 nan nan nan nan nan nan nan nan nan 0.00 4.90
+00:00:05.404,5404,nan,nan,nan,nan,nan,nan,0.0000,0.0000,nan,nan,nan,nan,1,nan,0.00,nan,nan,DISARM
+00:00:05.429,DBG BATT 5429 lim=3.0 rbL=-1.0 rbR=3.0 iinMinL=0.0 iinMinR=0.0 vinMaxL=0.0 vinMaxR=4.9 vmin2s=0.0 trips=0
+00:00:05.429,DBG R 5429 523 742 709 503
+00:00:05.429,DBG COP 5429 -0.749 -2.236 nan nan nan
+00:00:05.429,DBG M 5429 0.00 0.00 0.0000 -0.0010 0.00 0.00 nan nan nan nan nan nan nan nan nan 0.00 4.90
+00:00:05.429,5429,nan,nan,nan,nan,nan,nan,0.0000,0.0000,nan,nan,nan,nan,1,nan,0.00,nan,nan,DISARM
+00:00:05.454,DBG R 5454 523 742 709 503
+00:00:05.454,DBG COP 5454 -0.749 -2.236 nan nan nan
+00:00:05.454,DBG M 5454 0.00 0.00 0.0000 -0.0020 0.00 0.00 nan nan nan nan nan nan nan nan nan 0.00 4.90
+00:00:05.454,5454,nan,nan,nan,nan,nan,nan,0.0000,0.0000,nan,nan,nan,nan,1,nan,0.00,nan,nan,DISARM
+00:00:05.479,DBG R 5479 522 743 709 503
+00:00:05.479,DBG COP 5479 -0.749 -2.244 nan nan nan
+00:00:05.479,DBG M 5479 0.00 0.00 0.0000 -0.0010 0.00 0.00 nan nan nan nan nan nan nan nan nan 0.00 4.90
+00:00:05.479,5479,nan,nan,nan,nan,nan,nan,0.0000,0.0000,nan,nan,nan,nan,1,nan,0.00,nan,nan,DISARM
+00:00:05.504,DBG R 5504 522 743 709 503
+00:00:05.504,DBG COP 5504 -0.749 -2.244 nan nan nan
+00:00:05.504,DBG M 5504 0.00 0.00 0.0000 -0.0010 0.00 0.00 nan nan nan nan nan nan nan nan nan 0.00 4.90
+00:00:05.504,5504,nan,nan,nan,nan,nan,nan,0.0000,0.0000,nan,nan,nan,nan,1,nan,0.00,nan,nan,DISARM
+00:00:05.529,DBG SD 5529 st=ok file=17 kb=13 buf=128 peak=555 drop=0/0 wr=26 maxUs=11 slow=0 cmtUs=1100 err=0 openMs=552 age=70 cmt=170 totKb=13 stall=0 errs=0 last=ok mounts=1 del=0 rew=0 hung=0
+00:00:05.529,DBG R 5529 523 743 709 504
+00:00:05.529,DBG COP 5529 -0.748 -2.232 nan nan nan
+00:00:05.529,DBG M 5529 0.00 0.00 0.0000 -0.0010 0.00 0.00 nan nan nan nan nan nan nan nan nan 0.00 4.90
+00:00:05.529,5529,nan,nan,nan,nan,nan,nan,0.0000,0.0000,nan,nan,nan,nan,1,nan,0.00,nan,nan,DISARM
+00:00:05.554,DBG R 5554 523 743 709 504
+00:00:05.554,DBG COP 5554 -0.748 -2.232 nan nan nan
+00:00:05.554,DBG M 5554 0.00 0.00 0.0000 -0.0020 0.00 0.00 nan nan nan nan nan nan nan nan nan 0.00 4.90
+00:00:05.554,5554,nan,nan,nan,nan,nan,nan,0.0000,0.0000,nan,nan,nan,nan,1,nan,0.00,nan,nan,DISARM
+00:00:05.579,DBG R 5579 523 743 710 504
+00:00:05.579,DBG COP 5579 -0.741 -2.234 nan nan nan
+00:00:05.579,DBG M 5579 0.00 0.00 0.0000 -0.0010 0.00 0.00 nan nan nan nan nan nan nan nan nan 0.00 4.90
+00:00:05.579,5579,nan,nan,nan,nan,nan,nan,0.0000,0.0000,nan,nan,nan,nan,1,nan,0.00,nan,nan,DISARM
+00:00:05.604,DBG R 5604 523 743 710 504
+00:00:05.604,DBG COP 5604 -0.741 -2.234 nan nan nan
+00:00:05.604,DBG M 5604 0.00 0.00 0.0000 -0.0010 0.00 0.00 nan nan nan nan nan nan nan nan nan 0.00 4.90
+00:00:05.604,5604,nan,nan,nan,nan,nan,nan,0.0000,0.0000,nan,nan,nan,nan,1,nan,0.00,nan,nan,DISARM
+00:00:05.629,DBG R 5629 523 744 710 504
+00:00:05.629,DBG COP 5629 -0.747 -2.236 nan nan nan
+00:00:05.629,DBG M 5629 0.00 0.00 0.0000 -0.0010 0.00 0.00 nan nan nan nan nan nan nan nan nan 0.00 4.90
+00:00:05.629,5629,nan,nan,nan,nan,nan,nan,0.0000,0.0000,nan,nan,nan,nan,1,nan,0.00,nan,nan,DISARM
+00:00:05.654,DBG R 5654 523 744 710 504
+00:00:05.654,DBG COP 5654 -0.747 -2.236 nan nan nan
+00:00:05.654,DBG M 5654 0.00 0.00 0.0000 0.0000 0.00 0.00 nan nan nan nan nan nan nan nan nan 0.00 4.90
+00:00:05.654,5654,nan,nan,nan,nan,nan,nan,0.0000,0.0000,nan,nan,nan,nan,1,nan,0.00,nan,nan,DISARM
+00:00:05.679,DBG R 5679 523 744 710 504
+00:00:05.679,DBG COP 5679 -0.747 -2.236 nan nan nan
+00:00:05.679,DBG M 5679 0.00 0.00 0.0000 -0.0010 0.00 0.00 nan nan nan nan nan nan nan nan nan 0.00 4.90
+00:00:05.679,5679,nan,nan,nan,nan,nan,nan,0.0000,0.0000,nan,nan,nan,nan,1,nan,0.00,nan,nan,DISARM
+00:00:05.704,DBG R 5704 523 744 710 504
+00:00:05.704,DBG COP 5704 -0.747 -2.236 nan nan nan
+00:00:05.704,DBG M 5704 0.00 0.00 0.0000 -0.0010 0.00 0.00 nan nan nan nan nan nan nan nan nan 0.00 4.90
+00:00:05.704,5704,nan,nan,nan,nan,nan,nan,0.0000,0.0000,nan,nan,nan,nan,1,nan,0.00,nan,nan,DISARM
+00:00:05.729,DBG R 5729 524 744 710 504
+00:00:05.729,DBG COP 5729 -0.753 -2.230 nan nan nan
+00:00:05.729,DBG M 5729 0.00 0.00 0.0000 -0.0010 0.00 0.00 nan nan nan nan nan nan nan nan nan 0.00 4.90
+00:00:05.729,5729,nan,nan,nan,nan,nan,nan,0.0000,0.0000,nan,nan,nan,nan,1,nan,0.00,nan,nan,DISARM
+00:00:05.754,DBG R 5754 524 744 710 504
+00:00:05.754,DBG COP 5754 -0.753 -2.230 nan nan nan
+00:00:05.754,DBG M 5754 0.00 0.00 0.0000 0.0000 0.00 0.00 nan nan nan nan nan nan nan nan nan 0.00 4.90
+00:00:05.754,5754,nan,nan,nan,nan,nan,nan,0.0000,0.0000,nan,nan,nan,nan,1,nan,0.00,nan,nan,DISARM
+00:00:05.779,DBG R 5779 525 746 710 504
+00:00:05.779,DBG COP 5779 -0.770 -2.229 nan nan nan
+00:00:05.779,DBG M 5779 0.00 0.00 0.0000 0.0010 0.00 0.00 nan nan nan nan nan nan nan nan nan 0.00 4.90
+00:00:05.779,5779,nan,nan,nan,nan,nan,nan,0.0000,0.0000,nan,nan,nan,nan,1,nan,0.00,nan,nan,DISARM
+00:00:05.804,DBG R 5804 525 746 710 504
+00:00:05.804,DBG COP 5804 -0.770 -2.229 nan nan nan
+00:00:05.804,DBG M 5804 0.00 0.00 0.0000 -0.0010 0.00 0.00 nan nan nan nan nan nan nan nan nan 0.00 4.90
+00:00:05.804,5804,nan,nan,nan,nan,nan,nan,0.0000,0.0000,nan,nan,nan,nan,1,nan,0.00,nan,nan,DISARM
+00:00:05.829,DBG SYS up=5 loops=149907 loopMax=121086 ctrl=5/121 cpuC=43.6 canRx=1414 canTxFail=0 tec=0 rec=0 bt=28502/418 drop=0/0 btFree=710 cfg=0
+00:00:05.829,DBG R 5829 524 745 709 504
+00:00:05.829,DBG COP 5829 -0.766 -2.230 nan nan nan
+00:00:05.829,DBG M 5829 0.00 0.00 0.0000 -0.0010 0.00 0.00 nan nan nan nan nan nan nan nan nan 0.00 4.90
+00:00:05.829,5829,nan,nan,nan,nan,nan,nan,0.0000,0.0000,nan,nan,nan,nan,1,nan,0.00,nan,nan,DISARM
+00:00:05.854,DBG R 5854 524 745 709 504
+00:00:05.854,DBG COP 5854 -0.766 -2.230 nan nan nan
+00:00:05.854,DBG M 5854 0.00 0.00 0.0000 -0.0020 0.00 0.00 nan nan nan nan nan nan nan nan nan 0.00 4.90
+00:00:05.854,5854,nan,nan,nan,nan,nan,nan,0.0000,0.0000,nan,nan,nan,nan,1,nan,0.00,nan,nan,DISARM
+00:00:05.879,DBG R 5879 525 745 710 504
+00:00:05.879,DBG COP 5879 -0.764 -2.227 nan nan nan
+00:00:05.879,DBG M 5879 0.00 0.00 0.0000 -0.0020 0.00 0.00 nan nan nan nan nan nan nan nan nan 0.00 4.90
+00:00:05.879,5879,nan,nan,nan,nan,nan,nan,0.0000,0.0000,nan,nan,nan,nan,1,nan,0.00,nan,nan,DISARM
+00:00:05.904,DBG R 5904 525 745 710 504
+00:00:05.904,DBG COP 5904 -0.764 -2.227 nan nan nan
+00:00:05.904,DBG M 5904 0.00 0.00 0.0000 -0.0010 0.00 0.00 nan nan nan nan nan nan nan nan nan 0.00 4.90
+00:00:05.904,5904,nan,nan,nan,nan,nan,nan,0.0000,0.0000,nan,nan,nan,nan,1,nan,0.00,nan,nan,DISARM
+00:00:05.929,DBG R 5929 524 744 710 504
+00:00:05.929,DBG COP 5929 -0.753 -2.230 nan nan nan
+00:00:05.929,DBG M 5929 0.00 0.00 0.0000 -0.0020 0.00 0.00 nan nan nan nan nan nan nan nan nan 0.00 4.90
+00:00:05.929,5929,nan,nan,nan,nan,nan,nan,0.0000,0.0000,nan,nan,nan,nan,1,nan,0.00,nan,nan,DISARM
+00:00:05.954,DBG R 5954 524 744 710 504
+00:00:05.954,DBG COP 5954 -0.753 -2.230 nan nan nan
+00:00:05.954,DBG M 5954 0.00 0.00 0.0000 -0.0020 0.00 0.00 nan nan nan nan nan nan nan nan nan 0.00 4.90
+00:00:05.954,5954,nan,nan,nan,nan,nan,nan,0.0000,0.0000,nan,nan,nan,nan,1,nan,0.00,nan,nan,DISARM
+00:00:05.979,DBG R 5979 525 744 710 505
+00:00:05.979,DBG COP 5979 -0.751 -2.218 nan nan nan
+00:00:05.979,DBG M 5979 0.00 0.00 0.0000 -0.0010 0.00 0.00 nan nan nan nan nan nan nan nan nan 0.00 4.90
+00:00:05.979,5979,nan,nan,nan,nan,nan,nan,0.0000,0.0000,nan,nan,nan,nan,1,nan,0.00,nan,nan,DISARM
+00:00:06.004,DBG R 6004 525 744 710 505
+00:00:06.004,DBG COP 6004 -0.751 -2.218 nan nan nan
+00:00:06.004,DBG M 6004 0.00 0.00 0.0000 -0.0010 0.00 0.00 nan nan nan nan nan nan nan nan nan 0.00 4.90
+00:00:06.004,6004,nan,nan,nan,nan,nan,nan,0.0000,0.0000,nan,nan,nan,nan,1,nan,0.00,nan,nan,DISARM
+00:00:06.029,DBG R 6029 524 744 710 505
+00:00:06.029,DBG COP 6029 -0.746 -2.224 nan nan nan
+00:00:06.029,DBG M 6029 0.00 0.00 0.0000 -0.0010 0.00 0.00 nan nan nan nan nan nan nan nan nan 0.00 4.90
+00:00:06.029,6029,nan,nan,nan,nan,nan,nan,0.0000,0.0000,nan,nan,nan,nan,1,nan,0.00,nan,nan,DISARM
+00:00:06.054,DBG R 6054 524 744 710 505
+00:00:06.054,DBG COP 6054 -0.746 -2.224 nan nan nan
+00:00:06.054,DBG M 6054 0.00 0.00 0.0000 -0.0010 0.00 0.00 nan nan nan nan nan nan nan nan nan 0.00 4.90
+00:00:06.054,6054,nan,nan,nan,nan,nan,nan,0.0000,0.0000,nan,nan,nan,nan,1,nan,0.00,nan,nan,DISARM
+00:00:06.079,DBG R 6079 525 743 710 504
+00:00:06.079,DBG COP 6079 -0.753 -2.222 nan nan nan
+00:00:06.079,DBG M 6079 0.00 0.00 0.0000 -0.0020 0.00 0.00 nan nan nan nan nan nan nan nan nan 0.00 4.90
+00:00:06.079,6079,nan,nan,nan,nan,nan,nan,0.0000,0.0000,nan,nan,nan,nan,1,nan,0.00,nan,nan,DISARM
+00:00:06.104,DBG R 6104 525 743 710 504
+00:00:06.104,DBG COP 6104 -0.753 -2.222 nan nan nan
+00:00:06.104,DBG M 6104 0.00 0.00 0.0000 -0.0010 0.00 0.00 nan nan nan nan nan nan nan nan nan 0.00 4.90
+00:00:06.104,6104,nan,nan,nan,nan,nan,nan,0.0000,0.0000,nan,nan,nan,nan,1,nan,0.00,nan,nan,DISARM
+00:00:06.129,DBG R 6129 524 743 709 504
+00:00:06.129,DBG COP 6129 -0.754 -2.226 nan nan nan
+00:00:06.129,DBG M 6129 0.00 0.00 0.0000 -0.0010 0.00 0.00 nan nan nan nan nan nan nan nan nan 0.00 4.90
+00:00:06.129,6129,nan,nan,nan,nan,nan,nan,0.0000,0.0000,nan,nan,nan,nan,1,nan,0.00,nan,nan,DISARM
+00:00:06.154,DBG R 6154 524 743 709 504
+00:00:06.154,DBG COP 6154 -0.754 -2.226 nan nan nan
+00:00:06.154,DBG M 6154 0.00 0.00 0.0000 -0.0010 0.00 0.00 nan nan nan nan nan nan nan nan nan 0.00 4.90
+00:00:06.154,6154,nan,nan,nan,nan,nan,nan,0.0000,0.0000,nan,nan,nan,nan,1,nan,0.00,nan,nan,DISARM
+00:00:06.179,DBG R 6179 524 743 709 504
+00:00:06.179,DBG COP 6179 -0.754 -2.226 nan nan nan
+00:00:06.179,DBG M 6179 0.00 0.00 0.0000 -0.0010 0.00 0.00 nan nan nan nan nan nan nan nan nan 0.00 4.90
+00:00:06.179,6179,nan,nan,nan,nan,nan,nan,0.0000,0.0000,nan,nan,nan,nan,1,nan,0.00,nan,nan,DISARM
+00:00:06.204,DBG R 6204 524 743 709 504
+00:00:06.204,DBG COP 6204 -0.754 -2.226 nan nan nan
+00:00:06.204,DBG M 6204 0.00 0.00 0.0000 -0.0010 0.00 0.00 nan nan nan nan nan nan nan nan nan 0.00 4.90
+00:00:06.204,6204,nan,nan,nan,nan,nan,nan,0.0000,0.0000,nan,nan,nan,nan,1,nan,0.00,nan,nan,DISARM
+00:00:06.229,DBG R 6229 523 742 709 504
+00:00:06.229,DBG COP 6229 -0.742 -2.230 nan nan nan
+00:00:06.229,DBG M 6229 0.00 0.00 0.0000 -0.0010 0.00 0.00 nan nan nan nan nan nan nan nan nan 0.00 4.90
+00:00:06.229,6229,nan,nan,nan,nan,nan,nan,0.0000,0.0000,nan,nan,nan,nan,1,nan,0.00,nan,nan,DISARM
+00:00:06.254,DBG R 6254 523 742 709 504
+00:00:06.254,DBG COP 6254 -0.742 -2.230 nan nan nan
+00:00:06.254,DBG M 6254 0.00 0.00 0.0000 -0.0010 0.00 0.00 nan nan nan nan nan nan nan nan nan 0.00 4.90
+00:00:06.254,6254,nan,nan,nan,nan,nan,nan,0.0000,0.0000,nan,nan,nan,nan,1,nan,0.00,nan,nan,DISARM
+00:00:06.279,DBG R 6279 524 742 709 504
+00:00:06.279,DBG COP 6279 -0.748 -2.223 nan nan nan
+00:00:06.279,DBG M 6279 0.00 0.00 0.0000 -0.0010 0.00 0.00 nan nan nan nan nan nan nan nan nan 0.00 4.90
+00:00:06.279,6279,nan,nan,nan,nan,nan,nan,0.0000,0.0000,nan,nan,nan,nan,1,nan,0.00,nan,nan,DISARM
+00:00:06.304,DBG R 6304 524 742 709 504
+00:00:06.304,DBG COP 6304 -0.748 -2.223 nan nan nan
+00:00:06.304,DBG M 6304 0.00 0.00 0.0000 -0.0010 0.00 0.00 nan nan nan nan nan nan nan nan nan 0.00 4.90
+00:00:06.304,6304,nan,nan,nan,nan,nan,nan,0.0000,0.0000,nan,nan,nan,nan,1,nan,0.00,nan,nan,DISARM
+00:00:06.329,DBG R 6329 523 742 709 504
+00:00:06.329,DBG COP 6329 -0.742 -2.230 nan nan nan
+00:00:06.329,DBG M 6329 0.00 0.00 0.0000 -0.0020 0.00 0.00 nan nan nan nan nan nan nan nan nan 0.00 4.90
+00:00:06.329,6329,nan,nan,nan,nan,nan,nan,0.0000,0.0000,nan,nan,nan,nan,1,nan,0.00,nan,nan,DISARM
+00:00:06.354,DBG R 6354 523 742 709 504
+00:00:06.354,DBG COP 6354 -0.742 -2.230 nan nan nan
+00:00:06.354,DBG M 6354 0.00 0.00 0.0000 0.0000 0.00 0.00 nan nan nan nan nan nan nan nan nan 0.00 4.80
+00:00:06.354,6354,nan,nan,nan,nan,nan,nan,0.0000,0.0000,nan,nan,nan,nan,1,nan,0.00,nan,nan,DISARM
+00:00:06.379,DBG R 6379 524 744 712 504
+00:00:06.379,DBG COP 6379 -0.739 -2.235 nan nan nan
+00:00:06.379,DBG M 6379 0.00 0.00 0.0000 -0.0010 0.00 0.00 nan nan nan nan nan nan nan nan nan 0.00 4.90
+00:00:06.379,6379,nan,nan,nan,nan,nan,nan,0.0000,0.0000,nan,nan,nan,nan,1,nan,0.00,nan,nan,DISARM
+00:00:06.404,DBG R 6404 524 744 712 504
+00:00:06.404,DBG COP 6404 -0.739 -2.235 nan nan nan
+00:00:06.404,DBG M 6404 0.00 0.00 0.0000 -0.0020 0.00 0.00 nan nan nan nan nan nan nan nan nan 0.00 4.90
+00:00:06.404,6404,nan,nan,nan,nan,nan,nan,0.0000,0.0000,nan,nan,nan,nan,1,nan,0.00,nan,nan,DISARM
+00:00:06.429,DBG BATT 6429 lim=3.0 rbL=-1.0 rbR=3.0 iinMinL=0.0 iinMinR=0.0 vinMaxL=0.0 vinMaxR=4.9 vmin2s=0.0 trips=0
+00:00:06.429,DBG R 6429 523 744 712 503
+00:00:06.429,DBG COP 6429 -0.740 -2.247 nan nan nan
+00:00:06.429,DBG M 6429 0.00 0.00 0.0000 -0.0010 0.00 0.00 nan nan nan nan nan nan nan nan nan 0.00 4.90
+00:00:06.429,6429,nan,nan,nan,nan,nan,nan,0.0000,0.0000,nan,nan,nan,nan,1,nan,0.00,nan,nan,DISARM
+00:00:06.454,DBG R 6454 523 744 712 503
+00:00:06.454,DBG COP 6454 -0.740 -2.247 nan nan nan
+00:00:06.454,DBG M 6454 0.00 0.00 0.0000 -0.0010 0.00 0.00 nan nan nan nan nan nan nan nan nan 0.00 4.90
+00:00:06.454,6454,nan,nan,nan,nan,nan,nan,0.0000,0.0000,nan,nan,nan,nan,1,nan,0.00,nan,nan,DISARM
+00:00:06.479,DBG R 6479 523 743 708 503
+00:00:06.479,DBG COP 6479 -0.762 -2.235 nan nan nan
+00:00:06.479,DBG M 6479 0.00 0.00 0.0000 -0.0010 0.00 0.00 nan nan nan nan nan nan nan nan nan 0.00 4.90
+00:00:06.479,6479,nan,nan,nan,nan,nan,nan,0.0000,0.0000,nan,nan,nan,nan,1,nan,0.00,nan,nan,DISARM
+00:00:06.504,DBG R 6504 523 743 708 503
+00:00:06.504,DBG COP 6504 -0.762 -2.235 nan nan nan
+00:00:06.504,DBG M 6504 0.00 0.00 0.0000 -0.0020 0.00 0.00 nan nan nan nan nan nan nan nan nan 0.00 4.90
+00:00:06.504,6504,nan,nan,nan,nan,nan,nan,0.0000,0.0000,nan,nan,nan,nan,1,nan,0.00,nan,nan,DISARM
+00:00:06.504,SD END sectors=33 of 33 samples=194 dropped=0/0 stopped: end of file

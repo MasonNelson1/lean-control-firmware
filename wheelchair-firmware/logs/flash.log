@@ -1,0 +1,29 @@
+2026-12-08 20:41:09 FAILED-no-teensy expect=8512b7dc built=None chair=None what=Mason's game build: normal steering, regen 7.5 A, SD log (saves in DISARM)
+2026-12-08 20:58:10 PULL OK expect=None built=None chair=None what=20:58:10 PULL OK: 5 files, 3.0 MB (11 already here) in C:\Users\CharlesFriley\Projects\LEAN-Codebase\wheelchair-firmware\logs\sd
+2026-12-08 20:58:38 OK expect=a69129e3 built=a69129e3 chair=a69129e3 what=Mason fixes 2: pivot rule without the grab-and-release, reverse brake when backing up, standstill hold, regen raised before arming
+2026-12-08 21:06:10 PULL OK expect=None built=None chair=None what=21:06:10 PULL OK: 5 files, 1.8 MB (15 already here) in C:\Users\CharlesFriley\Projects\LEAN-Codebase\wheelchair-firmware\logs\sd
+2026-12-08 21:06:38 OK expect=d655fff7 built=d655fff7 chair=d655fff7 what=Mason fixes 3: quicker back-up (brake on the ask, smoothing 0.08 s, back reach 1.35 in), on top of fixes 2
+2026-12-09 18:06:29 PULL FAILED expect=None built=None chair=None what=18:06:29 PULL FAILED: SD ERR LS why=no-card (the chair finds no SD card (it keeps trying: wait a minute, or power-cycle))
+2026-12-09 18:07:24 OK expect=ce3cc6d8 built=ce3cc6d8 chair=ce3cc6d8 what=Baseline: all options off (as edf37082) + Option D live settings 135-139 + DBG SET settings line; nothing changes how it drives
+2026-12-09 18:27:16 PULL FAILED expect=None built=None chair=None what=18:27:16 PULL FAILED: SD ERR LS why=no-card (the chair finds no SD card (it keeps trying: wait a minute, or power-cycle))
+2026-12-09 18:28:12 OK expect=54c1902c built=54c1902c chair=54c1902c what=D+C: read intent, spins on the gyro
+2026-12-09 18:32:33 PULL FAILED expect=None built=None chair=None what=18:32:33 PULL FAILED: SD ERR LS why=no-card (the chair finds no SD card (it keeps trying: wait a minute, or power-cycle))
+2026-12-09 18:33:29 OK expect=ce3cc6d8 built=ce3cc6d8 chair=ce3cc6d8 what=Back to ride 1 (off)
+2026-12-09 18:33:33 PULL FAILED expect=None built=None chair=None what=18:33:33 PULL FAILED: SD ERR LS why=no-card (the chair finds no SD card (it keeps trying: wait a minute, or power-cycle))
+2026-12-09 18:34:38 OK expect=e4ece866 built=e4ece866 chair=e4ece866 what=Calmer spins: lead limit 30 -> 20
+2026-12-09 18:50:47 PULL FAILED expect=None built=None chair=None what=18:50:47 PULL FAILED: SD ERR LS why=no-card (the chair finds no SD card (it keeps trying: wait a minute, or power-cycle))
+2026-12-09 18:50:51 FAILED-wrong-source expect=e4ece866 built=9a3976a1 chair=None what=Calmer spins: lead limit 30 -> 20
+2026-12-09 18:51:00 PULL FAILED expect=None built=None chair=None what=18:51:00 PULL FAILED: SD ERR LS why=no-card (the chair finds no SD card (it keeps trying: wait a minute, or power-cycle))
+2026-12-09 18:51:20 OK expect=9a3976a1 built=9a3976a1 chair=9a3976a1 what=Round circles, faster 180s, clean back-up stops
+2026-12-09 19:11:00 PULL FAILED expect=None built=None chair=None what=19:11:00 PULL FAILED: SD ERR LS why=no-card (the chair finds no SD card (it keeps trying: wait a minute, or power-cycle))
+2026-12-09 19:11:45 OK expect=7ce9b83d built=7ce9b83d chair=7ce9b83d what=Even 180s both ways
+2026-12-09 19:31:13 PULL FAILED expect=None built=None chair=None what=19:31:13 PULL FAILED: SD ERR LS why=no-card (the chair finds no SD card (it keeps trying: wait a minute, or power-cycle))
+2026-12-09 19:31:37 OK expect=c5b5095b built=c5b5095b chair=c5b5095b what=180-and-hold vs 180-into-sprint, plus Bluetooth ride log
+2026-12-09 19:44:27 PULL FAILED expect=None built=None chair=None what=19:44:27 PULL FAILED: SD ERR LS why=no-card (the chair finds no SD card (it keeps trying: wait a minute, or power-cycle))
+2026-12-09 19:45:03 OK expect=cac3fdf7 built=cac3fdf7 chair=cac3fdf7 what=Sprint out of 180s: full acceleration on dial 3
+2026-12-09 19:58:48 PULL FAILED expect=None built=None chair=None what=19:58:48 PULL FAILED: SD ERR LS why=no-card (the chair finds no SD card (it keeps trying: wait a minute, or power-cycle))
+2026-12-09 19:59:21 OK expect=dde05d1f built=dde05d1f chair=dde05d1f what=Sprint out of a 180: the forward wheel goes at once
+2026-12-09 21:02:29 PULL FAILED expect=None built=None chair=None what=21:02:29 PULL FAILED: SD ERR LS why=no-card (the chair finds no SD card (it keeps trying: wait a minute, or power-cycle))
+2026-12-09 21:03:05 OK expect=0b50ed10 built=0b50ed10 chair=0b50ed10 what=Overshoot fix (856fee25) + log everything (Lite: full IMU, VESC values, Teensy internals); ride log ~68 s
+2026-12-10 15:41:34 PULL FAILED expect=None built=None chair=None what=15:41:34 PULL FAILED: SD ERR LS why=no-card (the chair finds no SD card (it keeps trying: wait a minute, or power-cycle))
+2026-12-10 15:42:05 OK expect=f0f38cf7 built=f0f38cf7 chair=f0f38cf7 what=0b50ed10 + laptop STOP: middle-click on the booth page disarms the chair with the safety brake (any mode)

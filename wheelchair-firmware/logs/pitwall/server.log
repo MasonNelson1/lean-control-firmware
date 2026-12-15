@@ -1,0 +1,572 @@
+2026-12-09T11:10:59.819 Pit Wall on http://127.0.0.1:7788  history C:\Users\CharlesFriley\Projects\LEAN-Codebase\wheelchair-firmware\logs\pitwall\2026-12-09\events.jsonl
+----------------------------------------
+Exception occurred during processing of request from ('127.0.0.1', 54696)
+Traceback (most recent call last):
+  File "C:\Users\CharlesFriley\AppData\Local\Python\pythoncore-3.14-64\Lib\socketserver.py", line 697, in process_request_thread
+    self.finish_request(request, client_address)
+    ~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\CharlesFriley\AppData\Local\Python\pythoncore-3.14-64\Lib\socketserver.py", line 362, in finish_request
+    self.RequestHandlerClass(request, client_address, self)
+    ~~~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\CharlesFriley\AppData\Local\Python\pythoncore-3.14-64\Lib\socketserver.py", line 766, in __init__
+    self.handle()
+    ~~~~~~~~~~~^^
+  File "C:\Users\CharlesFriley\AppData\Local\Python\pythoncore-3.14-64\Lib\http\server.py", line 500, in handle
+    self.handle_one_request()
+    ~~~~~~~~~~~~~~~~~~~~~~~^^
+  File "C:\Users\CharlesFriley\AppData\Local\Python\pythoncore-3.14-64\Lib\http\server.py", line 488, in handle_one_request
+    method()
+    ~~~~~~^^
+  File "C:\Users\CharlesFriley\Projects\LEAN-Codebase\wheelchair-firmware\tools\pitwall\pitwall.py", line 474, in do_GET
+    return self.agent_wait(float(q.get("timeout", 25)))
+           ~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\CharlesFriley\Projects\LEAN-Codebase\wheelchair-firmware\tools\pitwall\pitwall.py", line 524, in agent_wait
+    self.send_json(dict(events=evs, status=W.status()))
+    ~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\CharlesFriley\Projects\LEAN-Codebase\wheelchair-firmware\tools\pitwall\pitwall.py", line 457, in send_json
+    self.end_headers()
+    ~~~~~~~~~~~~~~~~^^
+  File "C:\Users\CharlesFriley\AppData\Local\Python\pythoncore-3.14-64\Lib\http\server.py", line 602, in end_headers
+    self.flush_headers()
+    ~~~~~~~~~~~~~~~~~~^^
+  File "C:\Users\CharlesFriley\AppData\Local\Python\pythoncore-3.14-64\Lib\http\server.py", line 606, in flush_headers
+    self.wfile.write(b"".join(self._headers_buffer))
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\CharlesFriley\AppData\Local\Python\pythoncore-3.14-64\Lib\socketserver.py", line 845, in write
+    self._sock.sendall(b)
+    ~~~~~~~~~~~~~~~~~~^^^
+ConnectionResetError: [WinError 10054] An existing connection was forcibly closed by the remote host
+----------------------------------------
+2026-12-09T11:42:23.799 Pit Wall on http://127.0.0.1:7788  history C:\Users\CharlesFriley\Projects\LEAN-Codebase\wheelchair-firmware\logs\pitwall\2026-12-09\events.jsonl
+----------------------------------------
+Exception occurred during processing of request from ('127.0.0.1', 50628)
+Traceback (most recent call last):
+  File "C:\Users\CharlesFriley\AppData\Local\Python\pythoncore-3.14-64\Lib\socketserver.py", line 697, in process_request_thread
+    self.finish_request(request, client_address)
+    ~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\CharlesFriley\AppData\Local\Python\pythoncore-3.14-64\Lib\socketserver.py", line 362, in finish_request
+    self.RequestHandlerClass(request, client_address, self)
+    ~~~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\CharlesFriley\AppData\Local\Python\pythoncore-3.14-64\Lib\socketserver.py", line 766, in __init__
+    self.handle()
+    ~~~~~~~~~~~^^
+  File "C:\Users\CharlesFriley\AppData\Local\Python\pythoncore-3.14-64\Lib\http\server.py", line 500, in handle
+    self.handle_one_request()
+    ~~~~~~~~~~~~~~~~~~~~~~~^^
+  File "C:\Users\CharlesFriley\AppData\Local\Python\pythoncore-3.14-64\Lib\http\server.py", line 488, in handle_one_request
+    method()
+    ~~~~~~^^
+  File "C:\Users\CharlesFriley\Projects\LEAN-Codebase\wheelchair-firmware\tools\pitwall\pitwall.py", line 474, in do_GET
+    return self.agent_wait(float(q.get("timeout", 25)))
+           ~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\CharlesFriley\Projects\LEAN-Codebase\wheelchair-firmware\tools\pitwall\pitwall.py", line 524, in agent_wait
+    self.send_json(dict(events=evs, status=W.status()))
+    ~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\CharlesFriley\Projects\LEAN-Codebase\wheelchair-firmware\tools\pitwall\pitwall.py", line 457, in send_json
+    self.end_headers()
+    ~~~~~~~~~~~~~~~~^^
+  File "C:\Users\CharlesFriley\AppData\Local\Python\pythoncore-3.14-64\Lib\http\server.py", line 602, in end_headers
+    self.flush_headers()
+    ~~~~~~~~~~~~~~~~~~^^
+  File "C:\Users\CharlesFriley\AppData\Local\Python\pythoncore-3.14-64\Lib\http\server.py", line 606, in flush_headers
+    self.wfile.write(b"".join(self._headers_buffer))
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\CharlesFriley\AppData\Local\Python\pythoncore-3.14-64\Lib\socketserver.py", line 845, in write
+    self._sock.sendall(b)
+    ~~~~~~~~~~~~~~~~~~^^^
+ConnectionResetError: [WinError 10054] An existing connection was forcibly closed by the remote host
+----------------------------------------
+2026-12-09T17:45:15.421 Pit Wall on http://127.0.0.1:7788  history C:\Users\CharlesFriley\Projects\LEAN-Codebase\wheelchair-firmware\logs\pitwall\2026-12-09\events.jsonl
+----------------------------------------
+Exception occurred during processing of request from ('127.0.0.1', 51342)
+Traceback (most recent call last):
+  File "C:\Users\CharlesFriley\AppData\Local\Python\pythoncore-3.14-64\Lib\socketserver.py", line 697, in process_request_thread
+    self.finish_request(request, client_address)
+    ~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\CharlesFriley\AppData\Local\Python\pythoncore-3.14-64\Lib\socketserver.py", line 362, in finish_request
+    self.RequestHandlerClass(request, client_address, self)
+    ~~~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\CharlesFriley\AppData\Local\Python\pythoncore-3.14-64\Lib\socketserver.py", line 766, in __init__
+    self.handle()
+    ~~~~~~~~~~~^^
+  File "C:\Users\CharlesFriley\AppData\Local\Python\pythoncore-3.14-64\Lib\http\server.py", line 500, in handle
+    self.handle_one_request()
+    ~~~~~~~~~~~~~~~~~~~~~~~^^
+  File "C:\Users\CharlesFriley\AppData\Local\Python\pythoncore-3.14-64\Lib\http\server.py", line 488, in handle_one_request
+    method()
+    ~~~~~~^^
+  File "C:\Users\CharlesFriley\Projects\LEAN-Codebase\wheelchair-firmware\tools\pitwall\pitwall.py", line 835, in do_GET
+    return self.agent_wait(float(q.get("timeout", 25)))
+           ~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\CharlesFriley\Projects\LEAN-Codebase\wheelchair-firmware\tools\pitwall\pitwall.py", line 885, in agent_wait
+    self.send_json(dict(events=evs, status=W.status()))
+    ~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\CharlesFriley\Projects\LEAN-Codebase\wheelchair-firmware\tools\pitwall\pitwall.py", line 818, in send_json
+    self.end_headers()
+    ~~~~~~~~~~~~~~~~^^
+  File "C:\Users\CharlesFriley\AppData\Local\Python\pythoncore-3.14-64\Lib\http\server.py", line 602, in end_headers
+    self.flush_headers()
+    ~~~~~~~~~~~~~~~~~~^^
+  File "C:\Users\CharlesFriley\AppData\Local\Python\pythoncore-3.14-64\Lib\http\server.py", line 606, in flush_headers
+    self.wfile.write(b"".join(self._headers_buffer))
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\CharlesFriley\AppData\Local\Python\pythoncore-3.14-64\Lib\socketserver.py", line 845, in write
+    self._sock.sendall(b)
+    ~~~~~~~~~~~~~~~~~~^^^
+ConnectionResetError: [WinError 10054] An existing connection was forcibly closed by the remote host
+----------------------------------------
+2026-12-09T18:35:01.819 Pit Wall on http://127.0.0.1:7788  history C:\Users\CharlesFriley\Projects\LEAN-Codebase\wheelchair-firmware\logs\pitwall\2026-12-09\events.jsonl
+----------------------------------------
+Exception occurred during processing of request from ('127.0.0.1', 65074)
+Traceback (most recent call last):
+  File "C:\Users\CharlesFriley\AppData\Local\Python\pythoncore-3.14-64\Lib\socketserver.py", line 697, in process_request_thread
+    self.finish_request(request, client_address)
+    ~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\CharlesFriley\AppData\Local\Python\pythoncore-3.14-64\Lib\socketserver.py", line 362, in finish_request
+    self.RequestHandlerClass(request, client_address, self)
+    ~~~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\CharlesFriley\AppData\Local\Python\pythoncore-3.14-64\Lib\socketserver.py", line 766, in __init__
+    self.handle()
+    ~~~~~~~~~~~^^
+  File "C:\Users\CharlesFriley\AppData\Local\Python\pythoncore-3.14-64\Lib\http\server.py", line 500, in handle
+    self.handle_one_request()
+    ~~~~~~~~~~~~~~~~~~~~~~~^^
+  File "C:\Users\CharlesFriley\AppData\Local\Python\pythoncore-3.14-64\Lib\http\server.py", line 488, in handle_one_request
+    method()
+    ~~~~~~^^
+  File "C:\Users\CharlesFriley\Projects\LEAN-Codebase\wheelchair-firmware\tools\pitwall\pitwall.py", line 836, in do_GET
+    return self.agent_wait(float(q.get("timeout", 25)))
+           ~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\CharlesFriley\Projects\LEAN-Codebase\wheelchair-firmware\tools\pitwall\pitwall.py", line 886, in agent_wait
+    self.send_json(dict(events=evs, status=W.status()))
+    ~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\CharlesFriley\Projects\LEAN-Codebase\wheelchair-firmware\tools\pitwall\pitwall.py", line 819, in send_json
+    self.end_headers()
+    ~~~~~~~~~~~~~~~~^^
+  File "C:\Users\CharlesFriley\AppData\Local\Python\pythoncore-3.14-64\Lib\http\server.py", line 602, in end_headers
+    self.flush_headers()
+    ~~~~~~~~~~~~~~~~~~^^
+  File "C:\Users\CharlesFriley\AppData\Local\Python\pythoncore-3.14-64\Lib\http\server.py", line 606, in flush_headers
+    self.wfile.write(b"".join(self._headers_buffer))
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\CharlesFriley\AppData\Local\Python\pythoncore-3.14-64\Lib\socketserver.py", line 845, in write
+    self._sock.sendall(b)
+    ~~~~~~~~~~~~~~~~~~^^^
+ConnectionResetError: [WinError 10054] An existing connection was forcibly closed by the remote host
+----------------------------------------
+2026-12-09T19:10:44.351 Pit Wall on http://127.0.0.1:7788  history C:\Users\CharlesFriley\Projects\LEAN-Codebase\wheelchair-firmware\logs\pitwall\2026-12-09\events.jsonl
+----------------------------------------
+Exception occurred during processing of request from ('127.0.0.1', 60534)
+Traceback (most recent call last):
+  File "C:\Users\CharlesFriley\AppData\Local\Python\pythoncore-3.14-64\Lib\socketserver.py", line 697, in process_request_thread
+    self.finish_request(request, client_address)
+    ~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\CharlesFriley\AppData\Local\Python\pythoncore-3.14-64\Lib\socketserver.py", line 362, in finish_request
+    self.RequestHandlerClass(request, client_address, self)
+    ~~~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\CharlesFriley\AppData\Local\Python\pythoncore-3.14-64\Lib\socketserver.py", line 766, in __init__
+    self.handle()
+    ~~~~~~~~~~~^^
+  File "C:\Users\CharlesFriley\AppData\Local\Python\pythoncore-3.14-64\Lib\http\server.py", line 500, in handle
+    self.handle_one_request()
+    ~~~~~~~~~~~~~~~~~~~~~~~^^
+  File "C:\Users\CharlesFriley\AppData\Local\Python\pythoncore-3.14-64\Lib\http\server.py", line 488, in handle_one_request
+    method()
+    ~~~~~~^^
+  File "C:\Users\CharlesFriley\Projects\LEAN-Codebase\wheelchair-firmware\tools\pitwall\pitwall.py", line 846, in do_GET
+    return self.agent_wait(float(q.get("timeout", 25)))
+           ~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\CharlesFriley\Projects\LEAN-Codebase\wheelchair-firmware\tools\pitwall\pitwall.py", line 896, in agent_wait
+    self.send_json(dict(events=evs, status=W.status()))
+    ~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\CharlesFriley\Projects\LEAN-Codebase\wheelchair-firmware\tools\pitwall\pitwall.py", line 829, in send_json
+    self.end_headers()
+    ~~~~~~~~~~~~~~~~^^
+  File "C:\Users\CharlesFriley\AppData\Local\Python\pythoncore-3.14-64\Lib\http\server.py", line 602, in end_headers
+    self.flush_headers()
+    ~~~~~~~~~~~~~~~~~~^^
+  File "C:\Users\CharlesFriley\AppData\Local\Python\pythoncore-3.14-64\Lib\http\server.py", line 606, in flush_headers
+    self.wfile.write(b"".join(self._headers_buffer))
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\CharlesFriley\AppData\Local\Python\pythoncore-3.14-64\Lib\socketserver.py", line 845, in write
+    self._sock.sendall(b)
+    ~~~~~~~~~~~~~~~~~~^^^
+ConnectionResetError: [WinError 10054] An existing connection was forcibly closed by the remote host
+----------------------------------------
+----------------------------------------
+Exception occurred during processing of request from ('127.0.0.1', 64338)
+Traceback (most recent call last):
+  File "C:\Users\CharlesFriley\AppData\Local\Python\pythoncore-3.14-64\Lib\socketserver.py", line 697, in process_request_thread
+    self.finish_request(request, client_address)
+    ~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\CharlesFriley\AppData\Local\Python\pythoncore-3.14-64\Lib\socketserver.py", line 362, in finish_request
+    self.RequestHandlerClass(request, client_address, self)
+    ~~~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\CharlesFriley\AppData\Local\Python\pythoncore-3.14-64\Lib\socketserver.py", line 766, in __init__
+    self.handle()
+    ~~~~~~~~~~~^^
+  File "C:\Users\CharlesFriley\AppData\Local\Python\pythoncore-3.14-64\Lib\http\server.py", line 500, in handle
+    self.handle_one_request()
+    ~~~~~~~~~~~~~~~~~~~~~~~^^
+  File "C:\Users\CharlesFriley\AppData\Local\Python\pythoncore-3.14-64\Lib\http\server.py", line 488, in handle_one_request
+    method()
+    ~~~~~~^^
+  File "C:\Users\CharlesFriley\Projects\LEAN-Codebase\wheelchair-firmware\tools\pitwall\pitwall.py", line 846, in do_GET
+    return self.agent_wait(float(q.get("timeout", 25)))
+           ~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\CharlesFriley\Projects\LEAN-Codebase\wheelchair-firmware\tools\pitwall\pitwall.py", line 896, in agent_wait
+    self.send_json(dict(events=evs, status=W.status()))
+    ~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\CharlesFriley\Projects\LEAN-Codebase\wheelchair-firmware\tools\pitwall\pitwall.py", line 829, in send_json
+    self.end_headers()
+    ~~~~~~~~~~~~~~~~^^
+  File "C:\Users\CharlesFriley\AppData\Local\Python\pythoncore-3.14-64\Lib\http\server.py", line 602, in end_headers
+    self.flush_headers()
+    ~~~~~~~~~~~~~~~~~~^^
+  File "C:\Users\CharlesFriley\AppData\Local\Python\pythoncore-3.14-64\Lib\http\server.py", line 606, in flush_headers
+    self.wfile.write(b"".join(self._headers_buffer))
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\CharlesFriley\AppData\Local\Python\pythoncore-3.14-64\Lib\socketserver.py", line 845, in write
+    self._sock.sendall(b)
+    ~~~~~~~~~~~~~~~~~~^^^
+ConnectionResetError: [WinError 10054] An existing connection was forcibly closed by the remote host
+----------------------------------------
+2026-12-09T20:15:06.388 Pit Wall on http://127.0.0.1:7788  history C:\Users\CharlesFriley\Projects\LEAN-Codebase\wheelchair-firmware\logs\pitwall\2026-12-09\events.jsonl
+----------------------------------------
+Exception occurred during processing of request from ('127.0.0.1', 61514)
+Traceback (most recent call last):
+  File "C:\Users\CharlesFriley\AppData\Local\Python\pythoncore-3.14-64\Lib\socketserver.py", line 697, in process_request_thread
+    self.finish_request(request, client_address)
+    ~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\CharlesFriley\AppData\Local\Python\pythoncore-3.14-64\Lib\socketserver.py", line 362, in finish_request
+    self.RequestHandlerClass(request, client_address, self)
+    ~~~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\CharlesFriley\AppData\Local\Python\pythoncore-3.14-64\Lib\socketserver.py", line 766, in __init__
+    self.handle()
+    ~~~~~~~~~~~^^
+  File "C:\Users\CharlesFriley\AppData\Local\Python\pythoncore-3.14-64\Lib\http\server.py", line 500, in handle
+    self.handle_one_request()
+    ~~~~~~~~~~~~~~~~~~~~~~~^^
+  File "C:\Users\CharlesFriley\AppData\Local\Python\pythoncore-3.14-64\Lib\http\server.py", line 488, in handle_one_request
+    method()
+    ~~~~~~^^
+  File "C:\Users\CharlesFriley\Projects\LEAN-Codebase\wheelchair-firmware\tools\pitwall\pitwall.py", line 873, in do_GET
+    return self.agent_wait(float(q.get("timeout", 25)))
+           ~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\CharlesFriley\Projects\LEAN-Codebase\wheelchair-firmware\tools\pitwall\pitwall.py", line 923, in agent_wait
+    self.send_json(dict(events=evs, status=W.status()))
+    ~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\CharlesFriley\Projects\LEAN-Codebase\wheelchair-firmware\tools\pitwall\pitwall.py", line 856, in send_json
+    self.end_headers()
+    ~~~~~~~~~~~~~~~~^^
+  File "C:\Users\CharlesFriley\AppData\Local\Python\pythoncore-3.14-64\Lib\http\server.py", line 602, in end_headers
+    self.flush_headers()
+    ~~~~~~~~~~~~~~~~~~^^
+  File "C:\Users\CharlesFriley\AppData\Local\Python\pythoncore-3.14-64\Lib\http\server.py", line 606, in flush_headers
+    self.wfile.write(b"".join(self._headers_buffer))
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\CharlesFriley\AppData\Local\Python\pythoncore-3.14-64\Lib\socketserver.py", line 845, in write
+    self._sock.sendall(b)
+    ~~~~~~~~~~~~~~~~~~^^^
+ConnectionResetError: [WinError 10054] An existing connection was forcibly closed by the remote host
+----------------------------------------
+----------------------------------------
+Exception occurred during processing of request from ('127.0.0.1', 55607)
+Traceback (most recent call last):
+  File "C:\Users\CharlesFriley\AppData\Local\Python\pythoncore-3.14-64\Lib\socketserver.py", line 697, in process_request_thread
+    self.finish_request(request, client_address)
+    ~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\CharlesFriley\AppData\Local\Python\pythoncore-3.14-64\Lib\socketserver.py", line 362, in finish_request
+    self.RequestHandlerClass(request, client_address, self)
+    ~~~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\CharlesFriley\AppData\Local\Python\pythoncore-3.14-64\Lib\socketserver.py", line 766, in __init__
+    self.handle()
+    ~~~~~~~~~~~^^
+  File "C:\Users\CharlesFriley\AppData\Local\Python\pythoncore-3.14-64\Lib\http\server.py", line 500, in handle
+    self.handle_one_request()
+    ~~~~~~~~~~~~~~~~~~~~~~~^^
+  File "C:\Users\CharlesFriley\AppData\Local\Python\pythoncore-3.14-64\Lib\http\server.py", line 488, in handle_one_request
+    method()
+    ~~~~~~^^
+  File "C:\Users\CharlesFriley\Projects\LEAN-Codebase\wheelchair-firmware\tools\pitwall\pitwall.py", line 873, in do_GET
+    return self.agent_wait(float(q.get("timeout", 25)))
+           ~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\CharlesFriley\Projects\LEAN-Codebase\wheelchair-firmware\tools\pitwall\pitwall.py", line 923, in agent_wait
+    self.send_json(dict(events=evs, status=W.status()))
+    ~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\CharlesFriley\Projects\LEAN-Codebase\wheelchair-firmware\tools\pitwall\pitwall.py", line 856, in send_json
+    self.end_headers()
+    ~~~~~~~~~~~~~~~~^^
+  File "C:\Users\CharlesFriley\AppData\Local\Python\pythoncore-3.14-64\Lib\http\server.py", line 602, in end_headers
+    self.flush_headers()
+    ~~~~~~~~~~~~~~~~~~^^
+  File "C:\Users\CharlesFriley\AppData\Local\Python\pythoncore-3.14-64\Lib\http\server.py", line 606, in flush_headers
+    self.wfile.write(b"".join(self._headers_buffer))
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\CharlesFriley\AppData\Local\Python\pythoncore-3.14-64\Lib\socketserver.py", line 845, in write
+    self._sock.sendall(b)
+    ~~~~~~~~~~~~~~~~~~^^^
+ConnectionResetError: [WinError 10054] An existing connection was forcibly closed by the remote host
+----------------------------------------
+----------------------------------------
+Exception occurred during processing of request from ('127.0.0.1', 53745)
+Traceback (most recent call last):
+  File "C:\Users\CharlesFriley\AppData\Local\Python\pythoncore-3.14-64\Lib\socketserver.py", line 697, in process_request_thread
+    self.finish_request(request, client_address)
+    ~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\CharlesFriley\AppData\Local\Python\pythoncore-3.14-64\Lib\socketserver.py", line 362, in finish_request
+    self.RequestHandlerClass(request, client_address, self)
+    ~~~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\CharlesFriley\AppData\Local\Python\pythoncore-3.14-64\Lib\socketserver.py", line 766, in __init__
+    self.handle()
+    ~~~~~~~~~~~^^
+  File "C:\Users\CharlesFriley\AppData\Local\Python\pythoncore-3.14-64\Lib\http\server.py", line 500, in handle
+    self.handle_one_request()
+    ~~~~~~~~~~~~~~~~~~~~~~~^^
+  File "C:\Users\CharlesFriley\AppData\Local\Python\pythoncore-3.14-64\Lib\http\server.py", line 488, in handle_one_request
+    method()
+    ~~~~~~^^
+  File "C:\Users\CharlesFriley\Projects\LEAN-Codebase\wheelchair-firmware\tools\pitwall\pitwall.py", line 873, in do_GET
+    return self.agent_wait(float(q.get("timeout", 25)))
+           ~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\CharlesFriley\Projects\LEAN-Codebase\wheelchair-firmware\tools\pitwall\pitwall.py", line 923, in agent_wait
+    self.send_json(dict(events=evs, status=W.status()))
+    ~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\CharlesFriley\Projects\LEAN-Codebase\wheelchair-firmware\tools\pitwall\pitwall.py", line 856, in send_json
+    self.end_headers()
+    ~~~~~~~~~~~~~~~~^^
+  File "C:\Users\CharlesFriley\AppData\Local\Python\pythoncore-3.14-64\Lib\http\server.py", line 602, in end_headers
+    self.flush_headers()
+    ~~~~~~~~~~~~~~~~~~^^
+  File "C:\Users\CharlesFriley\AppData\Local\Python\pythoncore-3.14-64\Lib\http\server.py", line 606, in flush_headers
+    self.wfile.write(b"".join(self._headers_buffer))
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\CharlesFriley\AppData\Local\Python\pythoncore-3.14-64\Lib\socketserver.py", line 845, in write
+    self._sock.sendall(b)
+    ~~~~~~~~~~~~~~~~~~^^^
+ConnectionAbortedError: [WinError 10053] An established connection was aborted by the software in your host machine
+----------------------------------------
+----------------------------------------
+Exception occurred during processing of request from ('127.0.0.1', 51172)
+Traceback (most recent call last):
+  File "C:\Users\CharlesFriley\AppData\Local\Python\pythoncore-3.14-64\Lib\socketserver.py", line 697, in process_request_thread
+    self.finish_request(request, client_address)
+    ~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\CharlesFriley\AppData\Local\Python\pythoncore-3.14-64\Lib\socketserver.py", line 362, in finish_request
+    self.RequestHandlerClass(request, client_address, self)
+    ~~~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\CharlesFriley\AppData\Local\Python\pythoncore-3.14-64\Lib\socketserver.py", line 766, in __init__
+    self.handle()
+    ~~~~~~~~~~~^^
+  File "C:\Users\CharlesFriley\AppData\Local\Python\pythoncore-3.14-64\Lib\http\server.py", line 500, in handle
+    self.handle_one_request()
+    ~~~~~~~~~~~~~~~~~~~~~~~^^
+  File "C:\Users\CharlesFriley\AppData\Local\Python\pythoncore-3.14-64\Lib\http\server.py", line 488, in handle_one_request
+    method()
+    ~~~~~~^^
+  File "C:\Users\CharlesFriley\Projects\LEAN-Codebase\wheelchair-firmware\tools\pitwall\pitwall.py", line 873, in do_GET
+    return self.agent_wait(float(q.get("timeout", 25)))
+           ~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\CharlesFriley\Projects\LEAN-Codebase\wheelchair-firmware\tools\pitwall\pitwall.py", line 923, in agent_wait
+    self.send_json(dict(events=evs, status=W.status()))
+    ~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\CharlesFriley\Projects\LEAN-Codebase\wheelchair-firmware\tools\pitwall\pitwall.py", line 856, in send_json
+    self.end_headers()
+    ~~~~~~~~~~~~~~~~^^
+  File "C:\Users\CharlesFriley\AppData\Local\Python\pythoncore-3.14-64\Lib\http\server.py", line 602, in end_headers
+    self.flush_headers()
+    ~~~~~~~~~~~~~~~~~~^^
+  File "C:\Users\CharlesFriley\AppData\Local\Python\pythoncore-3.14-64\Lib\http\server.py", line 606, in flush_headers
+    self.wfile.write(b"".join(self._headers_buffer))
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\CharlesFriley\AppData\Local\Python\pythoncore-3.14-64\Lib\socketserver.py", line 845, in write
+    self._sock.sendall(b)
+    ~~~~~~~~~~~~~~~~~~^^^
+ConnectionAbortedError: [WinError 10053] An established connection was aborted by the software in your host machine
+----------------------------------------
+2026-12-10T14:13:33.955 Pit Wall on http://127.0.0.1:7788  history C:\Users\CharlesFriley\Projects\LEAN-Codebase\wheelchair-firmware\logs\pitwall\2026-12-10\events.jsonl
+2026-12-10T15:10:51.778 Pit Wall on http://127.0.0.1:7788  history C:\Users\CharlesFriley\Projects\LEAN-Codebase\wheelchair-firmware\logs\pitwall\2026-12-10\events.jsonl  booth autopilot on (auto-pull off)
+2026-12-10T15:10:53.294 booth: started the tap, pid 25516
+2026-12-10T15:37:30.192 Pit Wall on http://127.0.0.1:7788  history C:\Users\CharlesFriley\Projects\LEAN-Codebase\wheelchair-firmware\logs\pitwall\2026-12-10\events.jsonl  booth autopilot on (auto-pull off)
+2026-12-10T15:37:34.027 STOP sent from the agent test (chair on old firmware, ignored) (6x in 304 ms, chair was in DISARM)
+2026-12-10T15:43:06.440 STOP sent from the booth middle-click (6x in 303 ms, chair was in DISARM)
+2026-12-10T15:43:29.887 STOP sent from the booth middle-click (6x in 304 ms, chair was in DISARM)
+2026-12-10T15:46:59.098 STOP sent from the booth middle-click (6x in 325 ms, chair was in DISARM)
+2026-12-10T15:48:34.774 Pit Wall on http://127.0.0.1:7788  history C:\Users\CharlesFriley\Projects\LEAN-Codebase\wheelchair-firmware\logs\pitwall\2026-12-10\events.jsonl  booth autopilot on (auto-pull off)
+2026-12-10T15:48:38.662 STOP NOT delivered from the agent test, chair off: no data from the chair for this whole session: the Bluetooth link is down, the stop did not reach it
+2026-12-10T16:01:40.658 STOP sent from the booth middle-click (6x in 320 ms, chair was in LEAN)
+2026-12-10T16:02:00.759 STOP sent from the booth middle-click (6x in 319 ms, chair was in LEAN)
+2026-12-10T16:04:28.332 STOP sent from the booth middle-click (6x in 303 ms, chair was in LEAN)
+2026-12-10T16:12:58.731 Pit Wall on http://127.0.0.1:7788  history C:\Users\CharlesFriley\Projects\LEAN-Codebase\wheelchair-firmware\logs\pitwall\2026-12-10\events.jsonl  booth autopilot on (auto-pull off)
+2026-12-10T16:13:35.143 STOP NOT delivered from the middle-click (anywhere): no data from the chair for this whole session: the Bluetooth link is down, the stop did not reach it
+2026-12-10T16:14:29.627 STOP NOT delivered from the middle-click (anywhere): no data from the chair for this whole session: the Bluetooth link is down, the stop did not reach it
+2026-12-10T16:14:31.642 STOP NOT delivered from the middle-click (anywhere): no data from the chair for this whole session: the Bluetooth link is down, the stop did not reach it
+2026-12-10T16:18:50.442 STOP sent from the middle-click (anywhere) (6x in 307 ms, chair was in LEAN)
+2026-12-10T16:21:09.929 STOP sent from the middle-click (anywhere) (6x in 303 ms, chair was in LEAN)
+2026-12-10T16:24:08.941 STOP sent from the middle-click (anywhere) (6x in 303 ms, chair was in LEAN)
+2026-12-10T16:24:10.407 STOP sent from the middle-click (anywhere) (6x in 322 ms, chair was in DISARM)
+2026-12-10T16:36:20.184 STOP sent from the middle-click (anywhere) (6x in 303 ms, chair was in LEAN)
+2026-12-10T16:37:15.181 STOP sent from the booth middle-click (6x in 303 ms, chair was in LEAN)
+2026-12-10T16:44:28.504 STOP sent from the booth middle-click (6x in 311 ms, chair was in LEAN)
+2026-12-10T16:45:57.082 STOP sent from the middle-click (anywhere) (6x in 319 ms, chair was in LEAN)
+2026-12-10T16:47:40.217 STOP sent from the middle-click (anywhere) (6x in 303 ms, chair was in LEAN)
+2026-12-10T16:48:08.394 STOP sent from the middle-click (anywhere) (6x in 303 ms, chair was in LEAN)
+2026-12-10T16:51:56.249 STOP sent from the booth middle-click (6x in 304 ms, chair was in LEAN)
+2026-12-10T16:57:14.504 STOP sent from the booth middle-click (6x in 324 ms, chair was in LEAN)
+2026-12-10T17:00:25.239 STOP sent from the middle-click (anywhere) (6x in 304 ms, chair was in LEAN)
+2026-12-10T17:02:23.907 STOP sent from the middle-click (anywhere) (6x in 303 ms, chair was in LEAN)
+2026-12-10T17:07:33.124 STOP sent from the middle-click (anywhere) (6x in 304 ms, chair was in LEAN)
+2026-12-10T17:10:34.760 STOP sent from the middle-click (anywhere) (6x in 303 ms, chair was in LEAN)
+2026-12-10T17:11:29.448 STOP sent from the middle-click (anywhere) (6x in 303 ms, chair was in LEAN)
+2026-12-10T17:13:10.290 STOP sent from the middle-click (anywhere) (6x in 303 ms, chair was in LEAN)
+2026-12-10T17:14:19.476 STOP sent from the middle-click (anywhere) (6x in 304 ms, chair was in LEAN)
+2026-12-10T17:15:21.199 STOP sent from the middle-click (anywhere) (6x in 304 ms, chair was in LEAN)
+2026-12-10T17:17:53.918 STOP sent from the middle-click (anywhere) (6x in 313 ms, chair was in LEAN)
+2026-12-10T17:18:12.126 STOP sent from the booth middle-click (6x in 303 ms, chair was in LEAN)
+2026-12-10T17:18:58.334 STOP sent from the middle-click (anywhere) (6x in 313 ms, chair was in LEAN)
+2026-12-10T17:19:55.112 STOP sent from the middle-click (anywhere) (6x in 303 ms, chair was in LEAN)
+2026-12-10T17:34:25.906 STOP sent from the middle-click (anywhere) (6x in 303 ms, chair was in DISARM)
+2026-12-10T17:34:27.998 STOP sent from the middle-click (anywhere) (6x in 303 ms, chair was in DISARM)
+2026-12-10T17:35:01.509 STOP sent from the booth middle-click (6x in 303 ms, chair was in LEAN)
+2026-12-10T17:36:47.526 STOP sent from the middle-click (anywhere) (6x in 320 ms, chair was in LEAN)
+2026-12-10T17:43:27.343 STOP sent from the middle-click (anywhere) (6x in 303 ms, chair was in LEAN)
+2026-12-10T17:44:07.347 STOP sent from the middle-click (anywhere) (6x in 303 ms, chair was in LEAN)
+2026-12-10T17:45:21.684 STOP sent from the booth middle-click (6x in 323 ms, chair was in LEAN)
+2026-12-10T17:53:25.995 STOP NOT delivered from the booth middle-click: no data from the chair for 37 s: the Bluetooth link is down, the stop did not reach it
+2026-12-10T17:55:44.676 STOP sent from the booth middle-click (6x in 313 ms, chair was in LEAN)
+2026-12-10T18:44:26.954 STOP sent from the middle-click (anywhere) (6x in 309 ms, chair was in LEAN)
+2026-12-10T18:47:47.634 STOP sent from the booth middle-click (6x in 308 ms, chair was in LEAN)
+2026-12-10T18:48:27.036 STOP sent from the booth middle-click (6x in 318 ms, chair was in LEAN)
+2026-12-10T18:48:50.903 STOP sent from the middle-click (anywhere) (6x in 305 ms, chair was in LEAN)
+2026-12-10T18:50:06.970 STOP sent from the booth middle-click (6x in 306 ms, chair was in LEAN)
+2026-12-10T18:50:08.826 STOP sent from the middle-click (anywhere) (6x in 306 ms, chair was in DISARM)
+2026-12-10T18:51:17.192 STOP sent from the booth middle-click (6x in 307 ms, chair was in LEAN)
+2026-12-10T18:52:47.567 STOP sent from the middle-click (anywhere) (6x in 307 ms, chair was in LEAN)
+2026-12-10T18:53:07.144 STOP sent from the booth middle-click (6x in 305 ms, chair was in LEAN)
+2026-12-10T18:53:22.262 STOP sent from the middle-click (anywhere) (6x in 324 ms, chair was in LEAN)
+2026-12-10T18:53:23.431 STOP sent from the booth middle-click (6x in 305 ms, chair was in DISARM)
+2026-12-10T18:53:24.721 STOP sent from the middle-click (anywhere) (6x in 305 ms, chair was in DISARM)
+2026-12-10T18:53:26.093 STOP sent from the booth middle-click (6x in 305 ms, chair was in DISARM)
+2026-12-10T18:53:27.469 STOP sent from the booth middle-click (6x in 323 ms, chair was in LEAN)
+2026-12-10T18:53:28.605 STOP sent from the middle-click (anywhere) (6x in 308 ms, chair was in DISARM)
+2026-12-10T18:53:29.822 STOP sent from the booth middle-click (6x in 328 ms, chair was in DISARM)
+2026-12-10T18:53:31.118 STOP sent from the booth middle-click (6x in 306 ms, chair was in DISARM)
+2026-12-10T18:53:32.452 STOP sent from the booth middle-click (6x in 305 ms, chair was in DISARM)
+2026-12-10T18:53:33.714 STOP sent from the booth middle-click (6x in 307 ms, chair was in DISARM)
+2026-12-10T18:53:34.959 STOP sent from the booth middle-click (6x in 306 ms, chair was in DISARM)
+2026-12-10T18:53:36.256 STOP sent from the booth middle-click (6x in 305 ms, chair was in DISARM)
+2026-12-10T18:53:37.376 STOP sent from the booth middle-click (6x in 306 ms, chair was in DISARM)
+2026-12-10T18:53:38.528 STOP sent from the middle-click (anywhere) (6x in 322 ms, chair was in DISARM)
+2026-12-10T18:53:39.837 STOP sent from the middle-click (anywhere) (6x in 305 ms, chair was in REMOTE)
+2026-12-10T18:53:40.980 STOP sent from the booth middle-click (6x in 305 ms, chair was in DISARM)
+2026-12-10T18:53:45.433 STOP sent from the middle-click (anywhere) (6x in 321 ms, chair was in DISARM)
+2026-12-10T18:53:54.942 STOP sent from the middle-click (anywhere) (6x in 305 ms, chair was in DISARM)
+2026-12-10T18:53:56.407 STOP sent from the booth middle-click (6x in 319 ms, chair was in DISARM)
+2026-12-10T18:55:11.013 STOP sent from the middle-click (anywhere) (6x in 310 ms, chair was in LEAN)
+2026-12-10T18:57:41.165 STOP sent from the middle-click (anywhere) (6x in 308 ms, chair was in LEAN)
+2026-12-10T18:59:49.009 STOP sent from the booth middle-click (6x in 323 ms, chair was in LEAN)
+2026-12-10T19:03:25.177 STOP NOT delivered from the middle-click (anywhere): no data from the chair for 211 s: the Bluetooth link is down, the stop did not reach it
+2026-12-10T19:03:26.306 STOP NOT delivered from the booth middle-click: no data from the chair for 212 s: the Bluetooth link is down, the stop did not reach it
+2026-12-10T19:07:50.594 STOP sent from the middle-click (anywhere) (6x in 321 ms, chair was in LEAN)
+2026-12-10T19:08:15.216 STOP sent from the middle-click (anywhere) (6x in 307 ms, chair was in LEAN)
+2026-12-10T19:10:02.592 STOP sent from the middle-click (anywhere) (6x in 306 ms, chair was in LEAN)
+2026-12-11T09:22:34.458 STOP NOT delivered from the middle-click (anywhere): no data from the chair for 51087 s: the Bluetooth link is down, the stop did not reach it
+2026-12-11T09:22:37.993 STOP NOT delivered from the middle-click (anywhere): no data from the chair for 51091 s: the Bluetooth link is down, the stop did not reach it
+2026-12-11T09:22:43.450 STOP NOT delivered from the middle-click (anywhere): no data from the chair for 51096 s: the Bluetooth link is down, the stop did not reach it
+2026-12-11T09:28:10.941 STOP NOT delivered from the middle-click (anywhere): no data from the chair for 51424 s: the Bluetooth link is down, the stop did not reach it
+2026-12-11T09:28:13.184 STOP NOT delivered from the middle-click (anywhere): no data from the chair for 51426 s: the Bluetooth link is down, the stop did not reach it
+2026-12-11T09:29:34.602 STOP NOT delivered from the middle-click (anywhere): no data from the chair for 51508 s: the Bluetooth link is down, the stop did not reach it
+2026-12-11T09:29:40.896 STOP NOT delivered from the middle-click (anywhere): no data from the chair for 51514 s: the Bluetooth link is down, the stop did not reach it
+2026-12-11T09:30:09.175 STOP NOT delivered from the middle-click (anywhere): no data from the chair for 51542 s: the Bluetooth link is down, the stop did not reach it
+2026-12-11T09:30:31.440 STOP NOT delivered from the middle-click (anywhere): no data from the chair for 51564 s: the Bluetooth link is down, the stop did not reach it
+2026-12-11T09:30:51.164 STOP NOT delivered from the middle-click (anywhere): no data from the chair for 51584 s: the Bluetooth link is down, the stop did not reach it
+2026-12-11T09:30:54.895 STOP NOT delivered from the middle-click (anywhere): no data from the chair for 51588 s: the Bluetooth link is down, the stop did not reach it
+2026-12-11T09:31:04.004 STOP NOT delivered from the middle-click (anywhere): no data from the chair for 51597 s: the Bluetooth link is down, the stop did not reach it
+2026-12-11T09:31:27.711 STOP NOT delivered from the middle-click (anywhere): no data from the chair for 51621 s: the Bluetooth link is down, the stop did not reach it
+2026-12-11T09:31:40.943 STOP NOT delivered from the middle-click (anywhere): no data from the chair for 51634 s: the Bluetooth link is down, the stop did not reach it
+2026-12-11T09:34:52.271 STOP NOT delivered from the middle-click (anywhere): no data from the chair for 51825 s: the Bluetooth link is down, the stop did not reach it
+2026-12-11T10:17:46.013 STOP NOT delivered from the middle-click (anywhere): no data from the chair for 54399 s: the Bluetooth link is down, the stop did not reach it
+2026-12-11T10:19:40.776 STOP NOT delivered from the middle-click (anywhere): no data from the chair for 54514 s: the Bluetooth link is down, the stop did not reach it
+2026-12-11T10:23:44.876 STOP NOT delivered from the middle-click (anywhere): no data from the chair for 54758 s: the Bluetooth link is down, the stop did not reach it
+2026-12-11T10:23:49.742 STOP NOT delivered from the middle-click (anywhere): no data from the chair for 54763 s: the Bluetooth link is down, the stop did not reach it
+2026-12-11T10:26:05.858 STOP NOT delivered from the middle-click (anywhere): no data from the chair for 54899 s: the Bluetooth link is down, the stop did not reach it
+2026-12-11T10:26:43.137 STOP NOT delivered from the middle-click (anywhere): no data from the chair for 54936 s: the Bluetooth link is down, the stop did not reach it
+2026-12-11T12:25:00.946 STOP NOT delivered from the middle-click (anywhere): no data from the chair for 62034 s: the Bluetooth link is down, the stop did not reach it
+2026-12-11T12:25:09.607 STOP NOT delivered from the middle-click (anywhere): no data from the chair for 62043 s: the Bluetooth link is down, the stop did not reach it
+2026-12-11T12:25:10.770 STOP NOT delivered from the middle-click (anywhere): no data from the chair for 62044 s: the Bluetooth link is down, the stop did not reach it
+2026-12-11T12:25:11.916 STOP NOT delivered from the middle-click (anywhere): no data from the chair for 62045 s: the Bluetooth link is down, the stop did not reach it
+2026-12-11T12:25:13.118 STOP NOT delivered from the middle-click (anywhere): no data from the chair for 62046 s: the Bluetooth link is down, the stop did not reach it
+2026-12-11T12:54:50.127 STOP NOT delivered from the middle-click (anywhere): no data from the chair for 63823 s: the Bluetooth link is down, the stop did not reach it
+2026-12-11T12:56:00.276 STOP NOT delivered from the middle-click (anywhere): no data from the chair for 63893 s: the Bluetooth link is down, the stop did not reach it
+2026-12-11T12:58:13.008 STOP NOT delivered from the middle-click (anywhere): no data from the chair for 64026 s: the Bluetooth link is down, the stop did not reach it
+2026-12-11T13:01:44.787 STOP NOT delivered from the middle-click (anywhere): no data from the chair for 64238 s: the Bluetooth link is down, the stop did not reach it
+2026-12-11T13:08:51.944 STOP NOT delivered from the middle-click (anywhere): no data from the chair for 64665 s: the Bluetooth link is down, the stop did not reach it
+2026-12-11T13:08:57.552 STOP NOT delivered from the middle-click (anywhere): no data from the chair for 64671 s: the Bluetooth link is down, the stop did not reach it
+2026-12-11T13:09:04.752 STOP NOT delivered from the middle-click (anywhere): no data from the chair for 64678 s: the Bluetooth link is down, the stop did not reach it
+2026-12-11T13:10:24.010 STOP NOT delivered from the middle-click (anywhere): no data from the chair for 64757 s: the Bluetooth link is down, the stop did not reach it
+2026-12-11T13:10:26.957 STOP NOT delivered from the middle-click (anywhere): no data from the chair for 64760 s: the Bluetooth link is down, the stop did not reach it
+2026-12-11T13:10:28.484 STOP NOT delivered from the middle-click (anywhere): no data from the chair for 64761 s: the Bluetooth link is down, the stop did not reach it
+2026-12-11T13:10:36.022 STOP NOT delivered from the middle-click (anywhere): no data from the chair for 64769 s: the Bluetooth link is down, the stop did not reach it
+2026-12-11T13:37:23.780 STOP NOT delivered from the middle-click (anywhere): no data from the chair for 66377 s: the Bluetooth link is down, the stop did not reach it
+2026-12-11T13:37:31.947 STOP NOT delivered from the middle-click (anywhere): no data from the chair for 66385 s: the Bluetooth link is down, the stop did not reach it
+2026-12-11T13:37:35.234 STOP NOT delivered from the middle-click (anywhere): no data from the chair for 66388 s: the Bluetooth link is down, the stop did not reach it
+2026-12-11T14:19:10.334 STOP NOT delivered from the middle-click (anywhere): no data from the chair for 68883 s: the Bluetooth link is down, the stop did not reach it
+2026-12-11T14:23:24.046 STOP NOT delivered from the middle-click (anywhere): no data from the chair for 69137 s: the Bluetooth link is down, the stop did not reach it
+2026-12-11T15:07:50.379 STOP NOT delivered from the middle-click (anywhere): no data from the chair for 71803 s: the Bluetooth link is down, the stop did not reach it
+2026-12-11T15:15:52.914 STOP NOT delivered from the middle-click (anywhere): no data from the chair for 72286 s: the Bluetooth link is down, the stop did not reach it
+2026-12-11T15:33:57.473 STOP NOT delivered from the middle-click (anywhere): no data from the chair for 73370 s: the Bluetooth link is down, the stop did not reach it
+2026-12-11T15:34:07.819 STOP NOT delivered from the middle-click (anywhere): no data from the chair for 73381 s: the Bluetooth link is down, the stop did not reach it
+2026-12-11T15:34:11.066 STOP NOT delivered from the middle-click (anywhere): no data from the chair for 73384 s: the Bluetooth link is down, the stop did not reach it
+2026-12-11T15:34:13.320 STOP NOT delivered from the middle-click (anywhere): no data from the chair for 73386 s: the Bluetooth link is down, the stop did not reach it
+2026-12-11T16:16:49.273 STOP NOT delivered from the middle-click (anywhere): no data from the chair for 75942 s: the Bluetooth link is down, the stop did not reach it
+2026-12-11T16:20:38.819 STOP NOT delivered from the middle-click (anywhere): no data from the chair for 76172 s: the Bluetooth link is down, the stop did not reach it
+2026-12-11T16:26:54.461 STOP NOT delivered from the middle-click (anywhere): no data from the chair for 76547 s: the Bluetooth link is down, the stop did not reach it
+2026-12-11T16:29:10.211 STOP NOT delivered from the middle-click (anywhere): no data from the chair for 76683 s: the Bluetooth link is down, the stop did not reach it
+2026-12-11T16:34:18.847 STOP NOT delivered from the middle-click (anywhere): no data from the chair for 76992 s: the Bluetooth link is down, the stop did not reach it
+2026-12-11T16:36:57.322 STOP NOT delivered from the middle-click (anywhere): no data from the chair for 77150 s: the Bluetooth link is down, the stop did not reach it
+2026-12-11T16:43:27.694 STOP NOT delivered from the middle-click (anywhere): no data from the chair for 77541 s: the Bluetooth link is down, the stop did not reach it
+2026-12-11T19:51:58.316 STOP NOT delivered from the middle-click (anywhere): no data from the chair for 88851 s: the Bluetooth link is down, the stop did not reach it
+2026-12-11T19:51:59.975 STOP NOT delivered from the middle-click (anywhere): no data from the chair for 88853 s: the Bluetooth link is down, the stop did not reach it
+2026-12-11T20:21:30.430 STOP NOT delivered from the middle-click (anywhere): no data from the chair for 90623 s: the Bluetooth link is down, the stop did not reach it
+----------------------------------------
+Exception occurred during processing of request from ('127.0.0.1', 57803)
+Traceback (most recent call last):
+  File "C:\Users\CharlesFriley\AppData\Local\Python\pythoncore-3.14-64\Lib\socketserver.py", line 697, in process_request_thread
+    self.finish_request(request, client_address)
+    ~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\CharlesFriley\AppData\Local\Python\pythoncore-3.14-64\Lib\socketserver.py", line 362, in finish_request
+    self.RequestHandlerClass(request, client_address, self)
+    ~~~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\CharlesFriley\AppData\Local\Python\pythoncore-3.14-64\Lib\socketserver.py", line 766, in __init__
+    self.handle()
+    ~~~~~~~~~~~^^
+  File "C:\Users\CharlesFriley\AppData\Local\Python\pythoncore-3.14-64\Lib\http\server.py", line 500, in handle
+    self.handle_one_request()
+    ~~~~~~~~~~~~~~~~~~~~~~~^^
+  File "C:\Users\CharlesFriley\AppData\Local\Python\pythoncore-3.14-64\Lib\http\server.py", line 488, in handle_one_request
+    method()
+    ~~~~~~^^
+  File "C:\Users\CharlesFriley\Projects\LEAN-Codebase\wheelchair-firmware\tools\pitwall\pitwall.py", line 1009, in do_GET
+    if path == "/api/context":
+               ^^^^^^^^^^^^^^^
+  File "C:\Users\CharlesFriley\Projects\LEAN-Codebase\wheelchair-firmware\tools\pitwall\pitwall.py", line 1102, in agent_wait
+  File "C:\Users\CharlesFriley\Projects\LEAN-Codebase\wheelchair-firmware\tools\pitwall\pitwall.py", line 977, in send_json
+    self.wfile.write(body)
+    ^^^^^^^^^^^^^^^^^^
+  File "C:\Users\CharlesFriley\AppData\Local\Python\pythoncore-3.14-64\Lib\http\server.py", line 602, in end_headers
+    self.flush_headers()
+    ~~~~~~~~~~~~~~~~~~^^
+  File "C:\Users\CharlesFriley\AppData\Local\Python\pythoncore-3.14-64\Lib\http\server.py", line 606, in flush_headers
+    self.wfile.write(b"".join(self._headers_buffer))
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\CharlesFriley\AppData\Local\Python\pythoncore-3.14-64\Lib\socketserver.py", line 845, in write
+    self._sock.sendall(b)
+    ~~~~~~~~~~~~~~~~~~^^^
+ConnectionResetError: [WinError 10054] An existing connection was forcibly closed by the remote host
+----------------------------------------
+2026-12-13T15:58:08.605 STOP NOT delivered from the middle-click (anywhere): no data from the chair for 87614 s: the Bluetooth link is down, the stop did not reach it
+2026-12-13T16:01:58.785 STOP NOT delivered from the middle-click (anywhere): no data from the chair for 87844 s: the Bluetooth link is down, the stop did not reach it
+2026-12-13T16:09:10.479 STOP NOT delivered from the middle-click (anywhere): no data from the chair for 88276 s: the Bluetooth link is down, the stop did not reach it
+2026-12-13T16:25:50.142 STOP NOT delivered from the middle-click (anywhere): no data from the chair for 89276 s: the Bluetooth link is down, the stop did not reach it
+2026-12-13T16:54:55.398 STOP NOT delivered from the middle-click (anywhere): no data from the chair for 91021 s: the Bluetooth link is down, the stop did not reach it
+2026-12-13T16:55:00.159 STOP NOT delivered from the middle-click (anywhere): no data from the chair for 91026 s: the Bluetooth link is down, the stop did not reach it

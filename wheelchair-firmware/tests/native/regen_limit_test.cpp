@@ -220,8 +220,9 @@ struct Rig
     int sends[2] = {0, 0}, reads[2] = {0, 0}, resets = 0;
     Output last;
     // true: `field` reaches the controller the way main.cpp (updateRegen) passes
-    // the setting on. A raise the controller could not take yet (not DISARM, a
-    // VESC write running, a VESC silent or unread, a read-back outstanding) is
+    // the setting on (Controller::raiseAllowed, the same function). A raise the
+    // controller could not take yet (a VESC write running, a VESC silent or
+    // unread, a read-back outstanding, or above the baseline outside DISARM) is
     // held at the limit in force, so the boot value is never refused.
     bool likeMain = false;
 
@@ -251,8 +252,7 @@ struct Rig
         }
         in.nowMs = now;
         in.requestedA = field;
-        if (likeMain && field > c.target() + MatchA &&
-            !(in.disarmed && in.applyDone && in.fresh[0] && in.fresh[1] && c.ready()))
+        if (likeMain && field > c.target() + MatchA && !c.raiseAllowed(in, field))
             in.requestedA = c.target();
         last = c.update(in);
         for (int i = 0; i < 2; ++i)
@@ -369,18 +369,149 @@ static void controller()
         CHECK(bothAt75 != 0 && bothAt75 - 1000 < 1000);
         CHECK(r.c.atOrBelow(7.5f) && r.c.ready());
     });
-    test("VESCs holding -8.5 A in flash, chair not in DISARM: lowered to 3 A and held there, raised to 7.5 A on DISARM", [] {
+    // 2026-12-15 (Charles): 7.5 A from power-on in every mode. Before this the
+    // raise waited for DISARM, and a rider who armed in the first seconds rode at
+    // 3 A (the 12/08 game: 16 minutes, "braking seems really slow").
+    test("power-on armed (LEAN), VESCs holding -8.5 A: lowered to 3 A, then 7.5 A on both without DISARM", [] {
         Rig r;
         r.likeMain = true;
         r.in.disarmed = false;
         r.vMin[0] = r.vMin[1] = -8.5f;
         r.field = common::REGEN_LIMIT_BASELINE_A;
+        uint32_t bothAt75 = 0;
+        while (r.now < 4000)
+        {
+            r.tick();
+            for (int i = 0; i < 2; ++i)
+                if (r.sends[i] >= 1)
+                    CHECK(r.vMin[i] >= -7.5f); // spoken to: never above the baseline
+            if (!bothAt75 && r.vMin[0] == -7.5f && r.vMin[1] == -7.5f)
+                bothAt75 = r.now;
+        }
+        CHECK(r.vMin[0] == -7.5f && r.vMin[1] == -7.5f && r.c.target() == 7.5f && r.field == 7.5f);
+        CHECK(r.resets == 0 && !has(r.lines, "refused") && r.sends[0] == 2 && r.sends[1] == 2);
+        CHECK(has(r.lines, "DBG REGEN set=7.5 id=2 readback=7.5 ok=1") && has(r.lines, "DBG REGEN set=7.5 id=26 readback=7.5 ok=1"));
+        CHECK(bothAt75 != 0 && bothAt75 - 1000 < 1000); // as fast as in DISARM
+        CHECK(r.c.atOrBelow(7.5f) && r.c.ready());
+    });
+    test("power-on armed (LEAN), VESCs holding the old -3 A: straight to 7.5 A, one frame each", [] {
+        Rig r;
+        r.likeMain = true;
+        r.in.disarmed = false;
+        r.field = common::REGEN_LIMIT_BASELINE_A;
+        r.run(2000);
+        CHECK(r.vMin[0] == -7.5f && r.vMin[1] == -7.5f && r.c.target() == 7.5f && r.field == 7.5f);
+        CHECK(r.sends[0] == 1 && r.sends[1] == 1 && r.resets == 0 && !has(r.lines, "refused"));
+    });
+    test("power-on armed with one VESC silent: nothing raised, nothing sent to it, 7.5 A once it talks", [] {
+        Rig r;
+        r.likeMain = true;
+        r.in.disarmed = false;
+        r.silent[1] = true;
+        r.vMin[0] = r.vMin[1] = -8.5f;
+        r.field = common::REGEN_LIMIT_BASELINE_A;
+        r.run(5000);
+        CHECK(r.c.target() == 3.0f && r.field == 7.5f && !has(r.lines, "refused"));
+        CHECK(r.vMin[0] == -3.0f && r.sends[1] == 0 && r.vMin[1] == -8.5f); // the silent one keeps what it stored
+        CHECK(!r.c.atOrBelow(7.5f)); // VESC writes stay blocked: the right one is unknown
+        r.silent[1] = false;
+        r.run(2000);
+        CHECK(r.vMin[0] == -7.5f && r.vMin[1] == -7.5f && r.c.target() == 7.5f && r.resets == 0);
+    });
+    test("power-on armed, then a VESC goes silent and comes back: 3 A, and it stays at 3 A while riding and in DISARM", [] {
+        Rig r;
+        r.likeMain = true;
+        r.in.disarmed = false;
+        r.field = common::REGEN_LIMIT_BASELINE_A;
+        r.run(2000);
+        CHECK(r.c.target() == 7.5f);
+        r.silent[0] = true;
+        r.run(600);
+        r.reboot(0);
+        r.silent[0] = false;
+        r.run(5000);
+        CHECK(has(r.lines, "regen-reset why=vesc-silent id=2 limit=7.5"));
+        CHECK(r.field == 3.0f && r.c.target() == 3.0f && r.vMin[0] == -3.0f && r.vMin[1] == -3.0f);
+        r.in.disarmed = true;
+        r.run(30000);
+        CHECK(r.c.target() == 3.0f && r.vMin[0] == -3.0f && r.vMin[1] == -3.0f); // a designed fall-back stays put
+    });
+    test("power-on armed, then a protection trip (over-voltage fault) while riding: 3 A at once, and it stays", [] {
+        Rig r;
+        r.likeMain = true;
+        r.in.disarmed = false;
+        r.field = common::REGEN_LIMIT_BASELINE_A;
+        r.run(2000);
+        r.in.vin[0] = r.in.vin[1] = 56.9f;
+        r.in.iin[0] = r.in.iin[1] = -7.4f;
+        r.in.fault[1] = FAULT_CODE_OVER_VOLTAGE;
+        r.tick();
+        CHECK(r.last.send[0].due && r.last.send[1].due && r.last.send[0].minA == -3.0f && r.last.send[1].minA == -3.0f);
+        CHECK(r.field == 3.0f && has(r.lines, "why=fault"));
+        r.in.fault[1] = 0;
+        r.in.vin[0] = r.in.vin[1] = 53.3f;
+        r.in.iin[0] = r.in.iin[1] = 0;
+        r.run(30000);
+        CHECK(r.c.target() == 3.0f && r.vMin[0] == -3.0f && r.vMin[1] == -3.0f);
+    });
+    test("power-on armed, a read-back mismatch: 3 A and it stays", [] {
+        Rig r;
+        r.likeMain = true;
+        r.in.disarmed = false;
+        r.field = common::REGEN_LIMIT_BASELINE_A;
+        r.run(2000);
+        r.reboot(1);
+        const auto probe = mcconf(r.vMin[1], 30.0f);
+        r.c.onMcconf(1, probe.data(), probe.size(), r.now);
+        r.run(5000);
+        CHECK(has(r.lines, "regen-reset why=readback id=26 readback=3.0 expected=7.5"));
+        CHECK(r.field == 3.0f && r.c.target() == 3.0f && r.vMin[0] == -3.0f);
+    });
+    test("power-on with a VESC settings write running: held at what is in force until it ends, then 7.5 A", [] {
+        Rig r;
+        r.likeMain = true;
+        r.in.applyDone = false;
+        r.field = common::REGEN_LIMIT_BASELINE_A;
         r.run(3000);
-        CHECK(r.vMin[0] == -3.0f && r.vMin[1] == -3.0f && r.c.target() == 3.0f);
-        CHECK(r.field == 7.5f && r.resets == 0 && !has(r.lines, "refused")); // the setting still asks for 7.5 A
+        CHECK(r.c.target() == 3.0f && r.vMin[0] == -3.0f && r.vMin[1] == -3.0f && !has(r.lines, "refused"));
+        r.in.applyDone = true;
+        r.run(1000);
+        CHECK(r.c.target() == 7.5f && r.vMin[0] == -7.5f && r.vMin[1] == -7.5f && r.resets == 0);
+    });
+    test("raise gate (main.cpp): any mode up to the baseline, DISARM above it; never unread, silent or mid-write", [] {
+        Rig r;
+        r.boot();
+        r.in.disarmed = false;
+        CHECK(r.c.raiseAllowed(r.in, 5.5f) && r.c.raiseAllowed(r.in, 7.5f));
+        CHECK(!r.c.raiseAllowed(r.in, 7.6f) && !r.c.raiseAllowed(r.in, 10.0f));
+        r.in.disarmed = true;
+        CHECK(r.c.raiseAllowed(r.in, 10.0f));
+        r.in.applyDone = false;
+        CHECK(!r.c.raiseAllowed(r.in, 5.0f));
+        r.in.applyDone = true;
+        r.in.fresh[1] = false;
+        CHECK(!r.c.raiseAllowed(r.in, 5.0f));
+        Rig u; // nothing read yet
+        CHECK(!u.c.raiseAllowed(u.in, 5.0f));
+        r.in.fresh[1] = true;
+        r.field = 5.0f;
+        r.tick(); // a read-back outstanding
+        CHECK(!r.c.raiseAllowed(r.in, 7.5f));
+    });
+    test("armed, setting above the baseline: held at the baseline (not refused), taken on DISARM", [] {
+        Rig r;
+        r.likeMain = true;
+        r.in.disarmed = false;
+        r.field = common::REGEN_LIMIT_BASELINE_A;
+        r.run(2000);
+        r.field = 10.0f;
+        r.run(2000);
+        CHECK(r.c.target() == 7.5f && r.vMin[0] == -7.5f && r.field == 10.0f && !has(r.lines, "refused"));
+        CHECK(r.c.atOrBelow(7.5f));
         r.in.disarmed = true;
         r.run(1000);
-        CHECK(r.vMin[0] == -7.5f && r.vMin[1] == -7.5f && r.c.target() == 7.5f && r.resets == 0);
+        CHECK(r.c.target() == 10.0f && r.vMin[0] == -10.0f && r.vMin[1] == -10.0f);
+        CHECK(!r.c.atOrBelow(7.5f)); // VESC writes refused while above it
     });
     // The Bluetooth VESC write gate (main.cpp vescPatchGate: regenRaised =
     // !atOrBelow(baseline)). A write stores the VESC's live limit, so a VESC at its
@@ -456,13 +587,19 @@ static void controller()
         CHECK(r.sends[0] == 0 && r.sends[1] == 0 && r.field == 3.0f);
         CHECK(has(r.lines, "DBG REGEN refused set=5.0 why=vesc-apply-pending"));
     });
-    test("raise outside DISARM or with a VESC silent: refused", [] {
+    test("raise outside DISARM: up to the baseline taken, above it refused; a VESC silent: refused", [] {
         Rig r;
         r.boot();
         r.in.disarmed = false;
         r.field = 5.0f;
+        r.run(1000);
+        CHECK(r.vMin[0] == -5.0f && r.vMin[1] == -5.0f && r.field == 5.0f && !has(r.lines, "refused"));
+        r.field = 7.5f;
+        r.run(1000);
+        CHECK(r.vMin[0] == -7.5f && r.field == 7.5f && !has(r.lines, "refused"));
+        r.field = 8.0f;
         r.run(100);
-        CHECK(r.sends[0] == 0 && r.field == 3.0f && has(r.lines, "why=not-disarmed"));
+        CHECK(r.field == 3.0f && has(r.lines, "DBG REGEN refused set=8.0 why=not-disarmed"));
         Rig s;
         s.boot();
         s.silent[1] = true;

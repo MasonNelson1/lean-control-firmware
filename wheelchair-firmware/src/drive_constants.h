@@ -403,6 +403,9 @@ static_assert(STOP_GUARD_RELEASE_RPM < STOP_GUARD_ENGAGE_RPM, "hysteresis");
 //    battery rating. Raise it only after the team has looked at the data.
 //  - MAX_RAISE 2.5 A per write: the planned steps are 3 -> 5 -> 7.5, so each trip
 //    attempt lands one small step above the last good one. Lowering is unlimited.
+//    It limits a PERSON's set (RaiseLimitedField::update, over Bluetooth). The
+//    power-on climb to the baseline never goes through it: the setting simply
+//    starts at the baseline, and the controller sends that once both VESCs are read.
 // Charles 2026-12-01 (live testing): sensor-fault checks (sensor at ADC rail,
 // centre-of-pressure jump with a dead channel) only LOG while testing; they don't
 // disarm. The team rides with a hand on the e-stop. Each would-be disarm logs
@@ -415,9 +418,18 @@ constexpr float REGEN_LIMIT_MAX_A = 10.0f;
 constexpr float REGEN_LIMIT_MAX_RAISE_A = 2.5f;
 // BASELINE 7.5 A per side (15 A total into the pack): the value the setting
 // STARTS at, at every power-on and after Revert / Defaults / a profile change.
-// main.cpp (updateRegen) sends it to the VESCs as soon as a raise is allowed,
-// and it is as far as the limit climbs back after a soft fall-back
-// (regen_limit.h).
+// main.cpp (updateRegen) sends it to the VESCs as soon as both have been read
+// back, in ANY mode (armed, LEAN, REMOTE included; 2026-12-15, below), and it is
+// as far as the limit climbs back after a soft fall-back (regen_limit.h).
+//  - 2026-12-15 (Charles): "always 7.5 A unless a designed mechanism makes it
+//    fall back". Until then the climb to the baseline waited for DISARM, so a
+//    rider who armed in the first seconds rode at 3 A (the 12/08 game: 16 min,
+//    "braking seems really slow"), and a 20 s power-on hold ignored LEAN/REMOTE
+//    presses to stop that. Both are gone. What still holds a raise back: a VESC
+//    not talking or not yet read (never raise blind; the frame also carries
+//    l_in_current_max as read), a read-back outstanding, a Bluetooth VESC write
+//    running (it stores the live mcconf), and, ABOVE the baseline only, not
+//    being in DISARM (the trip test to 10 A is done standing).
 //  - 2026-12-01 (Charles/Mason, court, experiments E15): 8.5 A per side, the
 //    limit the team settled on that night, together with the -24 A motor limit
 //    and s_pid_kp 0.006 that were stored on the VESCs. With regen left at 3 A
@@ -432,7 +444,9 @@ constexpr float REGEN_LIMIT_MAX_RAISE_A = 2.5f;
 //    was 1.6 V at 12.7 A (0.126 ohm); 15 A through that is 1.9 V and still trips.
 //  - DEFAULT 3 A is still what the chair falls back to on a suspected battery
 //    trip, a silent VESC or a read-back mismatch, and it then stays at 3 A until
-//    the next power-on or someone raises it.
+//    the next power-on or someone raises it (a person's raise up to the baseline
+//    now goes in any mode, like the power-on one). The soft fall-back's own
+//    recovery climb is unchanged: DISARM only.
 //  - Only tested on a mid-charge pack, and at 8.5 A: 17.0 A total into the pack,
 //    54.5 V peak from 53.3 V at rest. A freshly charged pack has less room under
 //    the VESCs' 57 V limit, and the protection board's trip current is still
@@ -440,10 +454,10 @@ constexpr float REGEN_LIMIT_MAX_RAISE_A = 2.5f;
 //  - Both VESCs hold -8.5 A in their own flash (stored by a Bluetooth settings
 //    write made while the chair held 8.5 A; in every snapshot from 2026-12-02
 //    19:34 on), so each VESC powers up at 8.5 A, above the baseline. The Teensy
-//    reads that, sends 3 A in the same loop and then 7.5 A
-//    once both have confirmed (regen_limit.h; the "-8.5 A in flash" tests in
-//    tests/native/regen_limit_test.cpp). A VESC the Teensy cannot read stays at
-//    what it stored.
+//    reads that, sends 3 A in the same loop and then 7.5 A once both have
+//    confirmed, armed or not (regen_limit.h; the "-8.5 A" and "power-on armed"
+//    tests in tests/native/regen_limit_test.cpp). A VESC the Teensy cannot read
+//    stays at what it stored, and the other one stays at 3 A until it can.
 //  - A Bluetooth VESC settings write stores the whole live motor config of the
 //    one VESC it is sent to, so from this build on it stores -7.5 A there (or
 //    the lower limit in force after a fall-back). That is intended: the write

@@ -47,6 +47,9 @@ import glob
 import itertools
 import math
 import os
+import io
+import zipfile
+from pathlib import Path
 import statistics
 import subprocess
 import sys
@@ -279,7 +282,7 @@ def _s(v):
 
 
 # ---------------------------------------------------------------- build and run
-def build():
+def build(historical=False):
     """Compile lean_replay.cpp against the firmware (cached on every file it reaches)."""
     cxx, kind = run_tests.pick_compiler(None)
     if not cxx:
@@ -288,12 +291,25 @@ def build():
     flags = [*run_tests.WARNINGS, "-O2", *run_tests.EXTRA_FLAGS[kind]]
     sources = SOURCES + run_tests.HOST_LIBM
     key, _ = run_tests.cache_key(run_tests.compiler_id(cxx), flags, INCLUDES, sources)
-    exe = os.path.join(OUT_DIR, "lean_replay" + run_tests.EXE)
-    key_file = os.path.join(OUT_DIR, "lean_replay.key")
+    revision = "31ca12c5da6bb4ed52a0d088e8e65ea0e23dc8ab"
+    if historical:
+        key += revision
+    name = "lean_replay_dec08" if historical else "lean_replay"
+    exe = os.path.join(OUT_DIR, name + run_tests.EXE)
+    key_file = os.path.join(OUT_DIR, name + ".key")
     if os.path.isfile(exe) and os.path.isfile(key_file) and open(key_file).read() == key:
         return exe
     cmd = [*cxx, *flags, *[a for d in INCLUDES for a in ("-I", d)], *sources, "-o", exe]
-    p = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True, encoding="utf-8", errors="replace")
+    # Use the sources the replay was validated against for the December 8 logs.
+    # Current firmware adds side suppression and reverse shaping even with options off.
+    with tempfile.TemporaryDirectory() as tmp:
+        if historical:
+            archive = subprocess.check_output(["git", "archive", "--format=zip", revision, "src"], cwd=ROOT)
+            with zipfile.ZipFile(io.BytesIO(archive)) as files:
+                files.extractall(tmp)
+            src = Path(tmp) / "src"
+            cmd = [str(src / arg[4:]) if arg == "src" or arg.startswith("src/") else arg for arg in cmd]
+        p = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True, encoding="utf-8", errors="replace")
     if p.returncode:
         raise SystemExit("lean_replay.cpp did not compile:\n" + p.stdout + p.stderr)
     with open(key_file, "w") as f:
@@ -676,7 +692,7 @@ def main(argv=None):
 
     paths = [p for pat in args.logs for p in (glob.glob(pat) or [pat])]
     rides = [Ride(p) for p in paths]
-    exe = build()
+    executables = {old: build(old) for old in {r.known_build() for r in rides}}
     sets = dict(s.split("=", 1) for s in args.set)
     with tempfile.TemporaryDirectory() as work:
         for ride in rides:  # before any parallel run reads them
@@ -691,9 +707,9 @@ def main(argv=None):
         if not args.sweep:
             for ride in rides:
                 if not args.no_match:
-                    base = run(exe, ride, {}, work)
+                    base = run(executables[ride.known_build()], ride, {}, work)
                     print_match(ride, match_report(ride, base))
-                rep = run(exe, ride, sets, work)
+                rep = run(executables[ride.known_build()], ride, sets, work)
                 print_scores(ride, rep, f" with {sets}" if sets else " (the ride's settings)")
                 if args.out and ride is rides[0]:
                     write_out(ride, rep, args.out)
@@ -705,7 +721,7 @@ def main(argv=None):
         refs = [{**c, "sideTau": "0"} for c in combos] if side else []
         jobs = [(c, r) for c in combos + refs for r in rides]
         with ThreadPoolExecutor(max_workers=max(1, (os.cpu_count() or 2) - 1)) as pool:
-            outs = list(pool.map(lambda cr: run(exe, cr[1], {**sets, **cr[0]}, work), jobs))
+            outs = list(pool.map(lambda cr: run(executables[cr[1].known_build()], cr[1], {**sets, **cr[0]}, work), jobs))
         n = len(combos) * len(rides)
         print(f"\nSweep over {', '.join(p.name for p in rides)} (open loop; see the limits below). "
               f"Hand target: 0.5 m/s back within 0.2 s of the wheels stopping, top 0.8-1.7 m/s.")

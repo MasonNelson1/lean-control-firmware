@@ -88,7 +88,7 @@ def expected_speed(dy, reach, deadzone=0.25, exponent=2.0):
 class ReplayTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.exe = lr.build()
+        cls.exe = lr.build(historical=True)
         cls.tmp = tempfile.TemporaryDirectory()
         cls.dir = cls.tmp.name
 

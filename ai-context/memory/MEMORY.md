@@ -32,3 +32,5 @@
 - [Tune as delivered](lean-tune-as-delivered.md) — chair goes to Dan as-is (leaky left tire); aim for generally controllable everywhere, don't block on hardware
 - [Adapt to rider asymmetry](lean-adapt-to-rider-asymmetry.md) — left/right lean differences get fixed in the chair (per rider, per side), not by coaching
 - [Auto-tune routine (Caleb)](lean-auto-tune-routine.md) — Option E, built 12/09 (now on main) + Pit Wall Tune panel; never ridden; scorer unvalidated, Propose mode first
+
+- [Mason’s Mac for Parker](lean-mac-parker.md) — serial tap and Chrome fallback, offline tests only as of December 15.

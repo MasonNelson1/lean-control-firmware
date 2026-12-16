@@ -224,6 +224,21 @@ def bt_link_check(mac):
               f"current.csv {age:.0f} s old" if age < 1e8 else "no current.csv",
               "chair battery on and in range; the tap reconnects by itself (see logs/live/tap.out)")
         return
+    if sys.platform == "darwin":
+        try:
+            import serial
+            port = cl.mac_chair_port()
+            with serial.Serial(port, 115200, timeout=1) as link:
+                end = time.monotonic() + 8
+                while time.monotonic() < end:
+                    line = link.readline(4096)
+                    if line.startswith(b"DBG ") and line.endswith(b"\n"):
+                        check("PASS", "Chair telemetry", port)
+                        return
+            raise OSError(f"No DBG telemetry on {port} in 8 seconds")
+        except (OSError, ImportError) as exc:
+            check("FAIL", "Chair telemetry", str(exc), "Check pairing, power and other open clients")
+        return
     mac = mac or cl.chair_mac()
     try:
         sock = cl.open_rfcomm(mac, timeout=20)

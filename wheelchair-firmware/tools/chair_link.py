@@ -26,6 +26,18 @@ LINUX = sys.platform.startswith("linux")
 MAC_RE = re.compile(r"\b([0-9A-Fa-f]{2}(?::[0-9A-Fa-f]{2}){5})\b")
 
 
+def mac_chair_port():
+    """Only auto-select the named receiver, never a generic Bluetooth or USB port."""
+    matches = [path for path in glob.glob("/dev/cu.*")
+               if re.fullmatch(r"/dev/cu\." + re.escape(CHAIR_NAME) + r"(?:[-.].+)?", path, re.I)]
+    if len(matches) == 1:
+        return matches[0]
+    if matches:
+        raise OSError(f"Multiple chair ports {matches}. Select one with chair_tap.py --port.")
+    raise OSError(f"No serial port for {CHAIR_NAME}. Pair in System Settings > Bluetooth "
+                  f"(PIN {CHAIR_PIN}), then check /dev/cu.*.")
+
+
 def under_wsl():
     try:
         with open("/proc/version") as f:

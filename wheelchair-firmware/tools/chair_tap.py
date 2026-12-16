@@ -212,6 +212,11 @@ def main():
         return
 
     port = args.port
+    if sys.platform == "darwin" and not port and not args.bt:
+        try:
+            port = chair_link.mac_chair_port()
+        except OSError as exc:
+            ap.error(str(exc))
     if not port and not args.bt:
         candidates = bluetooth_outgoing_ports()
         if len(candidates) == 1:

@@ -745,3 +745,10 @@ Built but never flashed:
 - A full pack.
 
 **Chair state at the end.** Firmware `d655fff7` (`charles/mason-fixes-3` at `3c19b6b`), `TUNING_GENERATION` 4. The left idler pulley is broken: do not ride until it is repaired. Which compensation values are stored, Mason's or Brian's, is not in any log; read back 97, 123, 125 and 130 before the next ride.
+
+## 2026-12-15 — Mason’s Mac, offline preparation
+
+Built main (3767aec0), prepared macOS serial discovery and read-only Chrome capture,
+checked simulated logging and historical replay. No chair present, no rider, no reach
+measurements, no ride files, no firmware changes or flash. Pairing, telemetry, USB
+upload and Parker’s feedback remain untested. See [Mac notes](../ai-context/memory/lean-mac-parker.md).

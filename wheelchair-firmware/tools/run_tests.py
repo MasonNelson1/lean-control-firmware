@@ -136,6 +136,8 @@ def pick_compiler(override):
         kind = "zig" if os.path.basename(argv[0]).lower().startswith("zig") else \
             "clang" if "clang" in argv[0] else "gcc"
         return argv, kind
+    if sys.platform == "darwin" and shutil.which("clang++"):
+        return [shutil.which("clang++")], "clang"
     if not WINDOWS:
         for name, kind in (("g++", "gcc"), ("clang++", "clang")):
             if shutil.which(name):
@@ -157,7 +159,7 @@ EXTRA_FLAGS = {"gcc": [], "clang": ["-ffp-contract=off"], "zig": ["-fno-sanitize
 # The Windows C runtime's logf/powf round differently from glibc's in the last
 # bit; this links glibc's (Arm optimized-routines) versions into every native
 # test on Windows. See the file for details.
-HOST_LIBM = ["tests/native/host_libm/glibc_logf_powf.cpp"] if WINDOWS else []
+HOST_LIBM = ["tests/native/host_libm/glibc_logf_powf.cpp"] if WINDOWS or sys.platform == "darwin" else []
 
 
 def compiler_id(argv):
@@ -327,7 +329,7 @@ def viewer_js_job():
 def viewer_python():
     """A Python with debugViewer/requirements.txt installed, or (None, why)."""
     viewer = os.path.join(ROOT, "debugViewer")
-    candidates = [os.environ.get("VIEWER_PYTHON", "")]
+    candidates = [os.environ.get("VIEWER_PYTHON", ""), sys.executable]
     if WINDOWS:
         candidates += [os.path.join(viewer, ".venv-win", "Scripts", "python.exe"),
                        os.path.join(viewer, ".venv", "Scripts", "python.exe")]

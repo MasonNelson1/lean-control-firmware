@@ -1,5 +1,5 @@
 // Observe only. Absolute plate coordinates work before a neutral calibration.
-const poses=['Empty seat','Mason seated','Parker seated','Forward','Reverse','Left','Right'];
+const poses=['Empty seat','Mason seated','Selected rider','Forward','Reverse','Left','Right'];
 const corners=['Front left','Back left','Back right','Front right'];
 let checks=[],recording=null;
 function clearChecks(){
@@ -33,7 +33,7 @@ function comparePose(i,item,neutral){
  if(flags.length)return flags.join(', ')+'. Inspect seat contact, preload and wiring. This sample is not a firmware calibration result.';
  if(!item.xy)return 'No usable pressure position. Check seat contact and sensor data.';
  if(i<3)return 'Seated reading captured. Compare the four corners with the empty seat.';
- if(!neutral?.xy)return 'Capture Parker seated at rest before comparing leans.';
+ if(!neutral?.xy)return 'Capture Selected rider at rest before comparing leans.';
  const x=item.xy[0]-neutral.xy[0],y=item.xy[1]-neutral.xy[1];
  const travel=[y,-y,-x,x],along=travel[i-3],cross=Math.abs(i<5?x:y);
  const detail=' · '+along.toFixed(2)+' in toward '+poses[i].toLowerCase()+' · '+cross.toFixed(2)+' in across';
@@ -44,7 +44,7 @@ async function finishCheck(item){
  if(item.epoch!==epoch||!corner||Date.now()-sensorAt>3500||mode!=='DISARM'||Date.now()-modeAt>1200||item.raw.length<10)
   return cancelCheck('Not enough fresh DISARM data. Repeat this measurement.');
  const i=item.index;
- const result={pose:poses[i],raw:median(item.raw),xy:item.xy.length>=10?median(item.xy):null,
+ const result={pose:i===2?item.rider+' seated':poses[i],rider:item.rider,raw:median(item.raw),xy:item.xy.length>=10?median(item.xy):null,
                count:item.raw.length,profile:slot,time:new Date().toISOString(),build:el('stamp').textContent};
  if(i===0)checks=[];
  if(i===2)checks.length=3;
@@ -64,8 +64,8 @@ el('collect').onclick=()=>{
  if(mode!=='DISARM'||Date.now()-modeAt>1200||!corner||Date.now()-sensorAt>3500)
   return cancelCheck('Waiting for live DISARM and corner sensor readings.');
  const index=el('pose').selectedIndex;
- if(index>2&&(!checks[2]?.xy||checks[2].profile!==slot||checks[2].build!==el('stamp').textContent||checks[2].raw.some(n=>n<382)))return cancelCheck('Measure Parker seated at rest first.');
- const item=recording={index,epoch,raw:[],xy:[]};
+ if(index>2&&(!checks[2]?.xy||checks[2].rider!==el('who').value||checks[2].profile!==slot||checks[2].build!==el('stamp').textContent||checks[2].raw.some(n=>n<382)))return cancelCheck('Measure Selected rider at rest first.');
+ const item=recording={rider:el('who').value,index,epoch,raw:[],xy:[]};
  el('pose').disabled=true;el('collect').textContent='Cancel measurement';
  el('advice').textContent='Measuring '+poses[index]+'…';
  setTimeout(()=>finishCheck(item),3000);
@@ -75,7 +75,7 @@ el('exportCheck').onclick=()=>{
  const lines=checks.filter(Boolean).map(r=>[
   r.time,r.build,r.profile,r.pose,...r.raw,...(r.xy||['','']),r.count,'"'+r.finding.replaceAll('"','""')+'"'
  ].join(','));
- const csv='time,build,profile,pose,front_left,back_left,back_right,front_right,x_inches,y_inches,samples,finding\n'+lines.join('\n');
+ const csv='time,build,profile,rider,pose,front_left,back_left,back_right,front_right,x_inches,y_inches,samples,finding\n'+lines.join('\n');
  const a=document.createElement('a');
  a.href=URL.createObjectURL(new Blob([csv],{type:'text/csv'}));
  a.download='LEAN-seat-'+el('stamp').textContent+'-'+Date.now()+'.csv';

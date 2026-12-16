@@ -39,6 +39,8 @@ setImmediate(async()=>{
  el('who').value='Mason';attemptDemo();assert.equal(attempts[2].compare,null);
  const broken=trace.map(r=>r.slice());broken[2][15]=NaN;
  assert.equal(motion(broken).start,null);
- startPractice(1);await new Promise(setImmediate);await setup(false);await setup(true);assert(occupied);
+ await setup();assert.match(el('profiles').textContent,/3 Caleb/);
+ startPractice(3);await new Promise(setImmediate);assert.equal(slot,3);assert.equal(block(),'');
+ await run(true);assert.match(el('result').textContent,/saved to profile 3/);
  console.log('Practice and seat check passed');
 })`,ctx);

@@ -770,3 +770,14 @@ over USB in DISARM. A=-1 B=0 C=0 D=0. Seeded reach F/B/L/R 1.88/1.59/1.90/1.90
 in, compensation 0.200/0.200/0.235. USB-only DBG IO act=0 with both knobs
 faulted, no SD card, DBG BATT lim=7.5 rbL=-1.0 rbR=7.5. No rider, Parker
 measurements or ride test. Powered read-back pending. See wheelchair-firmware/logs/flash.log.
+
+### 2026-12-16 — Profile setup on 3767aec0
+
+All seven slots initially empty. Stored and verified each 408-byte payload by
+Bluetooth in DISARM. 4 Mason reconstructed with December 9 reach 1.48/1.20/2.25/2.25
+and historical 0.15 s smoothing. Other persistent fields from board read-back.
+1 Parker and 3 Caleb are uncalibrated starting copies of the live settings
+(1.88/1.35/1.90/1.90, smoothing 0.08 s). Slot 2 empty. No shared setting changes.
+Initial TLV backups in wheelchair-firmware/logs/profiles/2026-12-16-initial.json.
+Mason seated and leaned in DISARM. No drive test yet. Speed detent 2 faulted,
+leave it alone per Mason. Bluetooth logs 132103-native and 133406 in logs/live.

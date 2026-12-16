@@ -1,5 +1,5 @@
 <!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>LEAN · Parker’s tuning session</title>
+<title>LEAN · LEAN rider session</title>
 <style>
 *{box-sizing:border-box}body{margin:32px auto;padding:0 20px;max-width:960px;background:#101e26;color:#edf6f5;font:17px/1.5 system-ui}
 header,.row{display:flex;gap:12px;align-items:center;flex-wrap:wrap}header{justify-content:space-between}
@@ -11,16 +11,15 @@ button:disabled{opacity:.45;cursor:default}#result,#mode{color:#ffce86}select{ma
 b{display:block;font-size:23px;font-variant-numeric:tabular-nums}pre{white-space:pre-wrap;overflow-wrap:anywhere;font:14px/1.5 monospace;max-height:220px;overflow:auto}
 #events,#state{color:#ffce86}#saved{color:#91efcf}summary{cursor:pointer}
 .seatrow,.feedback,.ratings{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px}.ratings{grid-template-columns:repeat(auto-fit,minmax(85px,1fr));margin:14px 0}.feedback button,.ratings button{min-height:68px;font-size:19px}.feedback button{background:#d2e7ed}#pause{background:#ffce86}button:focus-visible{outline:4px solid #ffce86;outline-offset:3px}#rating,#feedback{color:#91efcf}a{color:#91efcf}</style>
-<header><div><small>LEAN / OFFLINE • GUIDED TUNING</small><h1>Parker’s tuning session</h1></div><button id="connect">Connect receiver</button></header>
+<header><div><small>LEAN / OFFLINE • GUIDED TUNING</small><h1>LEAN rider session</h1></div><button id="connect">Connect receiver</button></header>
 <a href="#riderPanel">Rider feedback</a> · <a href="#sample">Compare rides</a> · <a href="#download">Report</a><p id="state">Disconnected · Notes available</p>
 <small>Choose LEANReciever in Chrome. Use one connection only. Keep this tab and Terminal open.</small>
 <section><h2>1 · Check the chair</h2>
 <p id="mode"></p>
-<button id="inspect">Check slots &amp; back up profile 1</button>
-<p id="profiles"></p><button hidden id="copy">Copy saved profile 1 to empty slot 2 as Parker</button>
-<details><summary>How to select Parker’s profile</summary>
-<p>Use only after confirming slot 2 is available for Parker. Inspect slots first. Copy only if slot 1 is Mason’s and slot 2 is empty. Shared tuning is outside the saved profile.</p>
-<p>With the rider seated in DISARM, turn the profile knob from 1 to 2. Wait for it to settle. Only when the screen says Profile 2 pending and the profile LED is solid, hold LEAN for two seconds and release. Check for profile 2 above. If unavailable, stop and inspect the stored profiles. Do not press LEAN again to retry.</p>
+<select aria-label="Attempt rider" id="who"><option>Parker</option><option>Caleb</option><option>Mason</option><option>Other</option></select>
+<button id="inspect">Check slots &amp; back up 1, 3 and 4</button><p id="profiles"></p>
+<details><summary>Profile 1 Parker · 3 Caleb · 4 Mason</summary>
+<p>In DISARM select the rider and turn the profile knob to the matching number. With the rider seated, only when that number is pending and the profile LED is solid, hold LEAN for two seconds and release. Verify the active profile. Leave slot 2 empty.</p>
 </details>
 <button id="read">Read reaches</button><p id="values"></p>
 </section>
@@ -34,19 +33,19 @@ b{display:block;font-size:23px;font-variant-numeric:tabular-nums}pre{white-space
 <text x="48" y="208" id="corner1">—</text><text x="246" y="208" id="corner2">—</text></g>
 <circle id="dot" cx="150" cy="103" r="9" fill="#91efcf" stroke="white" stroke-width="2" visibility="hidden"/></svg>
 <small id="location">Waiting for seat pressure</small></div>
-<div><h2>Known-good reach</h2><p>Profile 2 · Forward / reverse / left / right</p>
+<div><h2>Known-good reach</h2><p>Active rider · Forward / reverse / left / right</p>
 <small>Keep the best four reach values in this tab. Shared settings and calibration are excluded. A new point replaces the old one.</small>
 <p><button id="pin" disabled>Keep current reaches</button></p><p id="checkpoint"></p>
 <button id="restore" disabled>Review restore</button>
 <p><small>Confirm one direction at a time in step 2. A reach change can clear a calibrated reach.</small></p></div></section>
 <section><h2>Seat check · DISARM</h2>
-<p>Start with the empty seat. For each reading, settle into the selected position first and hold it comfortably during the measurement. Use Parker’s resting position for all four leans.</p>
-<select id="pose" aria-label="Seat check"><option>Empty seat</option><option>Mason seated</option><option>Parker seated</option><option>Forward</option><option>Reverse</option><option>Left</option><option>Right</option></select>
+<p>Start with the empty seat. For each reading, settle into the selected position first and hold it comfortably during the measurement. Use the selected rider’s resting position for all four leans.</p>
+<select id="pose" aria-label="Seat check"><option>Empty seat</option><option>Mason seated</option><option>Selected rider seated</option><option>Forward</option><option>Reverse</option><option>Left</option><option>Right</option></select>
 <button id="collect">Measure for 3 seconds</button>
 <p id="advice" role="status"></p><pre id="comparison"></pre>
 <button id="exportCheck" disabled>Download seat report</button>
 <small>FL / BL / BR / FR · Front left, back left, back right, front right. Repeating empty or resting measurements clears dependent comparisons. This does not calibrate the chair.</small></section>
-<section><h2>2 · What did Parker feel?</h2>
+<section><h2>2 · What did the rider feel?</h2>
 <div class="row"><select id="direction" aria-label="Direction"><option>Forward</option><option>Reverse</option><option>Left</option><option>Right</option></select>
 <select id="feel" aria-label="Complaint"><option value="none">No response or calibration failed</option>
 <option value="hard">Works, but needs too much lean</option><option value="touchy">Too much response for a small lean</option>
@@ -54,7 +53,7 @@ b{display:block;font-size:23px;font-variant-numeric:tabular-nums}pre{white-space
 <p id="plan"></p><div class="row"><button disabled id="apply">Confirm &amp; save one change</button><button disabled id="undo">Review undo</button></div>
 <p id="result" role="status"></p><small>One 0.10 inch step based on your selection. Changes persist and can clear a calibrated reach. Keep the knob fixed and stay in DISARM until verified.</small>
 </section>
-<section><h2>3 · Compare one movement</h2><p id="comparisonReady"></p><select aria-label="Attempt rider" id="who"><option>Parker</option><option>Mason</option><option>Other</option></select> <button id="sample">Start one attempt</button><p id="peaks"></p><pre id="summary"></pre><small>Start from neutral. Measure one direction, then finish. These are seat pressure offsets, not wheel travel.</small></section>
+<section><h2>3 · Compare one movement</h2><p id="comparisonReady"></p> <button id="sample">Start one attempt</button><p id="peaks"></p><pre id="summary"></pre><small>Start from neutral. Measure one direction, then finish. These are seat pressure offsets, not wheel travel.</small></section>
 <section><h2>Start and stop review</h2>
 <pre id="score"></pre><p id="analysis">Record from rest through a complete stop.</p>
 <details><summary>How timing works</summary>Start runs from a 10% request to either wheel reaching 5 RPM. Stop runs from release below 5% until both wheels are below 5 RPM for two readings. Missing data shows as —. These are observation thresholds only. Compare the same maneuver at the same speed setting.</details></section>
@@ -75,13 +74,13 @@ b{display:block;font-size:23px;font-variant-numeric:tabular-nums}pre{white-space
 <pre id="events"></pre>
 <details><summary>Recent telemetry</summary><pre id="last"></pre></details></section>
 <section><h2>Mark a moment</h2><p><small>Labels only. These controls do not switch profiles or calibrate the chair.</small></p>
-<div class="row"><select id="rider" aria-label="Rider"><option>Unassigned</option><option>Empty seat</option><option>Mason</option><option>Parker</option><option>Other</option></select>
+<div class="row"><select id="rider" aria-label="Rider"><option>Unassigned</option><option>Empty seat</option><option>Mason</option><option>Caleb</option><option>Parker</option><option>Other</option></select>
 <select id="move" aria-label="Activity"><option>Seated baseline</option><option>Empty baseline</option><option>Calibration</option><option>Forward</option><option>Reverse</option><option>Left</option><option>Right</option><option>Stopping</option><option>Other</option></select></div>
 <textarea id="note" rows="2" placeholder="What did the rider feel? What happened?"></textarea>
 <div class="row"><button id="save">Save marker</button><span id="saved" role="status"></span></div>
 <pre id="history"></pre><small>Saved on this Mac in wheelchair-firmware/logs/live/ · SESSIONFILE</small></section>
 <details><summary>Session checklist</summary>
-<p>Mark each rider change and the empty seat. Confirm the active profile independently before calibration. Preserve Mason’s settings before using slot 2. Some settings are shared.</p>
+<p>Mark each rider change and the empty seat. Confirm the active profile independently before calibration. Slot 2 is unused. Some settings are shared.</p>
 <p>Record any rejection verbatim. A missing value means unknown. If data stops, reconnect and verify the build, profile and regen again. A regen limit other than 7.5 A needs an explanation from the event log. Flag every would-disarm event for review.</p>
 <p>Save one marker before each attempt and another with feedback afterward. When finished, close this tab and press Control-C in Terminal. The matching CSV and notes stay on disk.</p></details>
 <script>

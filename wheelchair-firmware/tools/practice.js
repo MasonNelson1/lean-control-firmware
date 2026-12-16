@@ -1,5 +1,5 @@
 // No serial connection. All state belongs to this page.
-let chair, tick=0, profile, occupied, pendingBytes=[], before;
+let chair, tick=0, profile;
 const base=[1.8,1.6,2,2].map(Math.fround);
 const mockFetch=async()=>({ok:true,text:async()=>new Date().toLocaleTimeString()});
 wire.port={};
@@ -7,22 +7,17 @@ wire.request=async(c,b)=>{
  const reader=bytes=>new ConfigWire.Reader(Uint8Array.from(bytes));
  if(c===cmd.profileList){
   let bytes=[7];
-  for(const name of ['Mason',occupied?'Parker':'']){
+  for(const name of ['Parker','','Caleb','Mason']){
    bytes.push(name?1:0);
    if(name)bytes.push(...new TextEncoder().encode(name),...Array(24-name.length).fill(0));
   }
-  return reader([...bytes,0,0,0,0,0]);
+  return reader([...bytes,0,0,0]);
  }
  if(c===cmd.profileRead)return reader([4,0,1,2,3,4]);
- if(c===cmd.profileBegin){pendingBytes=[];return reader([])}
- if(c===cmd.profileChunk){pendingBytes.push(...b.slice(2));return reader([])}
- if(c===cmd.profileCommit){
-  occupied=true;el('switch').hidden=false;return reader([]);
- }
  const v=new DataView(b.buffer),i=v.getUint16(0,true)-92;
  if(c===cmd.set){
   chair[i]=v.getFloat32(2,true);
-  observe('DBG EVT 123 settings-saved why=settings-changed profile=2 profileOk=1 mainOk=1 bytes=408');
+  observe('DBG EVT 123 settings-saved why=settings-changed profile='+profile+' profileOk=1 mainOk=1 bytes=408');
  }
  return {get(){return chair[i]},done(){}};
 };
@@ -43,13 +38,12 @@ function pulse(){
  report(lines);if(capturing&&phase===22)el('peaks').textContent='Simulated stop complete. Choose Finish attempt.';el('last').textContent=lines;refresh();
 }
 function startPractice(n){
- clearChecks();reset();clearReview();el('who').value='Parker';profile=n;occupied=n===2;chair=base.slice();failed=false;
+ clearChecks();reset();clearReview();el('who').value=riders[n];profile=n;chair=base.slice();failed=false;
  for(const id of ['summary','history','profiles','saved','result','note','events']){el(id).textContent=''}
- el('note').value='';el('switch').hidden=el('copy').hidden=true;
+ el('note').value='';
  el('feel').value='hard';el('direction').selectedIndex=0;
  pulse();pulse();run(false);
 }
-button.onclick=()=>startPractice(2);
-el('setupDemo').onclick=()=>startPractice(1);
-el('switch').onclick=()=>{profile=2;el('switch').hidden=true;pulse();pulse();run(false)};
-startPractice(2);setInterval(pulse,150);
+button.onclick=()=>startPractice(1);
+el('who').onchange=()=>startPractice(({Parker:1,Caleb:3,Mason:4})[el('who').value]||1);
+startPractice(1);setInterval(pulse,150);

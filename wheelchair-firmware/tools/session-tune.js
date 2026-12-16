@@ -1,7 +1,8 @@
 // Profile-specific reach only. Tuning and drive constants shared by riders are excluded.
 const wire=new ConfigWire.Link(), cmd=ConfigWire.commands;
 const directions=['Forward','Reverse','Left','Right'];
-let sourceStable=false,ioAt=0,pending=0,stable=false;
+const riders={1:"Parker",3:"Caleb",4:"Mason"};
+let ioAt=0,pending=0,stable=false;
 let mode='',modeAt=0,slot=0,epoch=0,busy=false,values=null,undo=null,proposal=null;
 let sensorAt=0,calibrated=false,failed=false,saveEvent='',lastTick=-1,corner=false;
 let trace=[];
@@ -26,8 +27,7 @@ function observe(line){
  if(io){
   if(slot!==Number(io[4]))invalidate();
   slot=Number(io[4]);pending=Number(io[3]);ioAt=Date.now();
-  sourceStable=io[1]==='1' && io[2]==='S' && !pending && io[5]==='DISARM' && io[6]==='DISARM';
-  stable=io[1]==='2' && io[2]==='S' && !pending && io[5]==='DISARM' && io[6]==='DISARM';
+  stable=Number(io[1])===slot && io[2]==='S' && !pending && io[5]==='DISARM' && io[6]==='DISARM';
   el('slot').textContent=slot||'None';
  }
  const profile=line.match(/^DBG EVT \d+ profile slot=(\d+)$/);
@@ -76,19 +76,18 @@ function block(){
  if(mode!=='DISARM')return 'Switch to DISARM to make changes';
  if(Date.now()-ioAt>2400)return 'Waiting for live profile confirmation';
  if(pending)return 'Profile '+pending+' pending · active profile '+slot;
- if(!stable)return 'Check profile knob 2 and DISARM';
- if(slot!==2)return 'Waiting for a confirmed switch to profile 2';
+ if(!stable)return 'Check profile knob and DISARM';
+ if(!riders[slot]||el('who').value!==riders[slot])return 'Select the matching rider for profile '+slot;
  if(failed)return 'Check the recorded fault or calibration rejection before tuning. Resolve it and reconnect.';
  if(Date.now()-sensorAt>3500 || !corner)return 'Waiting for fresh corner sensor data';
  return '';
 }
 function refresh(){
  checkpointButtons();
- el('who').disabled=capturing;el('sample').disabled=busy||!!recording;
+ el('who').disabled=capturing||busy||!!recording;el('sample').disabled=busy||!!recording;
  el('collect').disabled=capturing||busy;
- el('mode').textContent=(Date.now()-modeAt<1200?mode:'Unknown')+' · '+(block()||'Profile 2 confirmed');
+ el('mode').textContent=(Date.now()-modeAt<1200?mode:'Unknown')+' · '+(block()||riders[slot]+' · profile '+slot+' confirmed');
  el('inspect').disabled=busy||capturing||!wire.port;
- el('copy').disabled=busy||!sourceStable||slot!==1||Date.now()-ioAt>2400||mode!=='DISARM';
  el('direction').disabled=el('feel').disabled=busy||capturing;
  el('read').disabled=busy||capturing||!wire.port;
  el('apply').disabled=busy||capturing||!!block()||!proposal;
@@ -127,7 +126,7 @@ function suggest(){
   if(to<Math.fround(1.2)||to>6)text='At the allowed limit. No further step in this direction.';
   else{
    proposal={i,from,to};
-   text=directions[i]+' · '+from.toFixed(2)+' → '+to.toFixed(2)+' inches. '+(sign<0?'Less lean will request the same response.':'More lean will be needed for the same response.')+' Repeat the same movement and ask Parker if it felt easier to control.';
+   text=directions[i]+' · '+from.toFixed(2)+' → '+to.toFixed(2)+' inches. '+(sign<0?'Less lean will request the same response.':'More lean will be needed for the same response.')+' Repeat the same movement and ask the rider if it felt easier to control.';
   }
  }
  el('plan').textContent=text;refresh();
@@ -164,9 +163,9 @@ async function run(write){
   const after=await snapshot();guard(e);
   if(after.some((v,j)=>v!==(j===i?to:a[j])))throw Error('Read-back mismatch.');
   show(after);settings=null;
-  if(!/why=settings-changed profile=2 profileOk=1 mainOk=1 /.test(saveEvent))throw Error('Profile save not confirmed.');
+  if(!saveEvent.includes('why=settings-changed profile='+slot+' profileOk=1 mainOk=1 '))throw Error('Profile save not confirmed.');
   logEntry(p.restore?'Restored':'Verified edit',directions[i]+' '+from.toFixed(2)+' → '+to.toFixed(2)+' inches · '+reaches(after));
-  msg.textContent=directions[i]+' verified and saved to profile 2. Repeat the attempt or restore the previous value.';
+  msg.textContent=directions[i]+' verified and saved to profile '+slot+'. Repeat the attempt or restore the previous value.';
   el('plan').textContent=p.restore?(checkpoint.a.every((n,j)=>after[j]===n)?'All reaches restored.':'Choose Review restore for the next direction.'):'';
  }catch(err){
   if(write)logEntry('Unverified edit',err.message);
@@ -178,7 +177,6 @@ el('read').onclick=()=>run(false);
 el('apply').onclick=()=>run(true);
 suggest();
 
-let backup=null;
 async function names(){
  const r=await wire.request(cmd.profileList);
  if(r.u8()!==7)throw Error('Unknown profile format.');
@@ -200,40 +198,21 @@ async function stored(index){
  }while(bytes.length<total);
  return bytes;
 }
-async function setup(copy){
+async function setup(){
  if(busy)return;
  busy=true;refresh();
- const msg=el('profiles'),e=epoch;
- el('copy').hidden=true;
+ const msg=el('profiles');
  try{
-  msg.textContent='Checking saved profiles…';
   const list=await names();
-  if(list[0]===null)throw Error('Slot 1 has no stored profile.');
-  const bytes=await stored(0);
-  if(!copy){
-   const response=await fetch('/marker',{method:'POST',headers:{'X-Lean':'TOKEN'},body:JSON.stringify({profile:1,name:list[0],bytes})});
+  for(const n of [1,3,4]){
+   if(!list[n-1])continue;
+   const bytes=await stored(n-1);
+   const response=await fetch('/marker',{method:'POST',headers:{'X-Lean':'TOKEN'},body:JSON.stringify({profile:n,name:list[n-1],bytes})});
    if(!response.ok)throw Error('Could not save the backup.');
-   backup=bytes;
-   msg.textContent='Saved a local backup of 1 · '+list[0]+'. '+(list[1]===null?'Slot 2 is empty.':'Slot 2 contains '+list[1]+'. Verify who owns it before tuning.');
-   el('copy').hidden=list[1]!==null;return;
   }
-  if(list[1]!==null||!backup||String(backup)!==String(bytes))throw Error('Profiles changed. Inspect again.');
-  const check=()=>{
-   if(e!==epoch||slot!==1||pending||mode!=='DISARM'||Date.now()-modeAt>1200||Date.now()-ioAt>2400||!sourceStable)
-    throw Error('Keep profile 1 selected in DISARM and check the link.');
-  };
-  check();
-  const begin=new Uint8Array(27);
-  begin.set([1,bytes.length&255,bytes.length>>8]);begin.set(new TextEncoder().encode('Parker'),3);
-  (await wire.request(cmd.profileBegin,begin)).done();
-  for(let i=0;i<bytes.length;i+=40){
-   check();(await wire.request(cmd.profileChunk,Uint8Array.of(i&255,i>>8,...bytes.slice(i,i+40)))).done();
-  }
-  check();(await wire.request(cmd.profileCommit)).done();
-  if(String(await stored(1))!==String(bytes)||(await names())[1]!=='Parker')throw Error('Copy not verified.');
-  msg.textContent='Parker’s copy verified. Now select profile 2 with the knob.';
- }catch(err){msg.textContent=err.message+(copy?' Inspect saved profiles before retrying.':'')}
+  msg.textContent='Read slots · '+list.slice(0,4).map((name,i)=>(i+1)+' '+(name||'empty')).join(' / ');
+ }catch(err){msg.textContent=err.message}
  finally{busy=false;refresh()}
 }
-el('inspect').onclick=()=>setup(false);
-el('copy').onclick=()=>setup(true);
+el('inspect').onclick=setup;
+el('who').onchange=()=>{proposal=null;el('plan').textContent='Read reaches for the selected rider.';refresh()};

@@ -97,7 +97,7 @@ function motion(rows){
   else if(stop>=0){
    result.stop=rows[stop][0]-rows[release][0];
    const smooth=rows.findIndex((r,i)=>i>=release&&Math.max(Math.abs(r[11]),Math.abs(r[12]))<5);
-   note+=smooth>=release&&smooth<stop?'The smoothed command eased before the wheels slowed. Review wheel feedback and braking.':'Compare the command taper with Parker’s report of the stop.';
+   note+=smooth>=release&&smooth<stop?'The smoothed command eased before the wheels slowed. Review wheel feedback and braking.':'Compare the command taper with the rider’s report of the stop.';
   }else note+='No sustained stop captured. Leave recording on until both wheels settle.';
  }else note+='No release captured. Include the return to neutral.';
  if(result.start!==null){
@@ -163,20 +163,20 @@ el('download').onclick=()=>{
 function checkpointButtons(){
  const disabled=busy||capturing||!!block()||!buildId()||buildId()==='—';
  el('pin').disabled=disabled||!!recording;
- el('restore').disabled=disabled||!!recording||!checkpoint||checkpoint.build!==buildId();
+ el('restore').disabled=disabled||!!recording||!checkpoint||checkpoint.build!==buildId()||checkpoint.slot!==slot;
 }
 async function checkpointAction(save){
  if(busy||capturing||block()||!buildId()||buildId()==='—')return;
  const e=epoch,build=buildId();
- if(!save&&checkpoint?.build!==build)return;
+ if(!save&&(checkpoint?.build!==build||checkpoint.slot!==slot))return;
  busy=true;proposal=null;refresh();el('plan').textContent='';
  try{
   const a=await snapshot();guard(e);
   if(build!==buildId())throw Error('Build changed.');
   show(a);
   if(save){
-   checkpoint={a,build};
-   el('checkpoint').textContent='Saved for this tab · '+build+' · '+reaches(a)+' inches';
+   checkpoint={a,build,slot};
+   el('checkpoint').textContent=riders[slot]+' · saved for this tab · '+build+' · '+reaches(a)+' inches';
    logEntry('Known-good reaches',reaches(a));
   }else{
    const i=a.findIndex((n,j)=>n!==checkpoint.a[j]);

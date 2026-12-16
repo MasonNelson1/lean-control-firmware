@@ -23,7 +23,12 @@ December 10 clue for the first check with Parker
 
 See notes/claude-sessions/2026-12-10-main-abb01f2a.md lines 894–923. The session
 reports six neutral calibration refusals with front-right R raw 380–381 (empty
-400, cutoff <382). Mason reports similar body weights and that he drove right
+400, cutoff <382) at 17:59–18:01. Rider unconfirmed. The chat called Parker
+the latest rider, but Mason clarified that many people rode that day, including
+him several times. No independent rider tag was shown for these events.
+Treat this as a possible failure mode only, never as Parker's baseline or a
+diagnosis. Label fresh captures by rider and time, including empty seat.
+Mason reports similar body weights and that he drove right
 afterward without changes. Do not infer body weight from the counts. Check plate
 contact, preload, wiring and four raw readings empty and seated before tuning.
 Mason thinks his slot is 1. Verify and back up first, inspect 2 before using it

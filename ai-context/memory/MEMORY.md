@@ -33,4 +33,4 @@
 - [Adapt to rider asymmetry](lean-adapt-to-rider-asymmetry.md) — left/right lean differences get fixed in the chair (per rider, per side), not by coaching
 - [Auto-tune routine (Caleb)](lean-auto-tune-routine.md) — Option E, built 12/09 (now on main) + Pit Wall Tune panel; never ridden; scorer unvalidated, Propose mode first
 
-- [Mason’s Mac for Parker](lean-mac-parker.md) — December 10 calibration refusals (rider unconfirmed), offline guided reach dashboard and Mac telemetry.
+- [Mason’s Mac for Parker](lean-mac-parker.md) — December 10 calibration refusals (rider unconfirmed), seat checks, practice dashboard and Mac telemetry.

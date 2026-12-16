@@ -24,6 +24,13 @@ b{display:block;font-size:23px;font-variant-numeric:tabular-nums}pre{white-space
 </details>
 <button id="read">Read reaches</button><p id="values"></p>
 </section>
+<section><h2>Seat check · DISARM</h2>
+<p>Start with the empty seat. For each reading, settle into the selected position first and hold it comfortably during the measurement. Use Parker’s resting position for all four leans.</p>
+<select id="pose" aria-label="Seat check"><option>Empty seat</option><option>Mason seated</option><option>Parker seated</option><option>Forward</option><option>Reverse</option><option>Left</option><option>Right</option></select>
+<button id="collect">Measure for 3 seconds</button>
+<p id="advice" role="status"></p><pre id="comparison"></pre>
+<button id="exportCheck" disabled>Download seat report</button>
+<small>FL / BL / BR / FR · Front left, back left, back right, front right. Repeating empty or resting measurements clears dependent comparisons. This does not calibrate the chair.</small></section>
 <section><h2>2 · What did Parker feel?</h2>
 <div class="row"><select id="direction" aria-label="Direction"><option>Forward</option><option>Reverse</option><option>Left</option><option>Right</option></select>
 <select id="feel" aria-label="Complaint"><option value="none">No response or calibration failed</option>
@@ -56,6 +63,7 @@ b{display:block;font-size:23px;font-variant-numeric:tabular-nums}pre{white-space
 const el=id=>document.getElementById(id), button=el('connect'), statusLine=el('state');
 let seen=0,count=0,sensor=0;
 /*WIRE*/
+/*BASELINE*/
 /*TUNE*/
 function reset(){
  invalidate();
@@ -65,7 +73,7 @@ function reset(){
 }
 function report(lines){
  for(const line of lines.split(/\r?\n/)){
-  observe(line);
+  observe(line);baselineLine(line);
   let m;
   if((m=line.match(/DBG BOOT stamp=(\w+)/))){
    if(el('stamp').textContent!=='—' && el('stamp').textContent!==m[1]) reset();

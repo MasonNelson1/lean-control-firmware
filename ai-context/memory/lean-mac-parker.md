@@ -34,3 +34,11 @@ contact, preload, wiring and four raw readings empty and seated before tuning.
 Mason thinks his slot is 1. Verify and back up first, inspect 2 before using it
 for Parker, confirm DBG EVT profile slot=2 before calibration. Reach persists per
 profile, loadTuning restores shared settings. Do not assume a knob turn succeeded.
+
+Use LEAN Practice.html offline with no Bluetooth. Rebuild it after dashboard
+changes with .venv/bin/python tools/build_practice.py and run node tools/tests/practice.test.cjs.
+The live Seat check collects 3 seconds in DISARM for each operator-labeled pose.
+Settle first. Capture Parker at rest on the same profile and build as the leans.
+The comparison uses medians of absolute DBG COP coordinates relative to Parker's
+resting sample. It does not set calibration, establish a safe reach, or diagnose
+a bad sensor. Use Download seat report for a CSV. DEMO reports are synthetic.

@@ -18,6 +18,7 @@ VIEWER = Path(__file__).resolve().parents[1] / "debugViewer"
 bluetooth = (VIEWER / "bluetooth.js").read_text(encoding="utf8")
 receiver = bluetooth[bluetooth.index("class BluetoothReceiver"):bluetooth.index("let bluetoothPort")]
 PAGE = PAGE.replace("/*WIRE*/", (VIEWER / "config-protocol.js").read_text(encoding="utf8") + receiver)
+PAGE = PAGE.replace("/*BASELINE*/", Path(__file__).with_name("baseline.js").read_text(encoding="utf8"))
 PAGE = PAGE.replace("/*TUNE*/", Path(__file__).with_name("session-tune.js").read_text(encoding="utf8"))
 
 

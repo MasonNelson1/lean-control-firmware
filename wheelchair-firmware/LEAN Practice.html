@@ -1,0 +1,831 @@
+<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>LEAN · Parker’s tuning session · Demo</title>
+<style>
+*{box-sizing:border-box}body{margin:32px auto;padding:0 20px;max-width:960px;background:#101e26;color:#edf6f5;font:17px/1.5 system-ui}
+header,.row{display:flex;gap:12px;align-items:center;flex-wrap:wrap}header{justify-content:space-between}
+h1,h2,p{margin:6px 0}h1{font-size:30px}h2{font-size:18px}small,label,summary{color:#b4cdcf}
+section{background:#1b303b;border:1px solid #304753;padding:18px;border-radius:16px;margin:14px 0}
+button,select,textarea{font:inherit;padding:10px 14px;border:0;border-radius:9px}button{background:#8de6c6;color:#10232b;font-weight:650;cursor:pointer}
+button:disabled{opacity:.45;cursor:default}#result,#mode{color:#ffce86}select{max-width:100%}textarea,select{background:#101e26;color:white;border:1px solid #48616d}textarea{width:100%;margin:12px 0}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:10px;margin:14px 0}
+b{display:block;font-size:23px;font-variant-numeric:tabular-nums}pre{white-space:pre-wrap;overflow-wrap:anywhere;font:14px/1.5 monospace;max-height:220px;overflow:auto}
+#events,#state{color:#ffce86}#saved{color:#91efcf}summary{cursor:pointer}
+button,select{margin:3px 0}#state{font-weight:700}#summary{max-height:145px}#last{max-height:110px}</style>
+<header><div><small>LEAN / PRACTICE • SIMULATED</small><h1>Parker’s tuning session · Demo</h1></div><button id="connect">Reset practice</button></header>
+<p id="state">Practice only · Simulated readings · No chair connection</p>
+<small>Changes stay in this tab. Reset or reload to start over.</small>
+<section><h2>1 · Check the chair</h2>
+<p id="mode"></p>
+<button id="inspect">Check slots &amp; back up profile 1</button>
+<p id="profiles"></p><button hidden id="copy">Copy saved profile 1 to empty slot 2 as Parker</button>
+<button id="setupDemo">Practice setup from slot 1</button> <button hidden id="switch">Simulate switching to 2</button><details><summary>How to select Parker’s profile</summary>
+<p>Use only after confirming slot 2 is available for Parker. Inspect slots first. Copy only if slot 1 is Mason’s and slot 2 is empty. Shared tuning is outside the saved profile.</p>
+<p>With the rider seated in DISARM, turn the profile knob from 1 to 2. Wait for it to settle. Only when the screen says Profile 2 pending and the profile LED is solid, hold LEAN for two seconds and release. Check for profile 2 above. If unavailable, stop and inspect the stored profiles. Do not press LEAN again to retry.</p>
+</details>
+<button id="read">Read reaches</button><p id="values"></p>
+</section>
+<section><h2>Seat check · DISARM</h2>
+<p>Start with the empty seat. For each reading, settle into the selected position first and hold it comfortably during the measurement. Use Parker’s resting position for all four leans.</p>
+<select id="pose" aria-label="Seat check"><option>Empty seat</option><option>Mason seated</option><option>Parker seated</option><option>Forward</option><option>Reverse</option><option>Left</option><option>Right</option></select>
+<button id="collect">Measure for 3 seconds</button>
+<p id="advice" role="status"></p><pre id="comparison"></pre>
+<button id="exportCheck" disabled>Download seat report</button>
+<small>FL / BL / BR / FR · Front left, back left, back right, front right. Repeating empty or resting measurements clears dependent comparisons. This does not calibrate the chair.</small></section>
+<section><h2>2 · What did Parker feel?</h2>
+<div class="row"><select id="direction" aria-label="Direction"><option>Forward</option><option>Reverse</option><option>Left</option><option>Right</option></select>
+<select id="feel" aria-label="Complaint"><option value="none">No response or calibration failed</option>
+<option value="hard">Works, but needs too much lean</option><option value="touchy">Too much response for a small lean</option>
+<option value="wrong">Leaning back reads forward</option><option value="stop">Lurch when stopping</option><option value="pivot">Overshoots a turn</option></select></div>
+<p id="plan"></p><div class="row"><button disabled id="apply">Confirm &amp; save one change</button><button disabled id="undo">Review undo</button></div>
+<p id="result" role="status"></p><small>One 0.10 inch step based on your selection. Changes persist and can clear a calibrated reach. Keep the knob fixed and stay in DISARM until verified.</small>
+</section>
+<section><h2>3 · Compare one movement</h2><button id="sample">Start one attempt</button><p id="peaks"></p><pre id="summary"></pre><small>Start from neutral. Measure one direction, then finish. These are seat pressure offsets, not wheel travel.</small></section>
+<section><h2>Last reported values</h2>
+<div class="grid">
+<label>Build<b id="stamp">—</b></label><label>Active profile<b id="slot">—</b></label>
+<label>Regen per side<b id="lim">—</b></label><label>Calibrated<b id="cal">—</b></label>
+</div>
+<small>Raw readings in firmware order · F / B / L / R</small><b id="raw">—</b>
+<small id="age">Waiting for a sensor report</small>
+<pre id="events"></pre>
+<details><summary>Recent telemetry</summary><pre id="last"></pre></details></section>
+<section><h2>Mark a moment</h2><p><small>Labels only. These controls do not switch profiles or calibrate the chair.</small></p>
+<div class="row"><select id="rider" aria-label="Rider"><option>Unassigned</option><option>Empty seat</option><option>Mason</option><option>Parker</option><option>Other</option></select>
+<select id="move" aria-label="Activity"><option>Seated baseline</option><option>Empty baseline</option><option>Calibration</option><option>Forward</option><option>Reverse</option><option>Left</option><option>Right</option><option>Stopping</option><option>Other</option></select></div>
+<textarea id="note" rows="2" placeholder="What did the rider feel? What happened?"></textarea>
+<div class="row"><button id="save">Save marker</button><span id="saved" role="status"></span></div>
+<pre id="history"></pre><small>Practice notes disappear on reset.</small></section>
+<details><summary>Session checklist</summary>
+<p>Mark each rider change and the empty seat. Confirm the active profile independently before calibration. Preserve Mason’s settings before using slot 2. Some settings are shared.</p>
+<p>Record any rejection verbatim. A missing value means unknown. If data stops, reconnect and verify the build, profile and regen again. A regen limit other than 7.5 A needs an explanation from the event log. Flag every would-disarm event for review.</p>
+<p>Save one marker before each attempt and another with feedback afterward. When finished, close this tab and press Control-C in Terminal. The matching CSV and notes stay on disk.</p></details>
+<script>
+const el=id=>document.getElementById(id), button=el('connect'), statusLine=el('state');
+let seen=0,count=0,sensor=0;
+'use strict';
+
+/**
+ * Browser counterpart of src/config/Protocol and Registry.
+ * The firmware defines field IDs, groups, constraints, and values. This module
+ * knows the shared binary types and profile editors used to describe them.
+ * See docs/CONFIGURATION.md before extending any wire identifier or layout.
+ */
+const ConfigWire = (() => {
+  const version = 1;
+  const commands = Object.freeze({hello: 1, group: 2, describe: 3, read: 4, set: 5, save: 6, revert: 7, defaults: 8, preview: 9, profileList: 10, profileRead: 11, profileBegin: 12, profileChunk: 13, profileCommit: 14, profileMove: 15});
+  const types = Object.freeze({f32: 1, f64: 2, i8: 3, u8: 4, i16: 5, u16: 6, i32: 7, u32: 8, i64: 9, u64: 10, boolean: 11, enum: 12, profile: 13});
+  const editors = Object.freeze({signedPower: 1, piecewiseLinear: 2});
+  // Each scalar type maps to its byte width and DataView accessor suffix.
+  // BigInt accessors preserve the full range of 64-bit integer settings.
+  const scalar = {
+    1: [4, 'Float32'], 2: [8, 'Float64'], 3: [1, 'Int8'], 4: [1, 'Uint8'],
+    5: [2, 'Int16'], 6: [2, 'Uint16'], 7: [4, 'Int32'], 8: [4, 'Uint32'],
+    9: [8, 'BigInt64'], 10: [8, 'BigUint64'], 11: [1, 'Uint8'], 12: [1, 'Uint8']
+  };
+  const errors = [
+    '', 'The wheelchair uses a different configuration protocol version.',
+    'The wheelchair rejected the request format.', 'This setting or group is unavailable.',
+    'The wheelchair rejected the value or a combination of settings.',
+    'Configuration rejected: switch the wheelchair to DISARM mode and try again.',
+    'The wheelchair could not save or restore the configuration.',
+    'This schema entry exceeds the protocol limit.'
+  ];
+  const utf8 = new TextDecoder('utf-8', {fatal: true});
+
+  /** Reads one decoded reply body. done() verifies complete consumption. */
+  class Reader {
+    constructor(bytes) {
+      this.bytes = bytes;
+      this.view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+      this.offset = 0;
+    }
+
+    get(type) {
+      const [width, name] = scalar[type];
+      const value = this.view['get' + name](this.offset, true);
+      this.offset += width;
+      if (type === types.boolean && value > 1) throw new Error('Invalid Boolean value in reply.');
+      return type === types.boolean ? Boolean(value) : value;
+    }
+
+    u8() { return this.get(types.u8); }
+    u16() { return this.get(types.u16); }
+
+    text() {
+      const size = this.u8();
+      const end = this.offset + size;
+      if (end > this.bytes.length) throw new Error('Incomplete configuration reply.');
+      const value = utf8.decode(this.bytes.subarray(this.offset, end));
+      this.offset = end;
+      return value;
+    }
+
+    done() {
+      if (this.offset !== this.bytes.length) throw new Error('Unexpected configuration data.');
+    }
+  }
+
+  function crc16(data) {
+    let crc = 0xffff;
+    for (const byte of data) {
+      crc ^= byte << 8;
+      for (let bit = 0; bit < 8; bit++) {
+        crc = ((crc << 1) ^ (crc & 0x8000 ? 0x1021 : 0)) & 0xffff;
+      }
+    }
+    return crc;
+  }
+
+  /** Produces a COBS frame including its trailing zero for PacketSerial. */
+  function encodeFrame(data) {
+    const frame = new Uint8Array(data.length + Math.floor(data.length / 254) + 2);
+    let codeIndex = 0, end = 1;
+    for (const byte of data) {
+      if (byte === 0) {
+        frame[codeIndex] = end - codeIndex;
+        codeIndex = end++;
+      } else {
+        frame[end++] = byte;
+        if (end - codeIndex === 255) {
+          frame[codeIndex] = 255;
+          codeIndex = end++;
+        }
+      }
+    }
+    frame[codeIndex] = end - codeIndex;
+    return frame.subarray(0, end + 1);
+  }
+
+  // BluetoothReceiver strips the surrounding zeros before handing us a frame.
+  function decodeFrame(data) {
+    const result = new Uint8Array(data.length);
+    let index = 0, length = 0;
+    while (index < data.length) {
+      const code = data[index++];
+      const end = index + code - 1;
+      if (code === 0 || end > data.length) return null;
+      while (index < end) {
+        const byte = data[index++];
+        if (byte === 0) return null;
+        result[length++] = byte;
+      }
+      if (code < 255 && index < data.length) result[length++] = 0;
+    }
+    return result.subarray(0, length);
+  }
+
+  // CRC covers the decoded header and body, before COBS encoding.
+  function requestFrame(seq, command, body) {
+    const data = new Uint8Array(6 + body.length);
+    if (data.length > 48) throw new Error('Configuration request exceeds the protocol limit.');
+    data.set([0xc1, version, seq, command]);
+    data.set(body, 4);
+    new DataView(data.buffer).setUint16(data.length - 2, crc16(data.subarray(0, -2)), true);
+    return encodeFrame(data);
+  }
+
+  // Reject damaged packets before interpreting status, metadata, or field values.
+  function responseFrame(frame) {
+    const data = decodeFrame(frame);
+    if (!data || data.length < 8 || data.length > 400 || data[0] !== 0xc2) return null;
+    const view = new DataView(data.buffer, data.byteOffset, data.byteLength);
+    if (crc16(data.subarray(0, -2)) !== view.getUint16(data.length - 2, true)) return null;
+    return {
+      version: data[1], seq: data[2], command: data[3], status: data[4],
+      dirty: Boolean(data[5] & 2),
+      body: new Reader(data.subarray(6, -2))
+    };
+  }
+
+  function idBody(id) {
+    const data = new Uint8Array(2);
+    new DataView(data.buffer).setUint16(0, id, true);
+    return data;
+  }
+
+  function readGroup(reader) {
+    const group = {id: reader.u16(), parent: reader.u16(), advanced: Boolean(reader.u8()), name: reader.text()};
+    reader.done();
+    return group;
+  }
+
+  function readPreview(reader) {
+    const type = reader.u8();
+    const fieldCount = reader.u8();
+    const fieldIds = Array.from({length: fieldCount}, () => reader.u16());
+    const constantCount = reader.u8();
+    const constants = Array.from({length: constantCount}, () => reader.get(types.f32));
+    reader.done();
+    return {type, fieldIds, constants};
+  }
+
+  function readValue(field, reader) {
+    if (field.type !== types.profile) return reader.get(field.type);
+    if (reader.u8() !== field.editor) throw new Error('The profile type changed.');
+    return field.parameters.map(() => reader.get(types.f32));
+  }
+
+  /**
+   * Decodes the common field header followed by metadata for its declared type.
+   * Unsupported types retain their name and description so the UI can explain
+   * that a newer editor is needed while other fields remain available.
+   */
+  function readField(reader) {
+    const field = {
+      id: reader.u16(), group: reader.u16(), type: reader.u8(), restart: Boolean(reader.u8() & 1),
+      name: reader.text(), description: reader.text(), units: reader.text()
+    };
+    if (field.type === types.profile) {
+      field.editor = reader.u8();
+      if (!Object.values(editors).includes(field.editor)) return {...field, unsupported: true};
+      const count = reader.u8();
+      if (count < 2 || count > 8 || count % 2 || (field.editor === editors.signedPower && count !== 2))
+        throw new Error('Invalid profile dimensions.');
+      field.parameters = Array.from({length: count}, () => ({
+        name: reader.text(), default: reader.get(types.f32), min: reader.get(types.f32), max: reader.get(types.f32)
+      }));
+      field.default = field.parameters.map(parameter => parameter.default);
+    } else if (Object.hasOwn(scalar, field.type)) {
+      field.default = reader.get(field.type);
+      if (field.type === types.enum) {
+        const count = reader.u8();
+        field.choices = Array.from({length: count}, () => ({value: reader.u8(), name: reader.text()}));
+      } else if (field.type !== types.boolean) {
+        field.min = reader.get(field.type);
+        field.max = reader.get(field.type);
+      }
+    } else {
+      return {...field, unsupported: true};
+    }
+    field.value = readValue(field, reader);
+    reader.done();
+    return field;
+  }
+
+  // Values use the same typed encoding for updates, replies, and persistence.
+  function setBody(field, value) {
+    const size = field.type === types.profile ? 1 + 4 * value.length : scalar[field.type][0];
+    const data = new Uint8Array(2 + size);
+    const view = new DataView(data.buffer);
+    view.setUint16(0, field.id, true);
+    if (field.type === types.profile) {
+      view.setUint8(2, field.editor);
+      value.forEach((part, index) => view.setFloat32(3 + 4 * index, part, true));
+    } else {
+      view['set' + scalar[field.type][1]](2, value, true);
+    }
+    return data;
+  }
+
+  /**
+   * Owns the configuration side of an existing Web Serial connection.
+   * Only one request may await a reply, matching the firmware's single slot.
+   * bluetooth.js owns the reader and passes configuration frames to receive().
+   */
+  class Link {
+    constructor() {
+      this.port = null;
+      this.writer = null;
+      this.writeTask = Promise.resolve();
+      this.pending = null;
+      this.sequence = 0;
+      this.generation = 0;
+      this.dirty = false;
+    }
+
+    // A new generation invalidates UI work from the previous connection.
+    // Passing null disconnects and rejects any request still awaiting a reply.
+    attach(port) {
+      this.generation++;
+      this.port = port;
+      this.dirty = false;
+      if (this.pending) this.finish(new Error('Bluetooth connection closed.'));
+      if (this.writer) return this.writer.abort().catch(() => {});
+    }
+
+    finish(error, body) {
+      const pending = this.pending;
+      this.pending = null;
+      clearTimeout(pending.timer);
+      if (error) pending.reject(error);
+      else pending.resolve(body);
+    }
+
+    // Sequence and operation matching prevents unrelated replies from completing
+    // the current request. Device errors become rejected promises for the UI.
+    receive(frame) {
+      if (!this.pending) return;
+      const reply = responseFrame(frame);
+      if (!reply || reply.seq !== this.pending.seq || reply.command !== this.pending.command) return;
+      this.dirty = reply.dirty;
+      const status = reply.version === version ? reply.status : 1;
+      const error = status ? new Error(errors[status] || 'The wheelchair rejected the request.') : null;
+      if (error) error.status = status;
+      this.finish(error, reply.body);
+    }
+
+    async request(command, body = new Uint8Array()) {
+      if (!this.port?.writable) throw new Error('Connect the wheelchair over Bluetooth first.');
+      if (this.pending) throw new Error('Another configuration request is in progress.');
+      // Reads are safe to repeat. Never retry mutations: a missing ACK does
+      // not establish whether the wheelchair already applied a write/save.
+      const readOnly = [commands.hello, commands.group, commands.describe,
+        commands.read, commands.preview, commands.profileList, commands.profileRead].includes(command);
+      const maxAttempts = readOnly ? 3 : 1;
+      const timeoutMs = [commands.save, commands.profileCommit, commands.profileMove].includes(command) ? 8000 : 2500;
+      const requestBody = body.slice();
+      // Validate before acquiring the request slot.
+      requestFrame(0, command, requestBody);
+      const port = this.port, generation = this.generation;
+      return new Promise((resolve, reject) => {
+        const pending = {command, resolve, reject, timer: null, seq: null, attempts: 0};
+        this.pending = pending;
+        const sendAttempt = () => {
+          if (this.pending !== pending) return;
+          const seq = this.sequence++ & 0xff;
+          const frame = requestFrame(seq, command, requestBody);
+          pending.seq = seq;
+          pending.attempts++;
+          pending.timer = setTimeout(() => {
+            if (this.pending !== pending || pending.seq !== seq) return;
+            if (pending.attempts < maxAttempts) sendAttempt();
+            else this.finish(new Error(`No configuration reply${readOnly ? ' after 3 attempts' : ''}. Check the connection and wheelchair firmware.`));
+          }, timeoutMs);
+          // Retain the same request slot across retries. Each attempt uses a
+          // fresh sequence so a late reply cannot complete the wrong attempt.
+          this.writeTask = this.writeTask.then(() => {
+            if (this.pending === pending && pending.seq === seq &&
+                this.port === port && this.generation === generation) return this.write(port, frame);
+          }).catch(error => {
+            if (this.pending === pending && pending.seq === seq) this.finish(error);
+          });
+        };
+        sendAttempt();
+      });
+    }
+
+    async write(port, frame) {
+      const writer = port.writable.getWriter();
+      this.writer = writer;
+      try {
+        await writer.write(frame);
+      } finally {
+        writer.releaseLock();
+        if (this.writer === writer) this.writer = null;
+      }
+    }
+  }
+
+  return {commands, types, editors, Reader, Link, crc16, encodeFrame, decodeFrame, requestFrame,
+          responseFrame, idBody, readGroup, readPreview, readField, readValue, setBody};
+})();
+class BluetoothReceiver {
+  constructor(onLine, onFrame, validFrame = () => true) {
+    this.onLine = onLine;
+    this.onFrame = onFrame;
+    this.validFrame = validFrame;
+    this.decoder = new TextDecoder();
+    this.line = [];
+    this.frame = null;
+  }
+
+  push(bytes) {
+    for (const byte of bytes) {
+      if (byte === 0) {
+        if (this.frame === null) {
+          this.line = [];
+          this.frame = [];
+        } else {
+          const candidate = Uint8Array.from(this.frame);
+          if (candidate.length && candidate.length <= 402 && this.validFrame(candidate)) {
+            this.onFrame(candidate);
+            this.frame = null;
+          } else {
+            // A delimiter may be the opening boundary of the next packet if
+            // the previous boundary was lost. Keep searching at every zero
+            // until a complete checksum-validated response restores alignment.
+            this.frame = [];
+          }
+        }
+      } else if (this.frame !== null) {
+        if (this.frame.length <= 402) this.frame.push(byte);
+      } else if (byte === 10) {
+        if (this.line.length <= 4096) this.onLine(this.decoder.decode(Uint8Array.from(this.line)).replace(/\r$/, ''));
+        this.line = [];
+      } else if (this.line.length <= 4096) {
+        this.line.push(byte);
+      }
+    }
+  }
+}
+
+
+// Observe only. Absolute plate coordinates work before a neutral calibration.
+const poses=['Empty seat','Mason seated','Parker seated','Forward','Reverse','Left','Right'];
+const corners=['Front left','Back left','Back right','Front right'];
+let checks=[],recording=null;
+function clearChecks(){
+ el('exportCheck').disabled=true;recording=null;checks=[];el('pose').selectedIndex=0;
+ el('comparison').textContent=el('advice').textContent='';
+ el('collect').textContent='Measure for 3 seconds';el('pose').disabled=false;
+}
+function cancelCheck(message){
+ recording=null;el('pose').disabled=false;el('collect').textContent='Measure for 3 seconds';
+ el('advice').textContent=message;
+}
+function baselineLine(line){
+ if(!recording)return;
+ if(mode!=='DISARM'||epoch!==recording.epoch||Date.now()-modeAt>1200){
+  cancelCheck('Interrupted. Confirm DISARM and repeat this measurement.');return;
+ }
+ const p=line.split(/ +/);
+ if(p[0]!=='DBG')return;
+ if(p[1]==='R'&&p.length===7&&p.slice(3).every(s=>/^\d+$/.test(s)))recording.raw.push(p.slice(3).map(Number));
+ if(p[1]==='COP'&&p.length===8&&p.slice(3,5).every(s=>Number.isFinite(Number(s))))recording.xy.push(p.slice(3,5).map(Number));
+}
+function median(rows){
+ return rows[0].map((_,i)=>{
+  const a=rows.map(r=>r[i]).sort((x,y)=>x-y);
+  return (a[Math.floor((a.length-1)/2)]+a[Math.floor(a.length/2)])/2;
+ });
+}
+function comparePose(i,item,neutral){
+ if(i===0)return 'Empty reference captured. These are sensor counts, not body weight.';
+ const flags=item.raw.flatMap((n,j)=>n<382?[corners[j]+' below 382']:[]);
+ if(flags.length)return flags.join(', ')+'. Inspect seat contact, preload and wiring. This sample is not a firmware calibration result.';
+ if(!item.xy)return 'No usable pressure position. Check seat contact and sensor data.';
+ if(i<3)return 'Seated reading captured. Compare the four corners with the empty seat.';
+ if(!neutral?.xy)return 'Capture Parker seated at rest before comparing leans.';
+ const x=item.xy[0]-neutral.xy[0],y=item.xy[1]-neutral.xy[1];
+ const travel=[y,-y,-x,x],along=travel[i-3],cross=Math.abs(i<5?x:y);
+ const detail=' · '+along.toFixed(2)+' in toward '+poses[i].toLowerCase()+' · '+cross.toFixed(2)+' in across';
+ return (along<0?'Opposite direction recorded. Repeat before changing reach.':along===0?'No travel on the requested axis.':cross>along?'More movement across than along the requested axis.':'Movement registered in the requested direction.')+detail;
+}
+async function finishCheck(item){
+ if(recording!==item)return;
+ if(item.epoch!==epoch||!corner||Date.now()-sensorAt>3500||mode!=='DISARM'||Date.now()-modeAt>1200||item.raw.length<10)
+  return cancelCheck('Not enough fresh DISARM data. Repeat this measurement.');
+ const i=item.index;
+ const result={pose:poses[i],raw:median(item.raw),xy:item.xy.length>=10?median(item.xy):null,
+               count:item.raw.length,profile:slot,time:new Date().toISOString(),build:el('stamp').textContent};
+ if(i===0)checks=[];
+ if(i===2)checks.length=3;
+ checks[i]=result;el('exportCheck').disabled=false;
+ result.finding=comparePose(i,result,checks[2]);
+ el('comparison').textContent=['Median counts    FL    BL    BR    FR',...checks.filter(Boolean).map(r=>
+  r.pose.padEnd(15)+r.raw.map(n=>String(Math.round(n)).padStart(6)).join('')+'  '+(poses.indexOf(r.pose)>2?r.finding:''))].join('\n');
+ cancelCheck(result.finding);
+ if(i<6&&(!i||result.xy)&&!result.finding.includes('below 382'))el('pose').selectedIndex=i+1;
+ try{
+  const response=await mockFetch('/marker',{method:'POST',headers:{'X-Lean':'TOKEN'},body:JSON.stringify({baseline:result})});
+  if(!response.ok)throw Error();
+ }catch{el('advice').textContent+=' Local save failed. Keep this tab open.'}
+}
+el('collect').onclick=()=>{
+ if(recording)return cancelCheck('Measurement cancelled.');
+ if(mode!=='DISARM'||Date.now()-modeAt>1200||!corner||Date.now()-sensorAt>3500)
+  return cancelCheck('Waiting for live DISARM and corner sensor readings.');
+ const index=el('pose').selectedIndex;
+ if(index>2&&(!checks[2]?.xy||checks[2].profile!==slot||checks[2].build!==el('stamp').textContent||checks[2].raw.some(n=>n<382)))return cancelCheck('Measure Parker seated at rest first.');
+ const item=recording={index,epoch,raw:[],xy:[]};
+ el('pose').disabled=true;el('collect').textContent='Cancel measurement';
+ el('advice').textContent='Measuring '+poses[index]+'…';
+ setTimeout(()=>finishCheck(item),3000);
+};
+
+el('exportCheck').onclick=()=>{
+ const lines=checks.filter(Boolean).map(r=>[
+  r.time,r.build,r.profile,r.pose,...r.raw,...(r.xy||['','']),r.count,'"'+r.finding.replaceAll('"','""')+'"'
+ ].join(','));
+ const csv='time,build,profile,pose,front_left,back_left,back_right,front_right,x_inches,y_inches,samples,finding\n'+lines.join('\n');
+ const a=document.createElement('a');
+ a.href=URL.createObjectURL(new Blob([csv],{type:'text/csv'}));
+ a.download='LEAN-seat-'+el('stamp').textContent+'-'+Date.now()+'.csv';
+ a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000);
+};
+
+// Profile-specific reach only. Tuning and drive constants shared by riders are excluded.
+const wire=new ConfigWire.Link(), cmd=ConfigWire.commands;
+const directions=['Forward','Reverse','Left','Right'];
+let sourceStable=false,ioAt=0,pending=0,stable=false;
+let mode='',modeAt=0,slot=0,epoch=0,busy=false,values=null,undo=null,proposal=null;
+let sensorAt=0,calibrated=false,failed=false,saveEvent='',lastTick=-1,corner=false;
+let trace=[],previous=null;
+let peaks=[0,0,0,0], samples=0, capturing=false;
+function invalidate(){
+ ioAt=0;stable=false;pending=0;epoch++; slot=0; mode=''; modeAt=0; values=undo=proposal=null;
+ sensorAt=0; calibrated=corner=false; lastTick=-1; saveEvent='';
+ el('slot').textContent='—';el('values').textContent='';el('plan').textContent='';
+ capturing=false;trace=[];samples=0;previous=null;el('summary').textContent='';stopSample();refresh();
+}
+function observe(line){
+ const parts=line.trim().split(',');
+ if(parts.length===19 && /^\d+$/.test(parts[0]) && /^(LEAN|REMOTE|ASSIST|DISARM)$/.test(parts[18])){
+  const tick=Number(parts[0]);
+  if(tick<lastTick)invalidate();
+  if(capturing&&parts[18]==='LEAN')trace.push(parts.slice(0,18).map(Number));
+  lastTick=tick;mode=parts[18];modeAt=Date.now();
+ }
+ const io=line.match(/^DBG IO .* prof=(\d+)\/\d+\/(.) btn=\d+ pend=(\d+) act=(\d+) sel=(\w+) cur=(\w+)/);
+ if(io){
+  if(slot!==Number(io[4]))invalidate();
+  slot=Number(io[4]);pending=Number(io[3]);ioAt=Date.now();
+  sourceStable=io[1]==='1' && io[2]==='S' && !pending && io[5]==='DISARM' && io[6]==='DISARM';
+  stable=io[1]==='2' && io[2]==='S' && !pending && io[5]==='DISARM' && io[6]==='DISARM';
+  el('slot').textContent=slot||'None';
+ }
+ const profile=line.match(/^DBG EVT \d+ profile slot=(\d+)$/);
+ if(profile){invalidate();slot=Number(profile[1]);el('slot').textContent=slot}
+ if(/Profile \d+ unavailable/.test(line))invalidate();
+ if(/^DBG EVT \d+ settings-saved /.test(line))saveEvent=line;
+ if(/Calibration rejected|would-disarm|DBG VFAULT .*code=[1-9]/.test(line)){failed=true;proposal=null}
+ if(line.startsWith('DBG SENSORS ')){
+  sensorAt=Date.now();calibrated=line.includes(' calibrated=1 ');corner=/layout=corner/i.test(line);
+  if(line.includes(' railed=1'))failed=true;
+ }
+ if(capturing && line.startsWith('DBG COP ')){
+  const [, , , , ,dx,dy]=line.split(/ +/).map(Number);
+  if(Number.isFinite(dx)&&Number.isFinite(dy)){
+   [dy,-dy,-dx,dx].forEach((v,i)=>peaks[i]=Math.max(peaks[i],v));samples++;
+  }
+ }
+}
+function stopSample(){
+ capturing=false;el('sample').textContent='Start one attempt';
+ el('peaks').textContent=samples? samples+' readings · peak travel from neutral in inches · '+directions.map((d,i)=>d+' '+peaks[i].toFixed(2)).join(' / '):'No measured travel yet';
+}
+el('sample').onclick=()=>{
+ if(capturing){
+  stopSample();
+  const peak=(...indices)=>trace.reduce((best,row)=>indices.reduce((v,i)=>Number.isFinite(row[i])?Math.max(v,Math.abs(row[i])):v,best),-1);
+  const stages=[peak(7,8),peak(9,10),peak(11,12),peak(14,15)];
+  const [ask,target,sent,wheel]=stages;
+  const summary=!trace.length?'No LEAN drive samples. Check mode and calibration.':
+   stages.includes(-1)?'Some drive feedback was missing. Check the link before diagnosing.':
+   !ask?'No drive request registered. Check the calibrated indicator and seat travel.':
+   !target?'The chair saw a request but produced no wheel target. Check the log before changing reach.':
+   !sent?'Wheel targets appeared without a smoothed command. Review the drive log.':
+   !wheel?'Wheel commands appeared without measured movement. Check wheel feedback and hardware.':
+   'The drive requested movement and wheel motion was reported.';
+  const detail=trace.length?' Peak absolute values · request '+(ask<0?'?':ask.toFixed(2))+' · target / smoothed / actual RPM '+stages.slice(1).map(v=>v<0?'?':v.toFixed(1)).join(' / '):'';
+  const current=el('direction').value+' · '+summary+detail;
+  el('summary').textContent=current+(previous?'\nPrevious · '+previous:'');previous=current;return;
+ }
+ trace=[];
+ samples=0;peaks.fill(0);capturing=true;el('sample').textContent='Finish attempt';el('peaks').textContent='Collecting seat movement…';
+};
+function block(){
+ if(!wire.port || Date.now()-modeAt>1200)return 'Waiting for current drive mode';
+ if(mode!=='DISARM')return 'Switch to DISARM to make changes';
+ if(Date.now()-ioAt>2400)return 'Waiting for live profile confirmation';
+ if(pending)return 'Profile '+pending+' pending · active profile '+slot;
+ if(!stable)return 'Check profile knob 2 and DISARM';
+ if(slot!==2)return 'Waiting for a confirmed switch to profile 2';
+ if(failed)return 'Check the recorded fault or calibration rejection before tuning. Resolve it and reconnect.';
+ if(Date.now()-sensorAt>3500 || !corner)return 'Waiting for fresh corner sensor data';
+ return '';
+}
+function refresh(){
+ el('mode').textContent=(Date.now()-modeAt<1200?mode:'Unknown')+' · '+(block()||'Profile 2 confirmed');
+ el('inspect').disabled=busy||!wire.port;
+ el('copy').disabled=busy||!sourceStable||slot!==1||Date.now()-ioAt>2400||mode!=='DISARM';
+ el('direction').disabled=el('feel').disabled=busy;
+ el('read').disabled=busy||!wire.port;
+ el('apply').disabled=busy||!!block()||!proposal;
+ el('undo').disabled=busy||!!block()||!undo||!values||values[undo.i]!==undo.from;
+}
+setInterval(refresh,250);
+const field=i=>({id:92+i,type:ConfigWire.types.f32});
+async function readOne(i){
+ const reply=await wire.request(cmd.read,ConfigWire.idBody(92+i));
+ const n=ConfigWire.readValue(field(i),reply);reply.done();
+ if(!Number.isFinite(n)||n<Math.fround(1.2)||n>6)throw Error('Unexpected reach. Check firmware.');
+ return n;
+}
+async function snapshot(){
+ const a=[];
+ for(let i=0;i<4;i++)a.push(await readOne(i));
+ return a;
+}
+function show(a){
+ values=a;
+ el('values').textContent=directions.map((d,i)=>d+' '+a[i].toFixed(2)+'″').join('  ·  ');
+}
+function suggest(){
+ proposal=null;
+ const i=el('direction').selectedIndex,feel=el('feel').value;
+ let text={
+ none:'Check calibration and all four raw sensors first. Reach cannot fix a rejected calibration or a missing signal.',
+ wrong:'Compare forward and reverse travel during a single backward lean. If forward travel dominates, check seat loading and backrest contact before changing reach.',
+ stop:'Stopping lurch can involve braking compensation or body movement. Reach changes the whole direction. Keep it unchanged and save this attempt for review.',
+ pivot:'Turn exit and overshoot involve wheel braking and turn control. Save the attempt for firmware review. Do not compensate by changing reach.',
+ }[feel];
+ if(!text && !values)text='Read the four reaches first.';
+ if(!text){
+  const from=values[i],sign=feel==='hard'?-1:1;
+  const to=Math.fround(Math.round((from+sign*.1)*100)/100);
+  if(to<Math.fround(1.2)||to>6)text='At the allowed limit. No further step in this direction.';
+  else{
+   proposal={i,from,to};
+   text=directions[i]+' · '+from.toFixed(2)+' → '+to.toFixed(2)+' inches. '+(sign<0?'Less lean will request the same response.':'More lean will be needed for the same response.')+' Repeat the same movement and ask Parker if it felt easier to control.';
+  }
+ }
+ el('plan').textContent=text;refresh();
+}
+el('direction').onchange=el('feel').onchange=suggest;
+el('undo').onclick=()=>{
+ if(!undo)return;
+ proposal=undo;el('plan').textContent='Restore '+directions[undo.i]+' to '+undo.to.toFixed(2)+' inches. Confirm below.';refresh();
+};
+function guard(e){
+ if(e!==epoch||block())throw Error(block()||'Profile changed. Read again.');
+}
+async function run(write){
+ if(busy)return;
+ const e=epoch,p=proposal, msg=el('result');
+ busy=true;refresh();
+ try{
+  msg.textContent='Reading current values…';
+  const a=await snapshot();
+  if(e!==epoch)throw Error('Profile changed. Read again.');
+  if(!write){show(a);suggest();msg.textContent='Read from simulator. Check the profile above.';return}
+  guard(e);
+  if(!p||proposal!==p||!values||a.some((v,j)=>v!==values[j]))throw Error('Settings changed. Read again.');
+  const {i,from,to}=p;
+  undo={i,from:to,to:from};
+  saveEvent='';proposal=null;
+  msg.textContent='Applying one change. Stay in DISARM until verified.';
+  const reply=await wire.request(cmd.set,ConfigWire.setBody(field(i),to));
+  const ack=ConfigWire.readValue(field(i),reply);reply.done();
+  if(ack!==to)throw Error('Unexpected acknowledgement.');
+  const end=Date.now()+6500;
+  while(!saveEvent && Date.now()<end){await new Promise(r=>setTimeout(r,100));guard(e)}
+  const after=await snapshot();guard(e);
+  if(after.some((v,j)=>v!==(j===i?to:a[j])))throw Error('Read-back mismatch.');
+  show(after);
+  if(!/why=settings-changed profile=2 profileOk=1 mainOk=1 /.test(saveEvent))throw Error('Profile save not confirmed.');
+  msg.textContent=directions[i]+' verified and saved to profile 2. Repeat the attempt or restore the previous value.';
+  el('plan').textContent='';
+ }catch(err){
+  values=proposal=null;el('values').textContent='';el('plan').textContent='';
+  msg.textContent=err.message+(write?' Change unverified. It may have applied. Read again before proceeding.':'');
+ }finally{busy=false;refresh()}
+}
+el('read').onclick=()=>run(false);
+el('apply').onclick=()=>run(true);
+suggest();
+
+let backup=null;
+async function names(){
+ const r=await wire.request(cmd.profileList);
+ if(r.u8()!==7)throw Error('Unknown profile format.');
+ const list=Array.from({length:7},()=>{
+  if(!r.u8())return null;
+  const name=new TextDecoder().decode(r.bytes.slice(r.offset,r.offset+24)).split('\0')[0];
+  r.offset+=24;return name||'Unnamed';
+ });
+ r.done();return list;
+}
+async function stored(index){
+ let bytes=[],total;
+ do{
+  const n=bytes.length;
+  const r=await wire.request(cmd.profileRead,Uint8Array.of(index,n&255,n>>8));
+  const size=r.u16(),chunk=r.bytes.slice(r.offset);
+  if(!size||size>415||(n&&size!==total)||!chunk.length||n+chunk.length>size)throw Error('Incomplete profile.');
+  total=size;bytes.push(...chunk);
+ }while(bytes.length<total);
+ return bytes;
+}
+async function setup(copy){
+ if(busy)return;
+ busy=true;refresh();
+ const msg=el('profiles'),e=epoch;
+ el('copy').hidden=true;
+ try{
+  msg.textContent='Checking saved profiles…';
+  const list=await names();
+  if(list[0]===null)throw Error('Slot 1 has no stored profile.');
+  const bytes=await stored(0);
+  if(!copy){
+   const response=await mockFetch('/marker',{method:'POST',headers:{'X-Lean':'TOKEN'},body:JSON.stringify({profile:1,name:list[0],bytes})});
+   if(!response.ok)throw Error('Could not save the backup.');
+   backup=bytes;
+   msg.textContent='Saved a local backup of 1 · '+list[0]+'. '+(list[1]===null?'Slot 2 is empty.':'Slot 2 contains '+list[1]+'. Verify who owns it before tuning.');
+   el('copy').hidden=list[1]!==null;return;
+  }
+  if(list[1]!==null||!backup||String(backup)!==String(bytes))throw Error('Profiles changed. Inspect again.');
+  const check=()=>{
+   if(e!==epoch||slot!==1||pending||mode!=='DISARM'||Date.now()-modeAt>1200||Date.now()-ioAt>2400||!sourceStable)
+    throw Error('Keep profile 1 selected in DISARM and check the link.');
+  };
+  check();
+  const begin=new Uint8Array(27);
+  begin.set([1,bytes.length&255,bytes.length>>8]);begin.set(new TextEncoder().encode('Parker'),3);
+  (await wire.request(cmd.profileBegin,begin)).done();
+  for(let i=0;i<bytes.length;i+=40){
+   check();(await wire.request(cmd.profileChunk,Uint8Array.of(i&255,i>>8,...bytes.slice(i,i+40)))).done();
+  }
+  check();(await wire.request(cmd.profileCommit)).done();
+  if(String(await stored(1))!==String(bytes)||(await names())[1]!=='Parker')throw Error('Copy not verified.');
+  msg.textContent='Parker’s copy verified. Now select profile 2 with the knob.';
+ }catch(err){msg.textContent=err.message+(copy?' Inspect saved profiles before retrying.':'')}
+ finally{busy=false;refresh()}
+}
+el('inspect').onclick=()=>setup(false);
+el('copy').onclick=()=>setup(true);
+
+function reset(){
+ invalidate();
+ seen=sensor=0;
+ for(const id of ['stamp','slot','lim','cal','raw']) el(id).textContent='—';
+ el('age').textContent='Waiting for a sensor report';
+}
+function report(lines){
+ for(const line of lines.split(/\r?\n/)){
+  observe(line);baselineLine(line);
+  let m;
+  if((m=line.match(/DBG BOOT stamp=(\w+)/))){
+   if(el('stamp').textContent!=='—' && el('stamp').textContent!==m[1]) reset();
+   el('stamp').textContent=m[1];
+  }
+  if((m=line.match(/DBG EVT \d+ profile slot=(\d+)/))) el('slot').textContent=m[1];
+  if((m=line.match(/DBG BATT .*?lim=([\d.]+)/))) el('lim').textContent=m[1]+' A'+(Number(m[1])===7.5?'':' · Check log');
+  if((m=line.match(/DBG SENSORS raw=([\d/-]+).*? calibrated=([01])/))){
+   sensor=Date.now();el('raw').textContent=m[1].split('/').join('  /  ');el('cal').textContent=m[2]==='1'?'Yes':'No';
+  }
+  if(/rejected|refused|unavailable|would-disarm|fallback|DBG VFAULT/i.test(line))
+   el('events').textContent=(new Date().toLocaleTimeString()+' '+line+'\n'+el('events').textContent).slice(0,1800);
+ }
+}
+setInterval(()=>{
+ if(seen && Date.now()-seen>3000){statusLine.textContent='No recent data · Check connection';reset()}
+ if(sensor) el('age').textContent='Sensor report '+Math.floor((Date.now()-sensor)/1000)+' s ago';
+},500);
+el('save').onclick=async()=>{
+ const note=el('note'), saved=el('saved');
+ const marker={rider:el('rider').value,activity:el('move').value,note:note.value,link:statusLine.textContent};
+ el('save').disabled=true;
+ try{
+  const response=await mockFetch('/marker',{method:'POST',headers:{'X-Lean':'TOKEN'},body:JSON.stringify(marker)});
+  if(!response.ok)throw Error();
+  const time=await response.text();
+  saved.textContent='Saved '+time;
+  el('history').textContent=time+' · '+marker.rider+' · '+marker.activity+' · '+marker.note+'\n'+el('history').textContent;
+  if(note.value===marker.note)note.value='';
+ }catch{saved.textContent='Not saved. Check Terminal and retry.'}
+ finally{el('save').disabled=false}
+};
+// No serial connection. All state belongs to this page.
+let chair, tick=0, profile, occupied, pendingBytes=[], before;
+const base=[1.8,1.6,2,2].map(Math.fround);
+const mockFetch=async()=>({ok:true,text:async()=>new Date().toLocaleTimeString()});
+wire.port={};
+wire.request=async(c,b)=>{
+ const reader=bytes=>new ConfigWire.Reader(Uint8Array.from(bytes));
+ if(c===cmd.profileList){
+  let bytes=[7];
+  for(const name of ['Mason',occupied?'Parker':'']){
+   bytes.push(name?1:0);
+   if(name)bytes.push(...new TextEncoder().encode(name),...Array(24-name.length).fill(0));
+  }
+  return reader([...bytes,0,0,0,0,0]);
+ }
+ if(c===cmd.profileRead)return reader([4,0,1,2,3,4]);
+ if(c===cmd.profileBegin){pendingBytes=[];return reader([])}
+ if(c===cmd.profileChunk){pendingBytes.push(...b.slice(2));return reader([])}
+ if(c===cmd.profileCommit){
+  occupied=true;el('switch').hidden=false;return reader([]);
+ }
+ const v=new DataView(b.buffer),i=v.getUint16(0,true)-92;
+ if(c===cmd.set){
+  chair[i]=v.getFloat32(2,true);
+  observe('DBG EVT 123 settings-saved why=settings-changed profile=2 profileOk=1 mainOk=1 bytes=408');
+ }
+ return {get(){return chair[i]},done(){}};
+};
+function pulse(){
+ const pose=recording?.index??-1;
+ const i=pose>=3?pose-3:el('direction').selectedIndex;
+ const d=pose>=3?[1.5,0.85,1.1,1.45][i]:capturing?1.3*Math.abs(Math.sin((tick+2)*.28)):0;
+ const dx=i===2?-d:i===3?d:0,dy=i===0?d:i===1?-d:0;
+ const ask=Math.pow(Math.min(1,d/chair[i]),2),rpm=ask*65;
+ const row=[++tick,440,530,550,434,0,0,i<2?ask:0,i>=2?ask:0,rpm,rpm,rpm*.9,rpm*.9,0,rpm*.8,rpm*.8,0,0,capturing?'LEAN':'DISARM'];
+ const raw=pose===0?[391,406,427,400]:pose===1?[670,803,840,630]:[550+dy*50-dx*40,765-dy*50-dx*40,780-dy*50+dx*40,530+dy*50+dx*40].map(Math.round);
+ const lines=['DBG R '+tick+' '+raw.join(' '),row.join(','),'DBG IO spd=1/123/S prof='+profile+'/100/S btn=0000 pend=0 act='+profile+' sel=DISARM cur=DISARM',
+ 'DBG SENSORS raw='+raw.join('/')+' calibrated=1 calActive=0 railed=0 layout=CORNER',
+ 'DBG COP 123 '+dx+' '+dy+' '+dx.toFixed(2)+' '+dy.toFixed(2)+' 999','DBG BATT 1 lim=7.5 rbL=7.5','DBG BOOT stamp=DEMO'].join('\n');
+ report(lines);el('last').textContent=lines;refresh();
+}
+function startPractice(n){
+ clearChecks();reset();profile=n;occupied=n===2;chair=base.slice();failed=false;
+ for(const id of ['summary','history','profiles','saved','result','note','events']){el(id).textContent=''}
+ el('note').value='';el('switch').hidden=el('copy').hidden=true;
+ el('feel').value='hard';el('direction').selectedIndex=0;
+ pulse();pulse();run(false);
+}
+button.onclick=()=>startPractice(2);
+el('setupDemo').onclick=()=>startPractice(1);
+el('switch').onclick=()=>{profile=2;el('switch').hidden=true;pulse();pulse();run(false)};
+startPractice(2);setInterval(pulse,150);
+</script>

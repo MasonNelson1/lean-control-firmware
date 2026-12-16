@@ -1,0 +1,128 @@
+<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>LEAN · Parker’s tuning session</title>
+<style>
+*{box-sizing:border-box}body{margin:32px auto;padding:0 20px;max-width:960px;background:#101e26;color:#edf6f5;font:17px/1.5 system-ui}
+header,.row{display:flex;gap:12px;align-items:center;flex-wrap:wrap}header{justify-content:space-between}
+h1,h2,p{margin:6px 0}h1{font-size:30px}h2{font-size:18px}small,label,summary{color:#b4cdcf}
+section{background:#1b303b;border:1px solid #304753;padding:18px;border-radius:16px;margin:14px 0}
+button,select,textarea{font:inherit;padding:10px 14px;border:0;border-radius:9px}button{background:#8de6c6;color:#10232b;font-weight:650;cursor:pointer}
+button:disabled{opacity:.45;cursor:default}#result,#mode{color:#ffce86}select{max-width:100%}textarea,select{background:#101e26;color:white;border:1px solid #48616d}textarea{width:100%;margin:12px 0}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:10px;margin:14px 0}
+b{display:block;font-size:23px;font-variant-numeric:tabular-nums}pre{white-space:pre-wrap;overflow-wrap:anywhere;font:14px/1.5 monospace;max-height:220px;overflow:auto}
+#events,#state{color:#ffce86}#saved{color:#91efcf}summary{cursor:pointer}
+</style>
+<header><div><small>LEAN / OFFLINE • GUIDED TUNING</small><h1>Parker’s tuning session</h1></div><button id="connect">Connect receiver</button></header>
+<p id="state">Disconnected · Notes available</p>
+<small>Choose LEANReciever in Chrome. Use one connection only. Keep this tab and Terminal open.</small>
+<section><h2>1 · Check the chair</h2>
+<p id="mode"></p>
+<button id="inspect">Check slots &amp; back up profile 1</button>
+<p id="profiles"></p><button hidden id="copy">Copy saved profile 1 to empty slot 2 as Parker</button>
+<details><summary>How to select Parker’s profile</summary>
+<p>Use only after confirming slot 2 is available for Parker. Inspect slots first. Copy only if slot 1 is Mason’s and slot 2 is empty. Shared tuning is outside the saved profile.</p>
+<p>With the rider seated in DISARM, turn the profile knob from 1 to 2. Wait for it to settle. Only when the screen says Profile 2 pending and the profile LED is solid, hold LEAN for two seconds and release. Check for profile 2 above. If unavailable, stop and inspect the stored profiles. Do not press LEAN again to retry.</p>
+</details>
+<button id="read">Read reaches</button><p id="values"></p>
+</section>
+<section><h2>2 · What did Parker feel?</h2>
+<div class="row"><select id="direction" aria-label="Direction"><option>Forward</option><option>Reverse</option><option>Left</option><option>Right</option></select>
+<select id="feel" aria-label="Complaint"><option value="none">No response or calibration failed</option>
+<option value="hard">Works, but needs too much lean</option><option value="touchy">Too much response for a small lean</option>
+<option value="wrong">Leaning back reads forward</option><option value="stop">Lurch when stopping</option><option value="pivot">Overshoots a turn</option></select></div>
+<p id="plan"></p><div class="row"><button disabled id="apply">Confirm &amp; save one change</button><button disabled id="undo">Review undo</button></div>
+<p id="result" role="status"></p><small>One 0.10 inch step based on your selection. Changes persist and can clear a calibrated reach. Keep the knob fixed and stay in DISARM until verified.</small>
+</section>
+<section><h2>3 · Compare one movement</h2><button id="sample">Start one attempt</button><p id="peaks"></p><pre id="summary"></pre><small>Start from neutral. Measure one direction, then finish. These are seat pressure offsets, not wheel travel.</small></section>
+<section><h2>Last reported values</h2>
+<div class="grid">
+<label>Build<b id="stamp">—</b></label><label>Active profile<b id="slot">—</b></label>
+<label>Regen per side<b id="lim">—</b></label><label>Calibrated<b id="cal">—</b></label>
+</div>
+<small>Raw readings in firmware order · F / B / L / R</small><b id="raw">—</b>
+<small id="age">Waiting for a sensor report</small>
+<pre id="events"></pre>
+<details><summary>Recent telemetry</summary><pre id="last"></pre></details></section>
+<section><h2>Mark a moment</h2><p><small>Labels only. These controls do not switch profiles or calibrate the chair.</small></p>
+<div class="row"><select id="rider" aria-label="Rider"><option>Unassigned</option><option>Empty seat</option><option>Mason</option><option>Parker</option><option>Other</option></select>
+<select id="move" aria-label="Activity"><option>Seated baseline</option><option>Empty baseline</option><option>Calibration</option><option>Forward</option><option>Reverse</option><option>Left</option><option>Right</option><option>Stopping</option><option>Other</option></select></div>
+<textarea id="note" rows="2" placeholder="What did the rider feel? What happened?"></textarea>
+<div class="row"><button id="save">Save marker</button><span id="saved" role="status"></span></div>
+<pre id="history"></pre><small>Saved on this Mac in wheelchair-firmware/logs/live/ · SESSIONFILE</small></section>
+<details><summary>Session checklist</summary>
+<p>Mark each rider change and the empty seat. Confirm the active profile independently before calibration. Preserve Mason’s settings before using slot 2. Some settings are shared.</p>
+<p>Record any rejection verbatim. A missing value means unknown. If data stops, reconnect and verify the build, profile and regen again. A regen limit other than 7.5 A needs an explanation from the event log. Flag every would-disarm event for review.</p>
+<p>Save one marker before each attempt and another with feedback afterward. When finished, close this tab and press Control-C in Terminal. The matching CSV and notes stay on disk.</p></details>
+<script>
+const el=id=>document.getElementById(id), button=el('connect'), statusLine=el('state');
+let seen=0,count=0,sensor=0;
+/*WIRE*/
+/*TUNE*/
+function reset(){
+ invalidate();
+ seen=sensor=0;
+ for(const id of ['stamp','slot','lim','cal','raw']) el(id).textContent='—';
+ el('age').textContent='Waiting for a sensor report';
+}
+function report(lines){
+ for(const line of lines.split(/\r?\n/)){
+  observe(line);
+  let m;
+  if((m=line.match(/DBG BOOT stamp=(\w+)/))){
+   if(el('stamp').textContent!=='—' && el('stamp').textContent!==m[1]) reset();
+   el('stamp').textContent=m[1];
+  }
+  if((m=line.match(/DBG EVT \d+ profile slot=(\d+)/))) el('slot').textContent=m[1];
+  if((m=line.match(/DBG BATT .*?lim=([\d.]+)/))) el('lim').textContent=m[1]+' A'+(Number(m[1])===7.5?'':' · Check log');
+  if((m=line.match(/DBG SENSORS raw=([\d/-]+).*? calibrated=([01])/))){
+   sensor=Date.now();el('raw').textContent=m[1].split('/').join('  /  ');el('cal').textContent=m[2]==='1'?'Yes':'No';
+  }
+  if(/rejected|refused|unavailable|would-disarm|fallback|DBG VFAULT/i.test(line))
+   el('events').textContent=(new Date().toLocaleTimeString()+' '+line+'\n'+el('events').textContent).slice(0,1800);
+ }
+}
+setInterval(()=>{
+ if(seen && Date.now()-seen>3000){statusLine.textContent='No recent data · Check connection';reset()}
+ if(sensor) el('age').textContent='Sensor report '+Math.floor((Date.now()-sensor)/1000)+' s ago';
+},500);
+el('save').onclick=async()=>{
+ const note=el('note'), saved=el('saved');
+ const marker={rider:el('rider').value,activity:el('move').value,note:note.value,link:statusLine.textContent};
+ el('save').disabled=true;
+ try{
+  const response=await fetch('/marker',{method:'POST',headers:{'X-Lean':'TOKEN'},body:JSON.stringify(marker)});
+  if(!response.ok)throw Error();
+  const time=await response.text();
+  saved.textContent='Saved '+time;
+  el('history').textContent=time+' · '+marker.rider+' · '+marker.activity+' · '+marker.note+'\n'+el('history').textContent;
+  if(note.value===marker.note)note.value='';
+ }catch{saved.textContent='Not saved. Check Terminal and retry.'}
+ finally{el('save').disabled=false}
+};
+button.onclick=async()=>{
+ button.disabled=true;
+ let port,reader;
+ try{
+  port=await navigator.serial.requestPort();
+  await port.open({baudRate:115200,bufferSize:65536});
+  reader=port.readable.getReader();
+  statusLine.textContent='Waiting for telemetry';
+  failed=false;wire.attach(port);
+  let lines='';
+  const receiver=new BluetoothReceiver(line=>{lines+=line+'\n'},frame=>wire.receive(frame),frame=>!!ConfigWire.responseFrame(frame));
+  while(true){
+   const {value,done}=await reader.read();
+   if(done) break;
+   lines='';receiver.push(value);
+   if(!lines) continue;
+   report(lines);
+   const response=await fetch('/capture',{method:'POST',headers:{'X-Lean':'TOKEN'},body:lines});
+   if(!response.ok) throw Error('Log write failed');
+   const n=Number(await response.text());
+   if(n){count+=n;seen=Date.now();statusLine.textContent='Receiving · '+count+' lines saved';
+    document.querySelector('#last').textContent=lines.trim().slice(-800)}
+  }
+  statusLine.textContent='Disconnected';
+ }catch(e){statusLine.textContent=e.message}
+ finally{wire.attach(null);reset();if(reader)reader.releaseLock();if(port?.readable)await port.close().catch(()=>{});button.disabled=false}
+};
+</script>

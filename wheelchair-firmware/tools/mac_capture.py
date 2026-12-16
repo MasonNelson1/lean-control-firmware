@@ -1,52 +1,24 @@
-"""Read-only Chrome Web Serial fallback for paired HC-06 without a macOS cu port."""
+"""Offline guided reach tuning and Web Serial capture for paired HC-06 without a macOS cu port."""
 import datetime as dt
 from http.server import BaseHTTPRequestHandler
 from socketserver import ThreadingTCPServer
 from threading import Lock
 from pathlib import Path
+import json
 import secrets
 import subprocess
 
 from chair_tap import HEADER, LOG_DIR
 
-PAGE = """<!doctype html><meta charset=utf-8><title>LEAN telemetry</title>
-<style>body{background:#10232b;color:white;font:20px system-ui;max-width:800px;margin:10vh auto;padding:24px}
-button{background:#91efcf;color:#10232b;border:none;border-radius:12px;padding:16px;font:inherit}
-pre{white-space:pre-wrap;overflow-wrap:anywhere;font-size:15px}</style>
-<h1>LEAN · Read-only telemetry</h1><p>Select LEANReciever. Keep this tab open while recording.</p>
-<button id="connect">Connect receiver</button><p id="state">Disconnected</p><pre id="last"></pre>
-<script>
-const button=document.querySelector('button'), statusLine=document.querySelector('#state');
-let seen=0, count=0;
-setInterval(()=>{if(seen && Date.now()-seen>3000) statusLine.textContent='No recent data'},500);
-button.onclick=async()=>{
- button.disabled=true;
- let port,reader;
- try{
-  port=await navigator.serial.requestPort();
-  await port.open({baudRate:115200,bufferSize:65536});
-  reader=port.readable.getReader();
-  statusLine.textContent='Waiting for telemetry';
-  let buf='',decoder=new TextDecoder();
-  while(true){
-   const {value,done}=await reader.read();
-   if(done) break;
-   buf+=decoder.decode(value,{stream:true});
-   const end=buf.lastIndexOf('\\n');
-   if(buf.length>131072) throw Error('Unexpected input length');
-   if(end<0) continue;
-   const lines=buf.slice(0,end+1);buf=buf.slice(end+1);
-   const response=await fetch('/capture',{method:'POST',headers:{'X-Lean':'TOKEN'},body:lines});
-   if(!response.ok) throw Error('Log write failed');
-   const n=Number(await response.text());
-   if(n){count+=n;seen=Date.now();statusLine.textContent='Receiving · '+count+' lines saved';
-    document.querySelector('#last').textContent=lines.trim().slice(-800)}
-  }
-  statusLine.textContent='Disconnected';
- }catch(e){statusLine.textContent=e.message}
- finally{seen=0;if(reader)reader.releaseLock();if(port?.readable)await port.close().catch(()=>{});button.disabled=false}
-};
-</script>"""
+PAGE = Path(__file__).with_name("session.html").read_text(encoding="utf-8")
+
+
+VIEWER = Path(__file__).resolve().parents[1] / "debugViewer"
+# Share the tested wire decoder and mixed text/binary receiver with the full viewer.
+bluetooth = (VIEWER / "bluetooth.js").read_text(encoding="utf8")
+receiver = bluetooth[bluetooth.index("class BluetoothReceiver"):bluetooth.index("let bluetoothPort")]
+PAGE = PAGE.replace("/*WIRE*/", (VIEWER / "config-protocol.js").read_text(encoding="utf8") + receiver)
+PAGE = PAGE.replace("/*TUNE*/", Path(__file__).with_name("session-tune.js").read_text(encoding="utf8"))
 
 
 class LocalServer(ThreadingTCPServer):
@@ -71,15 +43,30 @@ class Capture(BaseHTTPRequestHandler):
         self.send_header("Cache-Control", "no-store")
         self.send_header("X-Frame-Options", "DENY")
         self.end_headers()
-        self.wfile.write(PAGE.replace("TOKEN", self.server.token).encode())
+        self.wfile.write(PAGE.replace("TOKEN", self.server.token).replace("SESSIONFILE", self.server.notes.name.split("/")[-1]).encode())
 
     def do_POST(self):
-        if (self.path != "/capture" or self.headers.get("Origin") != "http://" + self.server.host
+        if (self.path not in ("/capture", "/marker") or self.headers.get("Origin") != "http://" + self.server.host
                 or self.headers.get("X-Lean") != self.server.token):
             return self.send_error(403)
         size = self.headers.get("Content-Length", "")
         if not size.isdecimal() or not 0 < int(size) <= 262144:
             return self.send_error(400)
+        if self.path == "/marker":
+            try:
+                marker = json.loads(self.rfile.read(int(size)))
+                if not isinstance(marker, dict):
+                    raise ValueError
+            except ValueError:
+                return self.send_error(400)
+            with self.server.lock:
+                marker["time"] = dt.datetime.now().isoformat(timespec="milliseconds")
+                self.server.notes.write(json.dumps(marker, ensure_ascii=False) + "\n")
+                self.server.notes.flush()
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(marker["time"].split("T")[1].encode())
+            return
         rows = []
         for raw in self.rfile.read(int(size)).splitlines():
             line = raw.split(b"\0")[-1].decode("ascii", "replace").strip()
@@ -87,6 +74,10 @@ class Capture(BaseHTTPRequestHandler):
             if line and line.isprintable() and not line.startswith("BTL "):
                 rows.append(dt.datetime.now().strftime("%H:%M:%S.%f")[:-3] + "," + line + "\n")
         with self.server.lock:
+            if rows and hasattr(self.server, "current") and self.server.current is None:
+                self.server.current = (Path(LOG_DIR) / "current.csv").open("w")
+                self.server.current.write(HEADER + "\n")
+                self.server.logs += (self.server.current,)
             for log in self.server.logs:
                 log.writelines(rows)
                 log.flush()
@@ -99,14 +90,22 @@ def main():
     folder = Path(LOG_DIR)
     folder.mkdir(exist_ok=True, parents=True)
     path = folder / dt.datetime.now().strftime("%Y-%m-%d-%H%M%S-chrome.csv")
-    with LocalServer() as server, path.open("x") as log, (folder / "current.csv").open("w") as current:
-        server.logs = (log, current)
+    with LocalServer() as server, path.open("x") as log, path.with_suffix(".jsonl").open("x", encoding="utf8") as notes:
+        server.notes = notes
+        server.current = None
+        server.logs = (log,)
         for stream in server.logs:
             stream.write(HEADER + "\n")
             stream.flush()
         print("Recording to", path, flush=True)
         subprocess.run(["open", "-a", "Google Chrome", "http://" + server.host], check=True)
-        server.serve_forever()
+        try:
+            server.serve_forever()
+        except KeyboardInterrupt:
+            print("Saved", path, notes.name)
+        finally:
+            if server.current:
+                server.current.close()
 
 
 if __name__ == "__main__":

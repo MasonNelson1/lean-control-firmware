@@ -62,3 +62,10 @@ class ChromeCapture(unittest.TestCase):
             finally:
                 server.shutdown()
                 worker.join()
+
+    @unittest.skipUnless(__import__("shutil").which("node"), "needs Node")
+    def test_guided_session(self):
+        import subprocess
+        import mac_capture
+        subprocess.run(["node", os.path.join(os.path.dirname(__file__), "session.test.cjs")],
+                       input=mac_capture.PAGE, text=True, check=True, timeout=15)

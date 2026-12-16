@@ -782,3 +782,5 @@ Initial TLV backups in wheelchair-firmware/logs/profiles/2026-12-16-initial.json
 Mason seated and leaned in DISARM. No drive test yet. Speed detent 2 faulted,
 leave it alone per Mason. Bluetooth logs 132103-native and 133406 in logs/live.
 Flashed fc1a1375 for Mason’s request to tap CAL and distinguish failures. First USB write failed, direct Teensy CLI retry succeeded. USB boot stamp matched. Panel feedback and riding still untested.
+
+Mason could not see the original CAL failure reliably. At 13:52:05 the hold was refused at F/B/L/R 0.00/0.38/0.13/0.02 in, preserving his profile. Seat-empty, rail and CoP-jump diagnostics around laptop leans need a normal seated recheck (logs/live/2026-12-16-135155.csv). Flashed a23cf67f for five seconds of panel feedback after failure in free DISARM. Direct CLI retry and USB stamp verified. All 33 suites passed using the clang++ runner. Visibility still untested.

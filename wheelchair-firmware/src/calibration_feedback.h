@@ -15,9 +15,13 @@ public:
     void clear() { active = false; }
     bool displaying(uint32_t now)
     {
-        if (active && now - start >= (success ? 2000u : 3200u))
+        if (active && now - start >= (success ? 2000u : 5200u))
             clear();
         return active;
+    }
+    bool panelFailure(bool disarmed, bool braking) const
+    {
+        return active && !success && disarmed && !braking;
     }
     bool on(uint32_t now) const
     {
@@ -25,8 +29,7 @@ public:
         if (!active || elapsed < 200u) return false;
         const uint32_t t = elapsed - 200u;
         if (success) return t < 350u || (t >= 600u && t < 950u);
-        const uint32_t phase = t % 1000u;
-        return t < 3000u && phase < 600u && phase % 200u < 100u;
+        return t < 5000u && t % 500u < 250u;
     }
 private:
     uint32_t start = 0;

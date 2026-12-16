@@ -1349,9 +1349,10 @@ static void updateModeLEDs()
 {
     const uint32_t now = millis();
     const bool feedback = calFeedback.displaying(now) && !benchRoutine.active();
-    if (!feedback && static_cast<int32_t>(settingsFlashUntil - now) > 0)
+    const bool panelFailure = feedback && calFeedback.panelFailure(modeState.current() == DISARM, safetyBrake);
+    if (panelFailure || (!feedback && static_cast<int32_t>(settingsFlashUntil - now) > 0))
     {
-        const uint8_t on = (millis() / 150) % 2 ? HIGH : LOW;
+        const uint8_t on = (panelFailure ? calFeedback.on(now) : (now / 150) % 2) ? HIGH : LOW;
         digitalWrite(common::PIN_LEAN_LED, on);
         digitalWrite(common::PIN_DISARM_LED, on);
         digitalWrite(common::PIN_REMOTE_LED, on);

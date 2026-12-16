@@ -268,14 +268,18 @@ static void cal()
             feedback.show(start, accepted);
             bool prev = false;
             int pulses = 0;
-            for (uint32_t t = 0; t < 3300; ++t)
+            for (uint32_t t = 0; t < 5300; ++t)
             {
-                CHECK(feedback.displaying(start + t) == (t < (accepted ? 2000u : 3200u)));
+                CHECK(feedback.displaying(start + t) == (t < (accepted ? 2000u : 5200u)));
+                CHECK(feedback.panelFailure(true, false) == (!accepted && t < 5200u));
+                CHECK(!feedback.panelFailure(false, false));
+                CHECK(!feedback.panelFailure(true, true));
                 const bool on = feedback.on(start + t);
+                if (!accepted) CHECK(on == (t >= 200 && t < 5200 && (t - 200) % 500 < 250));
                 if (on && !prev) ++pulses;
                 prev = on;
             }
-            CHECK(pulses == (accepted ? 2 : 9));
+            CHECK(pulses == (accepted ? 2 : 10));
         }
         feedback.show(0, true);
         feedback.clear();

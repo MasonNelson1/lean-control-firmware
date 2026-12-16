@@ -83,7 +83,8 @@ class Capture(BaseHTTPRequestHandler):
         rows = []
         for raw in self.rfile.read(int(size)).splitlines():
             line = raw.split(b"\0")[-1].decode("ascii", "replace").strip()
-            if line.startswith("DBG ") or (line[:1].isdigit() and "," in line):
+            # Calibration failures and profile errors are plain text without DBG.
+            if line and line.isprintable() and not line.startswith("BTL "):
                 rows.append(dt.datetime.now().strftime("%H:%M:%S.%f")[:-3] + "," + line + "\n")
         with self.server.lock:
             for log in self.server.logs:

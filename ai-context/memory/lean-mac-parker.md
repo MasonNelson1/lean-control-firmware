@@ -18,3 +18,14 @@ For the agent at the chair
    DBG BOOT, BATT, SET, TUNE, CORNER and EVT. Browser timestamps are receipt times.
 4. Check stamp against src/build_stamp.h and follow AGENTS.md before any ride or flash.
    Neither Bluetooth path has been tested on the physical chair yet.
+
+December 10 clue for the first check with Parker
+
+See notes/claude-sessions/2026-12-10-main-abb01f2a.md lines 894–923. The session
+reports six neutral calibration refusals with front-right R raw 380–381 (empty
+400, cutoff <382). Mason reports similar body weights and that he drove right
+afterward without changes. Do not infer body weight from the counts. Check plate
+contact, preload, wiring and four raw readings empty and seated before tuning.
+Mason thinks his slot is 1. Verify and back up first, inspect 2 before using it
+for Parker, confirm DBG EVT profile slot=2 before calibration. Reach persists per
+profile, loadTuning restores shared settings. Do not assume a knob turn succeeded.

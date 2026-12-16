@@ -47,15 +47,17 @@ class ChromeCapture(unittest.TestCase):
             try:
                 conn = http.client.HTTPConnection(server.host, timeout=3)
                 headers = {"Origin": "http://" + server.host}
-                data = b"DBG BOOT stamp=12345678\r\n123,4,5\n"
+                data = b"DBG BOOT stamp=12345678\r\n123,4,5\nCalibration rejected: channel R\nProfile 2 unavailable\n"
                 conn.request("POST", "/capture", data, headers)
                 self.assertEqual(conn.getresponse().status, 403)
                 self.assertFalse(server.logs[0].getvalue())
                 headers["X-Lean"] = server.token
                 conn.request("POST", "/capture", data, headers)
-                self.assertEqual(conn.getresponse().read(), b"2")
+                self.assertEqual(conn.getresponse().read(), b"4")
                 conn.close()
                 self.assertEqual(server.logs[0].getvalue(), server.logs[1].getvalue())
+                self.assertIn("Calibration rejected: channel R", server.logs[0].getvalue())
+                self.assertIn("Profile 2 unavailable", server.logs[0].getvalue())
                 self.assertIn("DBG BOOT stamp=12345678", server.logs[0].getvalue())
             finally:
                 server.shutdown()

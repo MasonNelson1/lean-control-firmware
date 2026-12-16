@@ -752,3 +752,12 @@ Built main (3767aec0), prepared macOS serial discovery and read-only Chrome capt
 checked simulated logging and historical replay. No chair present, no rider, no reach
 measurements, no ride files, no firmware changes or flash. Pairing, telemetry, USB
 upload and Parker’s feedback remain untested. See [Mac notes](../ai-context/memory/lean-mac-parker.md).
+
+## 2026-12-16 — Offline guided dashboard rehearsal
+
+No chair or rider present. Added a pressure display, profile 2 reach checkpoint,
+one-direction restore, timed attempts, rider ratings, feedback buttons and a
+local session report. Simulated the seven seat measurements, copying an empty
+profile, changing reach and restoring it, comparing two ratings, switching
+riders and missing feedback. No physical calibration, Parker measurements,
+Bluetooth write, motor test or flash. Practice numbers are synthetic.

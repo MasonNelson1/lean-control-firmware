@@ -19,6 +19,7 @@ bluetooth = (VIEWER / "bluetooth.js").read_text(encoding="utf8")
 receiver = bluetooth[bluetooth.index("class BluetoothReceiver"):bluetooth.index("let bluetoothPort")]
 PAGE = PAGE.replace("/*WIRE*/", (VIEWER / "config-protocol.js").read_text(encoding="utf8") + receiver)
 PAGE = PAGE.replace("/*BASELINE*/", Path(__file__).with_name("baseline.js").read_text(encoding="utf8"))
+PAGE = PAGE.replace("/*REVIEW*/", Path(__file__).with_name("ride-review.js").read_text(encoding="utf8"))
 PAGE = PAGE.replace("/*TUNE*/", Path(__file__).with_name("session-tune.js").read_text(encoding="utf8"))
 
 
@@ -64,6 +65,12 @@ class Capture(BaseHTTPRequestHandler):
                 marker["time"] = dt.datetime.now().isoformat(timespec="milliseconds")
                 self.server.notes.write(json.dumps(marker, ensure_ascii=False) + "\n")
                 self.server.notes.flush()
+                if "report" in marker or "baseline" in marker:
+                    with Path(self.server.notes.name).with_suffix(".txt").open("a", encoding="utf8") as report:
+                        entry = marker.get("report")
+                        if entry is None:
+                            entry = "Seat check · " + json.dumps(marker["baseline"], ensure_ascii=False)
+                        report.write(str(entry) + "\n")
             self.send_response(200)
             self.end_headers()
             self.wfile.write(marker["time"].split("T")[1].encode())
@@ -92,6 +99,11 @@ def main():
     folder.mkdir(exist_ok=True, parents=True)
     path = folder / dt.datetime.now().strftime("%Y-%m-%d-%H%M%S-chrome.csv")
     with LocalServer() as server, path.open("x") as log, path.with_suffix(".jsonl").open("x", encoding="utf8") as notes:
+        path.with_suffix(".txt").write_text(
+            f"LEAN session · {path.stem}\nTelemetry · {path.name}\n"
+            "Reach order in inches · forward / reverse / left / right\n"
+            "Only confirmed changes are marked verified. Rider scores are subjective.\n\n",
+            encoding="utf8")
         server.notes = notes
         server.current = None
         server.logs = (log,)

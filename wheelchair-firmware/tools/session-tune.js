@@ -4,13 +4,15 @@ const directions=['Forward','Reverse','Left','Right'];
 let sourceStable=false,ioAt=0,pending=0,stable=false;
 let mode='',modeAt=0,slot=0,epoch=0,busy=false,values=null,undo=null,proposal=null;
 let sensorAt=0,calibrated=false,failed=false,saveEvent='',lastTick=-1,corner=false;
-let trace=[],previous=null;
+let trace=[];
 let peaks=[0,0,0,0], samples=0, capturing=false;
 function invalidate(){
+ if(capturing)logEntry('Interrupted attempt','Connection or profile changed');
+ attempt=settings=batt=speedSlot=null;hidePoint();
  ioAt=0;stable=false;pending=0;epoch++; slot=0; mode=''; modeAt=0; values=undo=proposal=null;
  sensorAt=0; calibrated=corner=false; lastTick=-1; saveEvent='';
  el('slot').textContent='—';el('values').textContent='';el('plan').textContent='';
- capturing=false;trace=[];samples=0;previous=null;el('summary').textContent='';stopSample();refresh();
+ capturing=false;trace=[];samples=0;el('summary').textContent='';stopSample();refresh();
 }
 function observe(line){
  const parts=line.trim().split(',');
@@ -63,9 +65,10 @@ el('sample').onclick=()=>{
    'The drive requested movement and wheel motion was reported.';
   const detail=trace.length?' Peak absolute values · request '+(ask<0?'?':ask.toFixed(2))+' · target / smoothed / actual RPM '+stages.slice(1).map(v=>v<0?'?':v.toFixed(1)).join(' / '):'';
   const current=el('direction').value+' · '+summary+detail;
-  el('summary').textContent=current+(previous?'\nPrevious · '+previous:'');previous=current;return;
+  el('summary').textContent=current;finishReview(stages);refresh();return;
  }
- trace=[];
+ if(busy||recording)return;
+ beginReview();trace=[];
  samples=0;peaks.fill(0);capturing=true;el('sample').textContent='Finish attempt';el('peaks').textContent='Collecting seat movement…';
 };
 function block(){
@@ -80,13 +83,16 @@ function block(){
  return '';
 }
 function refresh(){
+ checkpointButtons();
+ el('who').disabled=capturing;el('sample').disabled=busy||!!recording;
+ el('collect').disabled=capturing||busy;
  el('mode').textContent=(Date.now()-modeAt<1200?mode:'Unknown')+' · '+(block()||'Profile 2 confirmed');
- el('inspect').disabled=busy||!wire.port;
+ el('inspect').disabled=busy||capturing||!wire.port;
  el('copy').disabled=busy||!sourceStable||slot!==1||Date.now()-ioAt>2400||mode!=='DISARM';
- el('direction').disabled=el('feel').disabled=busy;
- el('read').disabled=busy||!wire.port;
- el('apply').disabled=busy||!!block()||!proposal;
- el('undo').disabled=busy||!!block()||!undo||!values||values[undo.i]!==undo.from;
+ el('direction').disabled=el('feel').disabled=busy||capturing;
+ el('read').disabled=busy||capturing||!wire.port;
+ el('apply').disabled=busy||capturing||!!block()||!proposal;
+ el('undo').disabled=busy||capturing||!!block()||!undo||!values||values[undo.i]!==undo.from;
 }
 setInterval(refresh,250);
 const field=i=>({id:92+i,type:ConfigWire.types.f32});
@@ -135,7 +141,7 @@ function guard(e){
  if(e!==epoch||block())throw Error(block()||'Profile changed. Read again.');
 }
 async function run(write){
- if(busy)return;
+ if(busy||capturing)return;
  const e=epoch,p=proposal, msg=el('result');
  busy=true;refresh();
  try{
@@ -146,6 +152,7 @@ async function run(write){
   guard(e);
   if(!p||proposal!==p||!values||a.some((v,j)=>v!==values[j]))throw Error('Settings changed. Read again.');
   const {i,from,to}=p;
+  logEntry('Requested edit',directions[i]+' '+from.toFixed(2)+' → '+to.toFixed(2)+' inches');
   undo={i,from:to,to:from};
   saveEvent='';proposal=null;
   msg.textContent='Applying one change. Stay in DISARM until verified.';
@@ -156,11 +163,13 @@ async function run(write){
   while(!saveEvent && Date.now()<end){await new Promise(r=>setTimeout(r,100));guard(e)}
   const after=await snapshot();guard(e);
   if(after.some((v,j)=>v!==(j===i?to:a[j])))throw Error('Read-back mismatch.');
-  show(after);
+  show(after);settings=null;
   if(!/why=settings-changed profile=2 profileOk=1 mainOk=1 /.test(saveEvent))throw Error('Profile save not confirmed.');
+  logEntry(p.restore?'Restored':'Verified edit',directions[i]+' '+from.toFixed(2)+' → '+to.toFixed(2)+' inches · '+reaches(after));
   msg.textContent=directions[i]+' verified and saved to profile 2. Repeat the attempt or restore the previous value.';
-  el('plan').textContent='';
+  el('plan').textContent=p.restore?(checkpoint.a.every((n,j)=>after[j]===n)?'All reaches restored.':'Choose Review restore for the next direction.'):'';
  }catch(err){
+  if(write)logEntry('Unverified edit',err.message);
   values=proposal=null;el('values').textContent='';el('plan').textContent='';
   msg.textContent=err.message+(write?' Change unverified. It may have applied. Read again before proceeding.':'');
  }finally{busy=false;refresh()}

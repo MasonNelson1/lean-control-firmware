@@ -42,3 +42,14 @@ Settle first. Capture Parker at rest on the same profile and build as the leans.
 The comparison uses medians of absolute DBG COP coordinates relative to Parker's
 resting sample. It does not set calibration, establish a safe reach, or diagnose
 a bad sensor. Use Download seat report for a CSV. DEMO reports are synthetic.
+
+Ride review and restore (offline simulation only)
+
+Keep current reaches snapshots the four profile 2 values for this tab and build.
+Review restore stages one changed direction at a time through the normal confirmed
+write and read-back path. Values are recorded in the text report. Shared tuning
+and calibration are outside the checkpoint. Use the same rider, maneuver, build,
+profile and speed dial with fresh DBG SET and BATT when comparing scores.
+The launch and stop timings use telemetry thresholds, not a diagnosis. Rider
+feedback buttons only annotate the attempt. The live launcher writes a text
+report beside the CSV and JSONL. Practice reports are synthetic.

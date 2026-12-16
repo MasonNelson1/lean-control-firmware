@@ -54,6 +54,24 @@ class ChromeCapture(unittest.TestCase):
                 headers["X-Lean"] = server.token
                 conn.request("POST", "/capture", data, headers)
                 self.assertEqual(conn.getresponse().read(), b"4")
+                import tempfile
+                from pathlib import Path
+                with tempfile.TemporaryDirectory() as folder:
+                    path = Path(folder) / "ride.jsonl"
+                    with path.open("w") as server.notes:
+                        conn.request("GET", "/")
+                        page = conn.getresponse().read()
+                        self.assertIn(b"Download report", page)
+                        self.assertNotIn(b"/*REVIEW*/", page)
+                        for data in (b'{"report":"Parker 4/5"}', b'{"baseline":{"pose":"Mason"}}'):
+                            conn.request("POST", "/marker", data, headers)
+                            reply = conn.getresponse()
+                            self.assertEqual(reply.status, 200)
+                            reply.read()
+                    self.assertIn("Parker 4/5", path.read_text())
+                    report = path.with_suffix(".txt").read_text()
+                    self.assertIn("Mason", report)
+                    self.assertIn("Parker 4/5", report)
                 conn.close()
                 self.assertEqual(server.logs[0].getvalue(), server.logs[1].getvalue())
                 self.assertIn("Calibration rejected: channel R", server.logs[0].getvalue())
@@ -69,3 +87,9 @@ class ChromeCapture(unittest.TestCase):
         import mac_capture
         subprocess.run(["node", os.path.join(os.path.dirname(__file__), "session.test.cjs")],
                        input=mac_capture.PAGE, text=True, check=True, timeout=15)
+
+    @unittest.skipUnless(__import__("shutil").which("node"), "needs Node")
+    def test_practice_review(self):
+        import subprocess
+        subprocess.run(["node", os.path.join(os.path.dirname(__file__), "practice.test.cjs")],
+                       check=True, timeout=15)

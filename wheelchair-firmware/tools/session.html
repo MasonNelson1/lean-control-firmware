@@ -10,9 +10,9 @@ button:disabled{opacity:.45;cursor:default}#result,#mode{color:#ffce86}select{ma
 .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:10px;margin:14px 0}
 b{display:block;font-size:23px;font-variant-numeric:tabular-nums}pre{white-space:pre-wrap;overflow-wrap:anywhere;font:14px/1.5 monospace;max-height:220px;overflow:auto}
 #events,#state{color:#ffce86}#saved{color:#91efcf}summary{cursor:pointer}
-</style>
+.seatrow,.feedback,.ratings{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px}.ratings{grid-template-columns:repeat(auto-fit,minmax(85px,1fr));margin:14px 0}.feedback button,.ratings button{min-height:68px;font-size:19px}.feedback button{background:#d2e7ed}#pause{background:#ffce86}button:focus-visible{outline:4px solid #ffce86;outline-offset:3px}#rating,#feedback{color:#91efcf}a{color:#91efcf}</style>
 <header><div><small>LEAN / OFFLINE • GUIDED TUNING</small><h1>Parker’s tuning session</h1></div><button id="connect">Connect receiver</button></header>
-<p id="state">Disconnected · Notes available</p>
+<a href="#riderPanel">Rider feedback</a> · <a href="#sample">Compare rides</a> · <a href="#download">Report</a><p id="state">Disconnected · Notes available</p>
 <small>Choose LEANReciever in Chrome. Use one connection only. Keep this tab and Terminal open.</small>
 <section><h2>1 · Check the chair</h2>
 <p id="mode"></p>
@@ -24,6 +24,21 @@ b{display:block;font-size:23px;font-variant-numeric:tabular-nums}pre{white-space
 </details>
 <button id="read">Read reaches</button><p id="values"></p>
 </section>
+<section class="seatrow">
+<div><h2>Live seat pressure</h2><small>Front at the top · Raw corner counts</small>
+<svg viewBox="0 0 300 224" role="img" aria-label="Seat corners and centre of pressure" style="display:block;width:100%;max-width:330px;margin:auto">
+<rect x="42" y="43" width="211" height="142" rx="24" fill="#10232b" stroke="#638694"/>
+<path d="M150 43V185M42 103H253" stroke="#567481" stroke-dasharray="4 5"/>
+<g fill="#c6dedf" font-size="15" text-anchor="middle">
+<text x="150" y="25">FRONT</text><text x="48" y="30" id="corner0">—</text><text x="246" y="30" id="corner3">—</text>
+<text x="48" y="208" id="corner1">—</text><text x="246" y="208" id="corner2">—</text></g>
+<circle id="dot" cx="150" cy="103" r="9" fill="#91efcf" stroke="white" stroke-width="2" visibility="hidden"/></svg>
+<small id="location">Waiting for seat pressure</small></div>
+<div><h2>Known-good reach</h2><p>Profile 2 · Forward / reverse / left / right</p>
+<small>Keep the best four reach values in this tab. Shared settings and calibration are excluded. A new point replaces the old one.</small>
+<p><button id="pin" disabled>Keep current reaches</button></p><p id="checkpoint"></p>
+<button id="restore" disabled>Review restore</button>
+<p><small>Confirm one direction at a time in step 2. A reach change can clear a calibrated reach.</small></p></div></section>
 <section><h2>Seat check · DISARM</h2>
 <p>Start with the empty seat. For each reading, settle into the selected position first and hold it comfortably during the measurement. Use Parker’s resting position for all four leans.</p>
 <select id="pose" aria-label="Seat check"><option>Empty seat</option><option>Mason seated</option><option>Parker seated</option><option>Forward</option><option>Reverse</option><option>Left</option><option>Right</option></select>
@@ -39,7 +54,17 @@ b{display:block;font-size:23px;font-variant-numeric:tabular-nums}pre{white-space
 <p id="plan"></p><div class="row"><button disabled id="apply">Confirm &amp; save one change</button><button disabled id="undo">Review undo</button></div>
 <p id="result" role="status"></p><small>One 0.10 inch step based on your selection. Changes persist and can clear a calibrated reach. Keep the knob fixed and stay in DISARM until verified.</small>
 </section>
-<section><h2>3 · Compare one movement</h2><button id="sample">Start one attempt</button><p id="peaks"></p><pre id="summary"></pre><small>Start from neutral. Measure one direction, then finish. These are seat pressure offsets, not wheel travel.</small></section>
+<section><h2>3 · Compare one movement</h2><p id="comparisonReady"></p><select aria-label="Attempt rider" id="who"><option>Parker</option><option>Mason</option><option>Other</option></select> <button id="sample">Start one attempt</button><p id="peaks"></p><pre id="summary"></pre><small>Start from neutral. Measure one direction, then finish. These are seat pressure offsets, not wheel travel.</small></section>
+<section><h2>Start and stop review</h2>
+<pre id="score"></pre><p id="analysis">Record from rest through a complete stop.</p>
+<details><summary>How timing works</summary>Start runs from a 10% request to either wheel reaching 5 RPM. Stop runs from release below 5% until both wheels are below 5 RPM for two readings. Missing data shows as —. These are observation thresholds only. Compare the same maneuver at the same speed setting.</details></section>
+<section id="riderPanel"><h2>How much control did you feel?</h2>
+<p id="rating" role="status">Rate the last finished attempt.</p>
+<div class="ratings"><button id="rate1">1<br>Very little</button><button id="rate2">2<br>Little</button><button id="rate3">3<br>Some</button><button id="rate4">4<br>Good</button><button id="rate5">5<br>Full</button></div>
+<div class="feedback"><button id="effort">Too much effort</button><button id="sensitive">Too sensitive</button><button id="jolt">I felt a jolt</button><button id="good">Feels right</button><button id="pause">I need a break</button></div>
+<p id="feedback" aria-live="polite"></p><small>Feedback only. These buttons cannot control or stop the chair.</small></section>
+<section><h2>Session report</h2><button id="download">Download report</button> <small id="disk">Live sessions also save a text report beside the CSV. Download before closing practice.</small>
+<details><summary>Recent entries</summary><pre id="logbook"></pre></details></section>
 <section><h2>Last reported values</h2>
 <div class="grid">
 <label>Build<b id="stamp">—</b></label><label>Active profile<b id="slot">—</b></label>
@@ -64,6 +89,7 @@ const el=id=>document.getElementById(id), button=el('connect'), statusLine=el('s
 let seen=0,count=0,sensor=0;
 /*WIRE*/
 /*BASELINE*/
+/*REVIEW*/
 /*TUNE*/
 function reset(){
  invalidate();
@@ -73,7 +99,7 @@ function reset(){
 }
 function report(lines){
  for(const line of lines.split(/\r?\n/)){
-  observe(line);baselineLine(line);
+  observe(line);baselineLine(line);reviewLine(line);
   let m;
   if((m=line.match(/DBG BOOT stamp=(\w+)/))){
    if(el('stamp').textContent!=='—' && el('stamp').textContent!==m[1]) reset();
@@ -100,7 +126,7 @@ el('save').onclick=async()=>{
   const response=await fetch('/marker',{method:'POST',headers:{'X-Lean':'TOKEN'},body:JSON.stringify(marker)});
   if(!response.ok)throw Error();
   const time=await response.text();
-  saved.textContent='Saved '+time;
+  saved.textContent='Saved '+time;logEntry('Note',marker.rider+' · '+marker.activity+' · '+marker.note);
   el('history').textContent=time+' · '+marker.rider+' · '+marker.activity+' · '+marker.note+'\n'+el('history').textContent;
   if(note.value===marker.note)note.value='';
  }catch{saved.textContent='Not saved. Check Terminal and retry.'}

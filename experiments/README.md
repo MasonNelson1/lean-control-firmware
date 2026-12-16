@@ -761,3 +761,12 @@ local session report. Simulated the seven seat measurements, copying an empty
 profile, changing reach and restoring it, comparing two ratings, switching
 riders and missing feedback. No physical calibration, Parker measurements,
 Bluetooth write, motor test or flash. Practice numbers are synthetic.
+
+## 2026-12-16 — Replacement Teensy 4.1 first flash
+
+Chair off, USB connected, Mason approved main. 33/33 host groups passed.
+Uploaded 3767aec0 via teensy-cli, verified DBG BOOT stamp=3767aec0 new=1
+over USB in DISARM. A=-1 B=0 C=0 D=0. Seeded reach F/B/L/R 1.88/1.59/1.90/1.90
+in, compensation 0.200/0.200/0.235. USB-only DBG IO act=0 with both knobs
+faulted, no SD card, DBG BATT lim=7.5 rbL=-1.0 rbR=7.5. No rider, Parker
+measurements or ride test. Powered read-back pending. See wheelchair-firmware/logs/flash.log.

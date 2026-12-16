@@ -28,3 +28,4 @@
 2026-12-10 15:41:34 PULL FAILED expect=None built=None chair=None what=15:41:34 PULL FAILED: SD ERR LS why=no-card (the chair finds no SD card (it keeps trying: wait a minute, or power-cycle))
 2026-12-10 15:42:05 OK expect=f0f38cf7 built=f0f38cf7 chair=f0f38cf7 what=0b50ed10 + laptop STOP: middle-click on the booth page disarms the chair with the safety brake (any mode)
 2026-12-16 12:58:36 OK expect=3767aec0 built=3767aec0 chair=3767aec0 what=Replacement Teensy 4.1 first flash, USB boot verified, options off
+2026-12-16 13:51:34 OK expect=fc1a1375 built=fc1a1375 chair=fc1a1375 what=Tap CAL and distinct LED results, direct CLI retry after write error, USB verified

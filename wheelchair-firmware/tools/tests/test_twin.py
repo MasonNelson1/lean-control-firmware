@@ -29,9 +29,9 @@ HAVE_CXX = run_tests.pick_compiler(None)[0] is not None
 
 # sha256[:16] of the main.cpp text twin_fw.cpp mirrors (see its header comment).
 MIRRORED = {
-    "applySeatedLatch": "42fd782720477857",  # twin_fw.cpp setMode(): the resets on a mode change
+    "applySeatedLatch": "bcc32ca536502428",  # twin_fw.cpp setMode(): the resets on a mode change (LED feedback excluded)
     "updateGyroYaw": "f1c71c08c9f28d34",     # twin_fw.cpp imuYaw(): how the IMU reaches gyroYaw[]
-    "cal-press": "cf93f979e5d6ad8e",         # twin_fw.cpp calibrate(): updateDrive's CAL press branch
+    "cal-press": "26950f56d812f065",         # twin_fw.cpp calibrate(): updateDrive's CAL press branch (LED feedback excluded)
 }
 
 

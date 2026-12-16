@@ -438,11 +438,13 @@ void LeanDriveMode::beginCalibration(uint32_t pressedAt)
     if (relaxedPressDue(pressedAt))
     {
         capturePassive();
+        calibrationAccepted = passive.valid;
         passiveWindowOpen = false;
     }
     else
     {
         calibrate();
+        calibrationAccepted = calibrated();
         neutralPressedAt = pressedAt;
         passiveWindowOpen = cornerCalibrated();
     }
@@ -502,6 +504,7 @@ bool LeanDriveMode::updateCalibration(uint32_t now, bool buttonHeld)
 
 void LeanDriveMode::finishDynamicCalibration()
 {
+    calibrationAccepted = false; // a valid neutral does not imply a successful reach
     // A finished hold always ends in DISARM (main.cpp), so no relaxed press follows.
     passiveWindowOpen = false;
     if (calibratedLayout == lean::SensorLayout::Corner)
@@ -535,6 +538,7 @@ void LeanDriveMode::finishDynamicCalibration()
         return;
     for (size_t i = 0; i < dynamicGains.size(); ++i)
         dynamicGains[i] = static_cast<float>(userWeightEstimate) / differences[i];
+    calibrationAccepted = true;
     telemetry::Telemetry::logf("Dynamic calibration complete: differences at peaks F=%d B=%d L=%d R=%d.\n",
                                differences[0], differences[1], differences[2], differences[3]);
     publishDynamicGains();
@@ -580,6 +584,7 @@ void LeanDriveMode::finishReachCalibration()
     setReach(settings::reachBack, calibratedReach.back);
     setReach(settings::reachLeft, calibratedReach.left);
     setReach(settings::reachRight, calibratedReach.right);
+    calibrationAccepted = true;
     reachSavePending = true;
     reachCalibrated = true;
     reachConfigAtCalibration = configuredReach();

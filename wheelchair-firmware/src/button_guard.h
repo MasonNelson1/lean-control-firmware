@@ -47,8 +47,8 @@ inline const char *lineName(int line)
     return line >= 0 && line < Lines ? names[line] : "?";
 }
 
-// LOW this long without a break is a press. CAL's own press is the 20 ms one;
-// starting a calibration needs CAL_HOLD_MS on top (CalHold).
+// LOW this long without a break is a press. CAL uses this same threshold,
+// with fresh stationary wheel and command checks in CalHold.
 constexpr uint32_t qualifyUs(int line)
 {
     return (line == Disarm ? common::DISARM_QUALIFY_MS : common::BUTTON_QUALIFY_MS) * 1000u;

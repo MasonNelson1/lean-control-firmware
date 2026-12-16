@@ -18,6 +18,7 @@
 #include "sd_store.h"
 #include "alldata.h"
 #include "button_guard.h"
+#include "calibration_feedback.h"
 #include "common.h"
 #include "driveModes/DriveMode.h"
 #include "driveModes/LeanDriveMode.h"
@@ -131,6 +132,7 @@ static btnguard::Capture buttonCapture; // written by the interrupts; read with 
 static btnguard::Context buttonContext; // what the chair is doing; refreshed every loop, read by the interrupts
 static btnguard::Guard buttonGuard;
 static btnguard::CalHold calHold;
+static CalibrationFeedback calFeedback;
 static btnguard::RateLimiter buttonLog(common::BUTTON_LOG_PER_S, common::BUTTON_LOG_PER_S);
 
 static telemetry::MotorCommands motorTelemetry{};
@@ -655,7 +657,7 @@ static void applyKnobs()
 
 // Save the current settings (including a freshly calibrated reach) into the
 // active profile and the main bank, so they survive e-stops (Charles, 2026-11-22).
-static void saveSettingsToActiveProfile(const char *why)
+static bool saveSettingsToActiveProfile(const char *why)
 {
     // Known issue 1 in docs/CONTROL-SYSTEM.md, fixed 2026-12-09 (Option A, rung 1 of
     // the ladder): Persistence::save() writes only when the store is marked dirty,
@@ -683,6 +685,7 @@ static void saveSettingsToActiveProfile(const char *why)
                                static_cast<unsigned long>(millis()), why, activeProfile + 1, profileOk, mainOk,
                                static_cast<unsigned>(length));
     settingsFlashUntil = millis() + SETTINGS_FLASH_MS; // the four-LED blink: saved
+    return profileOk && mainOk;
 }
 
 // Live tuning store (Charles, court 2026-12-05 15:00: "every time we make a
@@ -1249,7 +1252,7 @@ static uint32_t updateButtonGuard(bool rawLow[btnguard::Lines], btnguard::Captur
 }
 
 // The CAL rule (drive_constants.h CAL_HOLD_MS): a calibration starts once the
-// CAL line has been LOW without a break for 1 s while LEAN is active and the
+// CAL press qualifies while LEAN is active and the
 // chair is stopped. Returns true when it should start now.
 static bool updateCalHold(uint32_t nowMs, uint32_t nowUs, bool rawLow, const btnguard::Capture::LineState &line)
 {
@@ -1274,6 +1277,10 @@ static bool updateCalHold(uint32_t nowMs, uint32_t nowUs, bool rawLow, const btn
                                    static_cast<unsigned long>(nowMs), btnguard::resultName(result),
                                    static_cast<unsigned long>(result == R::Short ? heldMs : lowMs), motion.rpmL,
                                    motion.rpmR);
+    if (result == R::Start)
+        calFeedback.clear();
+    else if (result != R::None)
+        calFeedback.show(nowMs, false);
     return result == R::Start;
 }
 
@@ -1340,7 +1347,9 @@ static void updateModeInputs()
 
 static void updateModeLEDs()
 {
-    if (static_cast<int32_t>(settingsFlashUntil - millis()) > 0)
+    const uint32_t now = millis();
+    const bool feedback = calFeedback.displaying(now) && !benchRoutine.active();
+    if (!feedback && static_cast<int32_t>(settingsFlashUntil - now) > 0)
     {
         const uint8_t on = (millis() / 150) % 2 ? HIGH : LOW;
         digitalWrite(common::PIN_LEAN_LED, on);
@@ -1355,7 +1364,7 @@ static void updateModeLEDs()
         digitalWrite(common::PIN_LEAN_LED, HIGH);
         digitalWrite(common::PIN_DISARM_LED, LOW);
         digitalWrite(common::PIN_REMOTE_LED, LOW);
-        digitalWrite(common::PIN_CAL_LED, leanMode.calibrationLEDOn(millis()) ? HIGH : LOW);
+        digitalWrite(common::PIN_CAL_LED, (feedback ? calFeedback.on(now) : leanMode.calibrationLEDOn(now)) ? HIGH : LOW);
         break;
 
     case REMOTE:
@@ -1370,7 +1379,7 @@ static void updateModeLEDs()
         digitalWrite(common::PIN_DISARM_LED, safetyBrake ? ((millis() / 200) % 2 ? HIGH : LOW) : HIGH);
         digitalWrite(common::PIN_REMOTE_LED, LOW);
         // Fast CAL blink: the bench test is driving the motors.
-        digitalWrite(common::PIN_CAL_LED, benchRoutine.active() && (millis() / 100) % 2 ? HIGH : LOW);
+        digitalWrite(common::PIN_CAL_LED, (feedback ? calFeedback.on(now) : benchRoutine.active() && (now / 100) % 2) ? HIGH : LOW);
         break;
     case ASSIST:
         digitalWrite(common::PIN_LEAN_LED, LOW);
@@ -1406,6 +1415,7 @@ static void applySeatedLatch()
     const auto transition = modeState.applySeat(seated, millis());
     if (!transition.changed)
         return;
+    calFeedback.clear();
     // Clear old motion on every entry to Disarm, including the mode button.
     if (modeState.current() == DISARM)
     {
@@ -1520,6 +1530,8 @@ static void updateDrive()
     // Before the calibration block's early return, so a bench run (DISARM only)
     // always sees a mode change and aborts.
     const bench::Output benchCommand = updateBench(now);
+    if (calibrationRequested && modeState.current() == LEAN && !leanMode.isSeated())
+        calFeedback.show(now, false);
     if (modeState.current() == LEAN && leanMode.isSeated() && calibrationRequested)
     {
         vescSetCurrent(can1, motors.leftId, 0.0f);
@@ -1541,9 +1553,13 @@ static void updateDrive()
             telemetry::Telemetry::logf("DBG EVT %lu cal-end disarm\n", static_cast<unsigned long>(millis()));
             modeState.requestDisarm();
             applySeatedLatch();
+            bool accepted = leanMode.lastCalibrationAccepted();
             if (leanMode.takeReachSave())
-                saveSettingsToActiveProfile("reach-calibrated");
+                accepted = saveSettingsToActiveProfile("reach-calibrated");
+            calFeedback.show(millis(), accepted);
         }
+        else if (!leanMode.calibrationActive())
+            calFeedback.show(millis(), leanMode.lastCalibrationAccepted());
         leanMode.sampleSensors();
         vescSetCurrent(can1, motors.leftId, 0.0f);
         vescSetCurrent(can1, motors.rightId, 0.0f);

@@ -170,6 +170,7 @@ namespace
         messages.clear();
         shortPress(mode, PassiveNeutral, 6000);
         assert(mode.getPassive().valid);
+        assert(mode.lastCalibrationAccepted());
         assert(near(mode.getPassive().at.x, -0.1543f) && near(mode.getPassive().at.y, -0.8971f));
         assert(near(mode.getNeutral().at.y, -1.6349f) && mode.getUserWeightEstimate() == weight);
         assert(logged("** Relaxed posture x=-0.15 y=-0.90 in (+0.74 in from neutral); no speed from y=-1.78 to -0.75 **"));
@@ -203,6 +204,7 @@ namespace
         shortPress(mode, ActiveNeutral, 50000);
         shortPress(mode, PassiveNeutral, 50000 + lean::PassiveWindowMs);
         assert(mode.getPassive().valid);
+        assert(mode.lastCalibrationAccepted());
 
         // A "relaxed" press made mid-lean is rejected; neutral stays as it was.
         shortPress(mode, ActiveNeutral, 80000);
@@ -237,6 +239,7 @@ namespace
         shortPress(mode, ActiveNeutral, 1000);
         assert(holdPress(mode, PassiveNeutral, {Forward, BackTouch, Left, Right}, 3000));
         assert(mode.getPassive().valid);
+        assert(mode.lastCalibrationAccepted());
         const auto reach = mode.activeReach();
         assert(near(reach.forward, (0.4265f + 0.8971f) * lean::ReachUseFraction, 0.001f)); // from relaxed, not upright
         assert(near(reach.back, (3.5248f - 1.6349f) * lean::ReachUseFraction, 0.001f));    // from upright
@@ -256,6 +259,7 @@ namespace
         const float short_ = 1.19f;
         assert(!settings::reachForward.update(reinterpret_cast<const uint8_t *>(&short_), 4));
 
+        assert(!mode.lastCalibrationAccepted());
         assert(!mode.takeReachSave()); // a rejected hold saves nothing
         assert(settings::reachForward.get() == lean::DefaultReachForward);
 
@@ -271,6 +275,7 @@ namespace
         assert(holdPress(mode, ActiveNeutral, {Forward, BackTouch, Left, Right}, 2000));
         assert(near(mode.activeReach().forward, forward, 0.001f));
         assert(settingsHoldReach());
+        assert(mode.lastCalibrationAccepted());
         assert(mode.takeReachSave()); // one save per calibration...
         assert(!mode.takeReachSave());
         // ...which a new neutral press (same rider, re-entering LEAN) keeps.
@@ -335,6 +340,7 @@ namespace
             assert(!mode.getNeutral().valid);
             assert(logged("Calibration rejected: channel "));
             assert(logged(lean::CornerNames[dead]));
+            assert(!mode.lastCalibrationAccepted());
             assert(mode.calibrationLEDOn(5000)); // LED says "not calibrated"
             sensors(Forward);
             const auto t = mode.getTargets();

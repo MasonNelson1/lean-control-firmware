@@ -130,6 +130,7 @@ private:
     CalibrationState calibrationState = CalibrationState::Idle;
     uint32_t calibrationPressedAt = 0;
     uint32_t collectionStartedAt = 0;
+    bool calibrationAccepted = false;
     // Sensor order is front, back, left, right throughout calibration.
     std::array<float, 4> dynamicGains{{1, 1, 1, 1}};
     std::array<int, 4> flooredReadings{};
@@ -168,6 +169,7 @@ public:
     void cancelCalibration();
     bool calibrationActive() const { return calibrationState != CalibrationState::Idle; }
     bool calibrationLEDOn(uint32_t now) const;
+    bool lastCalibrationAccepted() const { return calibrationAccepted; }
     // Drops the dynamic calibration: plus gains back to the configured gains,
     // corner reach back to the configured reach. Called at startup and on a
     // profile change.

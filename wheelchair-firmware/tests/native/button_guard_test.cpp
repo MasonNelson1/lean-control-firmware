@@ -1,3 +1,4 @@
+#include "calibration_feedback.h"
 // Button-line guard (src/button_guard.h): pulse capture, press qualification,
 // the glitch / press / bounce classifier, the CAL hold-and-stopped rule, the
 // DBG BTN rate limiter, and what a spike or a real press does to the mode state
@@ -259,6 +260,27 @@ static Motion still()
 
 static void cal()
 {
+    test("CAL result pulses survive millis wrap and a new press clears feedback", [] {
+        CalibrationFeedback feedback;
+        const uint32_t start = UINT32_MAX - 500;
+        for (bool accepted : {true, false})
+        {
+            feedback.show(start, accepted);
+            bool prev = false;
+            int pulses = 0;
+            for (uint32_t t = 0; t < 3300; ++t)
+            {
+                CHECK(feedback.displaying(start + t) == (t < (accepted ? 2000u : 3200u)));
+                const bool on = feedback.on(start + t);
+                if (on && !prev) ++pulses;
+                prev = on;
+            }
+            CHECK(pulses == (accepted ? 2 : 9));
+        }
+        feedback.show(0, true);
+        feedback.clear();
+        CHECK(!feedback.displaying(250) && !feedback.on(250));
+    });
     test("stopped: both wheels and both commands under 2 RPM, with fresh status", [] {
         Motion m = still();
         CHECK(stopped(m));
@@ -273,30 +295,50 @@ static void cal()
         m = still(); m.fresh = false;
         CHECK(!stopped(m));
     });
-    test("CAL held 999 ms then released: short; 1000 ms: start, once, at 1 s not on release", [] {
+    test("CAL starts once on a qualified tap, not again during a reach hold", [] {
         CalHold h;
-        CHECK(h.update(true, false, 999, true, still()) == CalHold::Result::None);
+        CHECK(h.update(true, false, 19, true, still()) == CalHold::Result::None);
         CHECK(h.update(false, true, 0, true, still()) == CalHold::Result::Short);
-        CHECK(h.update(true, false, 1000, true, still()) == CalHold::Result::Start);
+        CHECK(h.update(true, false, 20, true, still()) == CalHold::Result::Start);
         CHECK(h.update(true, false, 1500, true, still()) == CalHold::Result::None);
         CHECK(h.update(true, false, 5000, true, still()) == CalHold::Result::None);
         CHECK(h.update(false, true, 0, true, still()) == CalHold::Result::None); // released after the start: not short
-        CHECK(h.update(true, false, 1000, true, still()) == CalHold::Result::Start); // next press
+        CHECK(h.update(true, false, 20, true, still()) == CalHold::Result::Start); // next press
     });
-    test("CAL held 1 s while moving or commanded to move: moving, and that press is spent", [] {
+    test("CAL tapped while moving or commanded to move: moving, and that press is spent", [] {
         CalHold h;
         Motion m = still();
         m.rpmL = 12;
-        CHECK(h.update(true, false, 1000, true, m) == CalHold::Result::Moving);
+        CHECK(h.update(true, false, 20, true, m) == CalHold::Result::Moving);
         CHECK(h.update(true, false, 3000, true, still()) == CalHold::Result::None); // stopping later doesn't start it
         CHECK(h.update(false, true, 0, true, still()) == CalHold::Result::None);
         m = still();
         m.cmdR = 40; // leaning while holding CAL
-        CHECK(h.update(true, false, 1000, true, m) == CalHold::Result::Moving);
+        CHECK(h.update(true, false, 20, true, m) == CalHold::Result::Moving);
         h.update(false, true, 0, true, still());
         m = still();
         m.fresh = false; // no VESC status to prove the chair is stopped
-        CHECK(h.update(true, false, 1000, true, m) == CalHold::Result::Stale);
+        CHECK(h.update(true, false, 20, true, m) == CalHold::Result::Stale);
+    });
+    test("CAL switch tap: reject a 19 ms glitch, accept a 60 ms tap exactly once", [] {
+        Sim s;
+        CalHold h;
+        int starts = 0;
+        for (uint32_t t = 0; t <= 300; ++t)
+        {
+            const uint32_t now = 2000000 + ms(t);
+            if (t == 0 || t == 150) s.edge(Cal, true, now);
+            if (t == 19 || t == 210) s.edge(Cal, false, now);
+            s.update(now);
+            const auto &line = s.capture.line(Cal);
+            const uint32_t lowMs = line.low ? (now - line.startUs) / 1000 : 0;
+            if (h.update(s.guard.held(Cal), s.guard.released(Cal), lowMs, true, still()) == CalHold::Result::Start)
+            {
+                CHECK(t == 170);
+                ++starts;
+            }
+        }
+        CHECK(starts == 1);
     });
     test("CAL outside LEAN does nothing and logs nothing", [] {
         CalHold h;
@@ -326,7 +368,7 @@ static void cal()
     });
     test("reach hold constant stays well past the start", [] {
         CHECK(common::CAL_REACH_HOLD_MS >= common::CAL_HOLD_MS + 3000);
-        CHECK(common::CAL_HOLD_MS == 1000 && common::BUTTON_QUALIFY_MS == 20 && common::DISARM_QUALIFY_MS == 5);
+        CHECK(common::CAL_REACH_HOLD_MS == 4000 && common::CAL_HOLD_MS == 20 && common::BUTTON_QUALIFY_MS == 20 && common::DISARM_QUALIFY_MS == 5);
     });
 }
 

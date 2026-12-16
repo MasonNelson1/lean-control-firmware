@@ -273,12 +273,12 @@ All calibration goes through the CAL button, and only in LEAN with the rider sea
 
 ### 5.1 Starting one
 
-The CAL rule (`main.cpp:794-821`, `button_guard.h`, `drive_constants.h:312-325`): a calibration starts when the CAL line has been LOW **without a break for `CAL_HOLD_MS = 1000` ms**, while LEAN is selected and current, and the chair is stopped:
+The CAL rule (`main.cpp:794-821`, `button_guard.h`, `drive_constants.h:312-325`): a calibration starts when the CAL line has been LOW **without a break for `CAL_HOLD_MS = 20` ms**, while LEAN is selected and current, and the chair is stopped:
 
 - both wheels under `CAL_STILL_RPM = 2` by a STATUS_1 frame no older than `CAL_STATUS_FRESH_MS = 200` ms, and
 - nothing commanding motion (target and sent RPM both under 2).
 
-It starts at the 1 s mark, not on release, so the rider sees it take. A press that is too short, made while moving, or made with stale VESC status logs `DBG EVT cal-ignored why=short|moving|stale`. The 1 s hold replaced a 50 ms debounce after noise on the CAL line (2026-12-01): in LEAN a calibration zeroes both motors, so a glitch would have made the chair coast mid-ride.
+Neutral starts on the qualified 20 ms press. Hold for four seconds from initial contact to collect dynamic reach. A press that is too short, made while moving, or made with stale VESC status logs `DBG EVT cal-ignored why=short|moving|stale`. Mason reported the physical interference repaired on December 16. The previous one-second hold was removed.
 
 When it starts (`main.cpp:1040-1053`): both VESCs get zero current, both smoothers are reset, and `beginCalibration()` runs.
 
@@ -289,13 +289,15 @@ When it starts (`main.cpp:1040-1053`): both VESCs get zero current, both smoothe
 1. Average "Calibration samples" (50, default 20) reads per channel, 2 ms apart (blocking, ≈ 40 ms).
 2. Those become the floors; `userWeightEstimate` = their mean.
 3. Corner layout: the same averages give the **neutral CoP**. The rider should sit upright and engaged.
-4. Rejected (LEAN stays stopped, CAL LED stays lit) if the plate load is too low for a CoP, or **any channel's raw average is below `DeadChannelRawMax = 382`**, which is what a dead or unplugged channel reads.
+4. Rejected (LEAN stays stopped, CAL LED returns to solid after the error pattern) if the plate load is too low for a CoP, or **any channel's raw average is below `DeadChannelRawMax = 382`**, which is what a dead or unplugged channel reads.
 
 ### 5.3 Relaxed posture (second press)
 
 A second CAL press within `PassiveWindowMs = 10000` ms of the neutral press records the **relaxed (passive) posture** instead of a new neutral. The CAL LED blinks slowly while the window is open. It is rejected if it sits more than `MaxPassiveOffset = 1.5` in from neutral on either axis (a lean, not a slump). With a relaxed posture, the forward/back dead span runs from one posture to the other (§6.1).
 
 ### 5.4 Reach (long hold)
+
+**Read the CAL light after release.** Two long flashes mean the requested calibration succeeded. Three quick flashes repeated three times mean rejection or an unconfirmed save. The mode light remains visible. On a short press the result is for neutral or relaxed posture. The slow relaxed-window blink resumes afterward. On a corner reach hold, wait for continuous fast blinking before leaning. After release both outcomes return to DISARM. Success requires both profile and main save calls to succeed. A failed save may leave new values in RAM, so verify the settings before retrying. A rejected reach keeps the old reach. The result display never delays drive operation.
 
 Holding CAL past `CAL_REACH_HOLD_MS = 4000` ms from first touch starts the **dynamic reach calibration** (CAL LED fast-blinks). The rider leans as far as comfortable in all four directions, then releases.
 
@@ -546,7 +548,7 @@ Each wheel gets either `SET_CURRENT_BRAKE` (hold brake) or `SET_RPM` with `ERPM 
 | CoP jump, dead channel | CoP moves > `MaxCopStep = 2.5` in between driving ticks and a channel reads ≤ 382 | `would-disarm why=cop-jump`, ≤ 1/s. That tick's command is zero | Latch safety brake, DISARM |
 | CoP jump, all channels live | Same jump, all channels > 382 | `DBG EVT cop-jump-live raw=…`; that tick's command is zero, driving continues | Same |
 | Seat empty while armed | `!isSeated()` outside DISARM | `would-disarm why=seat-empty mode=…`, ≤ 1/s; the chair stays in its mode | DISARM with the safety brake |
-| Calibration rejection | Dead channel, too little load, weak reach | LEAN stays stopped / reach unchanged; CAL LED lit | Same |
+| Calibration rejection | Dead channel, too little load, weak reach | LEAN stays stopped / reach unchanged; CAL flashes three groups of three | Same |
 | VESC fault | Any fault code from `GET_VALUES` | Logged (`DBG VFAULT`); never disarms | Same |
 
 The `MaxCopStep` was 0.75 in until it misfired during normal riding (2026-11-22); real riding reached 1.75 in per 20 Hz sample. At 2.5 in it only catches gross glitches, not a single lightly loaded channel dying. That needs a better detector.
@@ -935,7 +937,7 @@ Buttons are active-LOW with `INPUT_PULLUP`. Pins: LEAN 24, REMOTE 26, DISARM 25,
 | `BUTTON_LOG_PER_S` | 20 | `DBG BTN` token bucket, burst 20 (`main.cpp:112`) |
 | Assist hold | 500 ms | Held after a *qualified* DISARM press → ASSIST (`ModeStateMachine.cpp:102-107`) |
 | Profile confirm | 2000 ms | LEAN held with a new knob position, in DISARM (`ModeStateMachine.cpp:79-83`) |
-| `CAL_HOLD_MS` | 1000 ms | CAL held to start a calibration (only in LEAN, chair stopped) |
+| `CAL_HOLD_MS` | 20 ms | CAL held to start a calibration (only in LEAN, chair stopped) |
 | `CAL_STILL_RPM` / `CAL_STATUS_FRESH_MS` | 2 RPM / 200 ms | "Stopped" = both measured RPMs and both commanded RPMs below 2, with STATUS_1 ≤ 200 ms old (`button_guard.h:369-374`) |
 | `CAL_REACH_HOLD_MS` | 4000 ms from first touch | Keep holding CAL to start the dynamic reach calibration |
 
@@ -971,8 +973,8 @@ Every entry to DISARM cancels a calibration, resets both PIDs and resets assist 
 
 `updateCalHold()` (`main.cpp:797-821`) applies `CalHold` (`button_guard.h:379-417`). A calibration can start only when **LEAN is selected and current**.
 
-- **Start:** once CAL has been LOW without a break for 1 s, the result is `Start` if the chair is stopped, `Moving` if not, or `Stale` if there is no fresh VESC status.
-- **Short:** released before 1 s gives `Short`.
+- **Start:** once CAL has been LOW without a break for 20 ms, the result is `Start` if the chair is stopped, `Moving` if not, or `Stale` if there is no fresh VESC status.
+- **Short:** pulses below 20 ms normally get filtered before the CAL rule.
 - Every result except Start logs `DBG EVT cal-ignored why=short|moving|stale`.
 - Start sets `calibrationPending`, which `updateDrive()` consumes (`main.cpp:1009`, `1040-1053`). It zeroes both motors, resets the PIDs, logs `cal-press`, and calls `leanMode.beginCalibration(firstTouchMs)`.
 
@@ -2074,7 +2076,7 @@ The PCB, `ROTARY_WIRING.md` and `connector-pinout.csv` J3 call this the accelera
 | Release | `BUTTON_RELEASE_MS` | 20 ms of unbroken HIGH |
 | Bounce window (telemetry classification only) | `BUTTON_BOUNCE_MS` | 50 ms |
 | `DBG BTN` lines | `BUTTON_LOG_PER_S` | at most 20/s |
-| Calibration start | `CAL_HOLD_MS` | CAL held 1000 ms, in LEAN, both wheels under `CAL_STILL_RPM = 2` with STATUS_1 fresher than `CAL_STATUS_FRESH_MS = 200` |
+| Calibration start | `CAL_HOLD_MS` | CAL pressed for 20 ms, in LEAN, both wheels under `CAL_STILL_RPM = 2` with STATUS_1 fresher than `CAL_STATUS_FRESH_MS = 200` |
 | Dynamic reach calibration (ends in DISARM on release) | `CAL_REACH_HOLD_MS` | CAL held 4000 ms |
 
 A line that is already LOW at power-on counts as held, not pressed (`main.cpp:667-681`).

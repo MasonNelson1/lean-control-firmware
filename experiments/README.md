@@ -781,3 +781,4 @@ and historical 0.15 s smoothing. Other persistent fields from board read-back.
 Initial TLV backups in wheelchair-firmware/logs/profiles/2026-12-16-initial.json.
 Mason seated and leaned in DISARM. No drive test yet. Speed detent 2 faulted,
 leave it alone per Mason. Bluetooth logs 132103-native and 133406 in logs/live.
+Flashed fc1a1375 for Mason’s request to tap CAL and distinguish failures. First USB write failed, direct Teensy CLI retry succeeded. USB boot stamp matched. Panel feedback and riding still untested.

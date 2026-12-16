@@ -556,21 +556,15 @@ constexpr uint32_t BUTTON_BOUNCE_MS = 50;
 // Each line is ~110 bytes and the HC-06 link is near its ~5.8 kB/s practical limit.
 constexpr uint32_t BUTTON_LOG_PER_S = 20;
 
-// CAL press: glitch-proof; Charles 2026-12-01: CAL doesn't need to be quick. In
-// LEAN a calibration zeroes both motors, so a glitch passing the old 50 ms debounce
-// mid-ride would have made the chair coast. A calibration now starts only when the
-// CAL line has been LOW without a break for CAL_HOLD_MS (it starts at that moment,
-// not on release, so the rider sees it take) AND the chair is stopped: both wheels
-// under CAL_STILL_RPM by a STATUS_1 under CAL_STATUS_FRESH_MS old, and nothing
-// commanding motion (target and sent RPM under CAL_STILL_RPM).
-constexpr uint32_t CAL_HOLD_MS = 1000;
+// Mason, 12/16: interference at the back of the switch was repaired.
+// Start neutral on the normal qualified press. Keep the stopped-command,
+// wheel-speed and fresh-status checks, and the separate deliberate reach hold.
+constexpr uint32_t CAL_HOLD_MS = BUTTON_QUALIFY_MS;
 constexpr float CAL_STILL_RPM = 2.0f;
 constexpr uint32_t CAL_STATUS_FRESH_MS = 200;
 // Holding CAL on past this (from first touch) starts the dynamic reach
 // calibration, which ends in DISARM on release (issue #12, "long press disarms").
-// It was 300 ms after the press; with a 1 s start every "hold until it takes"
-// press would have drifted into it and disarmed. 4 s keeps it a deliberate act,
-// 3 s past the start.
+// Count from first contact so changing the neutral timing never shifts reach.
 constexpr uint32_t CAL_REACH_HOLD_MS = 4000;
 static_assert(CAL_REACH_HOLD_MS >= CAL_HOLD_MS + 3000, "the reach hold must stay well past the calibration start");
 
